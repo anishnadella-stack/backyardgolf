@@ -1,0 +1,255 @@
+# Back Nine: 3D golf simulation (prototype)
+
+Back Nine is a full-screen 3D golf game for the browser. The ball is simulated: its flight comes out of the physics rather than a fixed distance per club. Clubs are calibrated to TrackMan PGA Tour averages, with an amateur profile as an option.
+
+## Launch
+
+- **Double-click `index.html`.** It runs in Chrome, Edge or Firefox with no server, no build step and no internet (three.js ships in `lib/`).
+- **Optional local server:** run `python3 -m http.server` in this folder, then open <http://localhost:8000>.
+- **Physics test range:** open `tests.html`. Run the same suite from the command line with `node js/tests.js` after loading the modules (see the top of `js/tests.js`).
+
+A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
+
+## How to play
+
+Each hole opens with a flyover; click or press Space to skip it. The **⌨ Controls** button (top-left, or press H) opens a small panel listing every control.
+
+| Action | Control |
+|---|---|
+| Swing | Press on the course, **drag down** (power), then **push up** through your start point. Tempo is how fast you come down; path is how straight you push. |
+| Shot shape (mouse) | **Shift + left-drag**: left/right = draw/fade, down = backspin, up = topspin · **Shift + right-drag**: up = lower, down = higher · or drag the dot / height marker in the panel |
+| Reset shot settings | **R** (replay is the ⟲ button) |
+| Cancel a swing | Let go of the mouse during the backswing, or take longer than 2 seconds to bring it back (auto-cancels) |
+| Commit early | Let go once you're past ~30% of the downswing: the shot still happens, graded on your motion so far |
+| Target view | **Space** opens a bird's-eye view of the landing area (or of the green when putting). Space, Enter or Esc returns. |
+| Move the target | **W A S D / arrow keys** (hold to slide). Aim and required power update live. **W stops at the club's maximum carry from your current lie.** Clicking the course or the map (M) also sets it. |
+| Shot shape | **Hold Shift**: S higher / W lower trajectory · ↑/↓ topspin/backspin · ←/→ draw/fade. Off the green, holding Shift also drapes a grid around your ball so you can read the lie, and the panel shows it (e.g. "Uphill 3° · Ball below feet 2°"). Release Shift to close. The ball-shaped button bottom-right keeps the panel pinned open. |
+| Change club | **E** club up (longer) · **Q** club down (shorter), or click the club card for the full bag |
+| Shot type | **Z / X** cycle through the shot types this club and lie allow (the yellow box on top of the club card; click it to cycle) |
+| Practice swing | **C** toggles practice mode: swings show your tempo and path on the dial but don't hit the ball |
+| Penalty relief | Click an option or press **1–4** to preview the drop, then **Enter** to confirm or **Esc** to go back |
+| Green reading | Turns on automatically when you putt on the green; G turns it off and on |
+| Look around / zoom | Right-drag / mouse wheel |
+| Scorecard | Tab |
+| Fast-forward | Space or click while the ball is moving |
+| Physics debug | ` (backtick) |
+| Main menu | **☰ Menu** (top right): resume, switch course, golfer & settings, controls |
+
+**The power/distance meter** (bottom center):
+- The grey fill is your backswing, and the white tick marks 100%.
+- The bright white band is the power you need for your target. On partial shots it's labeled with the percentage and the clubhead speed to swing at; on putts, with the putt length.
+- Overswinging past the tick adds speed but costs control.
+
+**Shot-shape line.** The glowing blue line rising from the ball is the opening of your planned flight. It bends and rises as you dial draw, fade or trajectory. There's no landing marker; reading the result is up to you.
+
+**Projected distance follows your setup.** The target marker sits at the carry of your planned swing. Change club (E/Q), spin, trajectory or shot type and it moves to where that same swing now carries. For example, 3-wood at 249 yds becomes 4-iron at 209, and a high 4-iron 205. Moving the target yourself sets a new planned swing.
+
+**What's planned for you, and what isn't.** The required-power marker and the carry and total estimates account for elevation, the lie itself (rough, sand...), the shot type and the shape. **Wind and a sloping stance are not included**; play them yourself.
+
+**Swing dial.** After every swing (real or practice), the dial on the left traces your swing path against the ideal vertical line. A marker on the top arc shows your tempo, with the verdict underneath: **PERFECT**, **FAST** or **SLOW**. A dashed aim line on the ground shows your line while you take the club back.
+
+**Penalties (Rules of Golf).** Water is staked and painted **red** (beside the hole) or **yellow** (crossing the line of play); OB has white stakes. When your ball goes in, you choose your relief:
+
+| Situation | Options |
+|---|---|
+| Yellow penalty area (+1) | Stroke and distance · Back-on-the-line relief · Drop zone (where the hole has one, e.g. the island green) |
+| Red penalty area (+1) | Stroke and distance · Back-on-the-line relief · Lateral relief within two club-lengths, no nearer the hole |
+| Out of bounds | Stroke and distance (+1) · Local Rule E-5 (+2): drop near where it went out, up to the fairway edge |
+
+**Course conditions.** Each course has its own turf firmness, shown as AIR · TURF in the top bar:
+
+| Course | Turf | Wind | Effect |
+|---|---|---|---|
+| Saltmarsh Links | Firm | 12–24 mph | Big bounce and release |
+| Coquina Stadium | Medium | 6–16 mph | Neutral |
+| Pine Hollow | Soft | 0–7 mph | Balls check and spin back more |
+| Magnolia Ridge | Soft | 1–8 mph | Balls check and spin back more |
+
+**Risk and reward.** Every course has a driveable par 4 with trouble around the green. Several par 5s have water to carry if you go for the green in two. Dogleg corners are guarded: water at Coquina, pot bunkers on the links, trees on the parkland courses. Cutting the corner is a gamble.
+
+**Hole-outs from off the green** replay automatically in a loop until you click or press Enter.
+
+**Holes.** Par 4s and 5s are doglegs that run toward the landing area and then turn. Fairways tilt side to side in sections and have rolling terrain, so you'll get uphill, downhill and sidehill lies.
+
+**Putting.** The suggested stroke accounts for uphill and downhill, so you only read the break. The green-reading grid (on automatically when you putt; G to hide) is a square grid draped over the contours with dots drifting downhill. The pin label shows the rise or fall to the cup, e.g. "21 ft ▼4 in". Putting aim moves in fine steps.
+
+**Rough.** Short clubs cut through the grass; long clubs get grabbed. Carry kept from a clean fairway distance:
+
+| Club | Rough | Deep rough |
+|---|---|---|
+| Sand wedge | ~94% | ~80% |
+| 7-iron | ~89% | ~69% |
+| 5-wood | ~69% | ~40% |
+| Driver | ~59% | ~28% |
+
+Hybrids do slightly better than irons of the same loft. Tune it in `CONFIG.roughByLoft` (config.js).
+
+**Round setup.** Picking a course opens a setup screen:
+- **Tees:** Tips (the default), Standard or Reds. The original nines play 3,600 / 3,250 / 2,900 yds; the 18-hole tributes play their real tips yardage, scaled by the same ratios for the shorter sets.
+- **Wind:** the course's usual range, or Calm, Light, Breezy or Strong.
+- **Holes:** 18, front 9 or back 9 on the 18-hole courses.
+- **Starting hole:** pick from bird's-eye thumbnails; you play the whole set, wrapping round.
+
+**Lies and slopes.** Stance slope changes the shot like real golf, and the plan doesn't allow for it:
+- Ball above your feet: the face points left, so it pulls and draws (more with lofted clubs). Below your feet: it pushes and fades, and contact is thinner.
+- Uphill: more loft, higher, more spin, shorter, tends left. Downhill: less loft, lower, less spin, runs out, tends right.
+- On a 6% sidehill a stock 7-iron finishes about 9–10 yds offline.
+
+- Pure strikes are harder from the rough, deep rough, sand, sloped lies and especially with a driver off the deck: the tempo and path windows shrink.
+- Overswinging sometimes costs you the clubface.
+- Landing into an upslope grabs more spin; landing on a downslope skids and releases.
+
+**Greens.** Every green has a base tilt plus seeded tiers, crowns and hollows (typical slopes of 2–3%, tier faces up to about 6%). Pins are only cut where the green is 2.3% or flatter.
+
+**Shot-shaping limits.** How much you can curve or spin the ball depends on the club and the lie, as in real golf:
+- Drivers and woods curve the most; wedges barely curve.
+- Wedges and short irons can carry the most backspin.
+- Rough, deep rough and sand shrink every limit.
+
+The Shift panel shades what's out of reach for the current shot.
+
+**Release.** Irons now launch higher (apex 30–37 yds). Onto a green from the fairway, a stock 7-iron releases about 15 ft. Max backspin cuts that to about 3 ft, and topspin stretches it to 20–30 ft. Long irons release more; wedges check.
+
+**Stinger** (driver and 2-iron, from the tee, fairway, first cut or fringe): launches at about half the normal angle with a little extra spin so it stays flat, peaks around 18 yds instead of 33–35, and runs out. A driver stinger carries about 245 and runs ~40; a 2-iron stinger carries about 200 and runs ~35.
+
+**Spinner** (PW–LW): a low flight with lots of spin that skips once or twice and stops (a PW releases about 2 yds). Add backspin and it zips back. It needs a clean lie: from the fairway, tee or fringe it always grips; from the first cut usually; from the rough only about 1 in 5; from deep rough almost never. When it doesn't grip, it comes out as a flier and releases 20–30 yds.
+
+**Spin-back.** Irons and wedges never spin back on stock settings; they land, check and stop. Dial backspin past the gold line in the Shift panel (0.45) and the ball starts to pull back. How far it pulls back grows with how far past the line you go, up to about 4–8 yards for a full wedge onto a green. Only the 8-iron and shorter can pull back. Sand and lob wedges pull back at least ~3 yds at max spin, even on partial swings (more on soft greens, less on firm ones). When one does, it skips forward 2–3 times before biting, and the game drops into slow motion with a low camera beside the landing spot.
+
+## Courses
+
+| Course | Character |
+|---|---|
+| **Pine Hollow** (featured, custom) | Tree-lined parkland with real elevation: a plunging par 3, an uphill dogleg, a climbing par-5 finish, water on several holes |
+| **Saltmarsh Links** (custom) | Treeless, windy, pot bunkers, gorse in bloom, burns crossing fairways |
+| **Coquina Stadium** | Original layout inspired by Florida stadium golf: spectator mounds, palms and pine straw, water down the closing holes, and an island-green par 3 (hole 8) |
+| **Magnolia Ridge** | Original layout inspired by classic Georgia golf: wide fairways, big elevation changes, tall pines, flowering azaleas, creeks in front of a par 5 (hole 8) and a short par 3 (hole 9) |
+
+The last two capture the feel of famous championship courses without copying their actual hole designs or names.
+
+## Architecture
+
+All modules are plain scripts sharing a `window.Golf` namespace, so the game works from `file://` without ES-module/CORS issues.
+
+| File | System | Responsibility |
+|---|---|---|
+| `js/config.js` | config | **Every tunable**: physics constants, surfaces, shot types, swing timing, golfer profiles, units |
+| `js/clubs.js` | GolfClubSystem | Club specs (loft, lie, length, club speed, launch, spin, forgiveness, dispersion); smash-factor **calibration through the physics** |
+| `js/environment.js` | EnvironmentSystem | Wind (speed and direction at 10 m, height shear, gusts), temperature, altitude, air density |
+| `js/course.js` | CourseSystem | Hole geometry, 3D terrain heightfield (elevation profile, mounds, greens, bunker bowls, water), surface classification, trees |
+| `js/physics.js` | GolfBallPhysics | Flight (gravity, drag, Magnus lift, spin decay, wind), Penner crater bounce, skid/spin-back, roll on slopes, cup capture |
+| `js/shot.js` | ShotCalculationSystem | Club, swing, lie, shot type and shape → launch conditions; predictions, dispersion, power-for-target, shot explanations |
+| `js/swing.js` | SwingSystem | Drag-back swing input → power, tempo, path, quality, grade |
+| `js/putting.js` | PuttingSystem | Stroke-to-speed, green speed (stimp), break read, putt preview line, slope grid |
+| `js/camera.js` | CameraSystem | Intro flyover, address, putting, overhead, chase, landing, replay; all smoothed |
+| `js/render/scene.js` | renderer | three.js terrain, painted surfaces, water, trees, sky, shadows, flag, tracer, markers |
+| `js/render/golfer.js` | golfer | Procedural golfer rig with a swing-plane arm/club pivot, wrist hinge and body turn |
+| `js/ui.js` | GameplayUI | HUD overlays, club bag, spin panel, minimap, result card, scorecard, settings, help |
+| `js/audio.js` | audio | Synthesized swing, impact, landing, splash and cup sounds |
+| `js/game.js` | GameManager | State machine, strokes, penalties, scoring, input, main loop |
+| `courses.js` | data | Four 9-hole courses (Pine Hollow is the featured one, with full elevation design) |
+
+A shot is simulated end to end the moment you strike it. That produces a timeline of frames which the game plays back. The same timeline drives the landing camera, the tracer, the replay and the debug view.
+
+## The physics, briefly
+
+1. **Launch.**
+   - Clubhead speed = club speed × golfer speed × power<sup>0.95</sup>.
+   - Ball speed = clubhead speed × smash factor (lowered by poor contact, scaled by lie and shot type).
+   - Launch angle and spin come from the club, the lie, the shot type, trajectory and spin settings, and the strike.
+   - Face angle sets the start line. Path relative to face tilts the spin axis, which produces draws, fades, hooks and slices.
+2. **Flight.** Air density is ρ (from temperature and altitude); v<sub>rel</sub> is ball velocity minus wind.
+   - Drag = ½ρC<sub>d</sub>A|v<sub>rel</sub>|², with C<sub>d</sub> = 0.20 + 0.35·S.
+   - Lift = ½ρC<sub>l</sub>A|v<sub>rel</sub>|² along ω×v (Magnus), with C<sub>l</sub> = 0.10 + 0.80·S.
+   - S = rω/|v<sub>rel</sub>| is the spin factor. Spin decays with τ = 24 s.
+   - The coefficients were fitted to TrackMan tour smash factor, apex and landing angle for driver, 7-iron and PW.
+3. **Bounce** (Penner model). On landing, the ball digs a crater that tilts the impact plane back against its motion. Restitution depends on impact speed. Friction is impulse-limited and acts on the spinning ball, which is what makes wedges check.
+4. **Skid and roll.**
+   - While sliding, turf friction trades spin for linear speed. Enough backspin pulls the ball backward, capped per surface.
+   - Once rolling, it slows by rolling resistance (green 0.52 m/s² ≈ stimp 10.6) and accelerates downhill at (5/7)g·slope.
+5. **Cup.** A ball drops if its line passes within the cup radius and its speed is below the capture speed (1.31 m/s dead center, less off-center). Firm putts hop over the back, and glancing ones lip out.
+
+### Calibration results (`tests.html`)
+
+| Test | Result |
+|---|---|
+| Driver | 282 carry, apex 35 yds, landing angle 38°, ball speed 169 mph |
+| 7-iron | 176 carry, 7100 rpm |
+| 15 mph headwind | 148 carry (−28) |
+| 15 mph tailwind | 189 carry (+13) |
+| 15 mph crosswind | 21 yds right |
+| From rough | 3900 rpm instead of 7100 (flyer); rolls out about 23 yds |
+| Putting (flat) | 10/20/40 ft strokes roll 10/20/40 ft |
+| Putting (2% slope) | Uphill 15.7 ft, downhill 27.4 ft; 2.9 ft of break on a 2% side slope |
+| Release on a normal green | 4-iron ~5 yds, 7-iron ~2 yds, PW stops; topspin adds a few yards; firm links greens add a few more |
+| 20 "good" 7-iron swings | 3 yds standard deviation in carry |
+
+### Tuning
+
+Change values in `js/config.js` and reload. The clubs recalibrate automatically.
+
+- `CONFIG.physics`: aerodynamics, cup size and capture speed, spin absorption.
+- `SURFACES`: bounce, check, rolling speed and lie penalties for every surface.
+- `SHOT_TYPES`: what Punch, Pitch, Chip, Flop, Spinner, Stinger and Splash do to launch.
+- `CONFIG.swing`: tempo window, path tolerance, backswing drag length (`backswingPx`, bigger = slower meter), the downswing commit point (`commitFrac`).
+- `CONFIG.shaping`: curve/backspin limits per club class and lie, and the spin-back threshold.
+- `CONFIG.profiles` and `CARRY` tables in `js/clubs.js`: golfer distances. Settings also has sliders for speed, consistency and forgiveness.
+- `LENGTH_SCALE` in `courses.js`: stretches all holes to tour length (1.12 by default).
+
+## Status
+
+**Implemented:**
+- Full-screen 3D gameplay with a contextual HUD (tee, approach, bunker and putting layouts).
+- An original procedural golfer whose swing animation is driven by your input.
+- Seven shot types, plus draw/fade, trajectory and spin controls, all of which change the physics.
+- Physically simulated flight, bounce, check/spin-back and roll on real terrain slopes.
+- A dedicated putting system with break preview, green-reading grid and cup physics.
+- Landing prediction with a dispersion zone, plays-like distance and front/back of green.
+- Shot tracer and replay, a result card that explains each shot, and a debug overlay.
+- Scorecard and scoring names; water drops and stroke-and-distance out of bounds; pick-up after 10 strokes.
+- Tour and amateur profiles, metric units, synthesized sound.
+- Four 9-hole courses, a physics test page and a node test runner.
+
+**Not yet / next steps:**
+- Sidehill and uphill lies don't yet tilt the launch direction. Elevation does affect carry, landing and roll.
+- Gamepad support.
+- Real grass, sand and water shaders. Surfaces are painted textures with noise.
+- Proper skinned character animation. The golfer is a rigid-limb rig.
+- Unplayable-lie relief and lost-ball searches (only penalty areas and OB are handled).
+- Ball-flagstick collisions.
+- Saving rounds.
+- 18-hole courses.
+
+
+## December update
+
+**Menus.** The home screen has Play (course → setup), Practice (driving range, putting green) and Settings (Controls, Customize, Golfer & gameplay, Graphics quality, Tutorial). Choices are saved in the browser. A first-time tutorial runs on your first round (Skip any time).
+
+**Courses.** Five 18-hole tributes, with the real hole-by-hole par, yardage, dogleg direction and signature hazards under our own names: Coquina Stadium (Florida stadium course), Magnolia Ridge (Georgia pines), Carmel Cliffs (California clifftop), Old Fife Links (the oldest links), Allegheny Oaks (Pennsylvania, par 70). Pine Hollow and Saltmarsh Links stay as 9-hole originals. Greens, bunkers and ponds have organic outlines and the mowing lines are wavy. Holes can now be S-shaped (`dog2`).
+
+**Practice.** Driving range with target greens at 75–275 yds and a stats readout after every shot. Putting green with six cups (1–6 or [ ]); press M and click the green to drop your ball.
+
+**Customize.** Body, skin tone, shirt, trousers, headwear, shoes and hair; right- or left-handed; swing style (Smooth Classic, Power Coil, Bowed & Shut, Run-Up, Lefty Feel, Lefty Freestyle — each a different motion and rhythm; the Run-Up adds ~5% speed but is much harder to time); and the bag (any 14, putter always in; 7-wood, 3-iron and a 64° wedge are available).
+
+**Controls.** F flagstick in/out (in: a firm putt can hit the stick and drop). R resets club, aim, power, type and shape to the recommended setup. Q/E and Z/X wrap round. M toggles the map. Shift + left-drag = draw/fade and spin; Shift + right-drag = height. The swing is drag-back only (the 3-click meter was removed). A backswing slower than 1.3 s cancels. The estimates panel and spin button are gone; the tempo dial sits bottom-right.
+
+**Physics.**
+- Backspin carries a little further and spins more; topspin flies lower, carries shorter and runs. A fade adds spin (and launches a touch higher), a draw takes spin off and runs.
+- Drivers, woods, hybrids and long irons never spin back. Spin-back is ~2–3 yds measured from where the ball stops going forward, follows the green's slope, and now and then really sucks back (the downside of too much spin).
+- Spinner: checks after 2–3 hops; only occasionally zips back.
+- Stinger: driver from the tee only; runs out 30–40 yds. Driver off the deck: low, little spin, ~250 carry and ~300 total when flush, and easy to top.
+- Splash: unless the strike is Perfect, it's a coin flip whether the sand kills the spin.
+- Chips and pitches release more. Putting is less forgiving of tempo and path.
+- Trees: leaves slow the ball by a random amount; trunks are solid and deflect it. Bushes soak up pace. Spectators and grandstands deflect the ball.
+
+**Presentation.** A heartbeat (sound + red pulse) whenever a shot from 50+ yds passes within 10 ft of the hole at any point — flying over it, rolling through, holing out or stopping close. A flagstick camera on par-3 tee shots and a bird's-eye over the green on approaches. Replays have four cameras (1 Shot, 2 Follow, 3 Flagstick, 4 Broadcast). Flags stream with the wind; trees and shrubs sway when it blows. Tour courses have galleries behind ropes; balls that finish in the gallery draw a crowd. Graphics quality: High (deep galleries, grandstands, stronger sway) or Standard (lighter).
+
+
+## Course icons & menus update
+
+- Real course names. Iconic features: TPC Sawgrass (island-green bulkhead, stadium mounds, clubhouse on 18), Augusta National (Hogan and Nelson bridges, azaleas at Amen Corner, magnolias and the big oak by the clubhouse, white clubhouse, leaderboard on 18), Pebble Beach (ragged ocean cliffs with coves, headlands and rocks on 4–10, 17 and 18; the 18th-fairway tree; the lodge), St Andrews (R&A clubhouse, Swilcan Bridge and burn on 18, Valley of Sin, Road Hole sheds, hotel, road and wall), Oakmont (Church Pews, Sahara, thick rough you can see and that costs ~10% more speed, the turnpike, Tudor clubhouse).
+- Landmarks live in each hole's `marks` list in courses.js: `sea`, `dip`/`mound`, `tree1`, `bridge`, `clubhouse`, `hotel`, `sheds`, `road`, `wall`, `leaderboard`, `bulkhead`. Positions: a number like a hazard `at`, or `"t-30"` (behind the tee) / `"g+25"` (past the green).
+- Swing styles are cosmetic only: Adam Scott, Tiger Woods (squat, short backswing, club twirl), Dustin Johnson (bowed/shut at the top), Happy Gilmore (run-up), Phil Mickelson and Bubba Watson (left-handed; lead heel lift, Bubba's footwork).
+- Divots: full iron and wedge shots over 80 yds take a divot that flies out ahead and leaves a scar.
+- ☰ Menu in a round opens a pause menu (Resume, Scorecard, Settings, Quit). Quit goes to a separate home screen; nothing runs behind it.
+- Fans crowding a ball in the gallery form a horseshoe that leaves a clear lane to the hole.

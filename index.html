@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Back Nine — Golf Simulation</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="game" class="ctx-tee">
+  <canvas id="c"></canvas>
+
+  <!-- world-anchored labels -->
+  <div id="labels">
+    <div id="lblPin" class="wl pin"><span class="flagdot"></span><b></b></div>
+    <div id="lblTarget" class="wl target"><b></b><small></small></div>
+  </div>
+
+  <!-- TOP LEFT: hole info -->
+  <div id="hudHole" class="hud">
+    <div class="hnum"><small>HOLE</small><b id="hHole">1</b></div>
+    <div class="hmeta">
+      <div class="hrow1"><span id="hPar">PAR 4</span><span class="sep">|</span><span id="hYds">437 YDS</span></div>
+      <div class="hrow2"><span>STROKE <b id="hStroke">1</b></span><span class="sep">|</span><b id="hToPar" class="topar">E</b></div>
+      <div class="hrow3" id="hPlayer">Player</div>
+    </div>
+  </div>
+
+  <!-- TOP CENTER: environment -->
+  <div id="hudEnv" class="hud">
+    <div class="windBox">
+      <canvas id="windArrow" width="52" height="52"></canvas>
+      <div><b id="eWind">0 mph</b><small id="eWindDesc">calm</small></div>
+    </div>
+    <div class="envCell"><small>TO PIN</small><b id="ePin">—</b></div>
+    <div class="envCell"><small>ELEV</small><b id="eElev">—</b></div>
+    <div class="envCell puttOnly"><small>GREEN</small><b id="eStimp">—</b></div>
+    <div class="envCell"><small>LIE</small><b id="eLie">Tee Box</b></div>
+    <div class="envCell dim"><small>AIR · TURF</small><b id="eTemp">75°F</b></div>
+  </div>
+
+  <!-- TOP RIGHT: minimap + menu -->
+  <div id="hudMap" class="hud">
+    <div class="iconRow">
+      <button class="icon menuBtn" id="btnMenu" title="Main menu: courses & settings">☰ Menu</button>
+      <button class="icon" id="btnCard" title="Scorecard (Tab)">▤</button>
+      <button class="icon" id="btnView" title="Target view (Space)">◎</button>
+      <button class="icon" id="btnRead" title="Read green (G)">▦</button>
+      <button class="icon" id="btnReplay" title="Replay last shot">⟲</button>
+      <button class="icon" id="btnMapT" title="Map (M)">🗺</button>
+      <button class="icon" id="btnSettings" title="Settings">⚙</button>
+          </div>
+    <canvas id="minimap" class="off" width="150" height="250" title="Click to set target (M to toggle)"></canvas>
+  </div>
+
+  <!-- BOTTOM LEFT: club + shot type -->
+  <div id="hudClub" class="hud">
+    <div class="typeBox notPutt">
+      <div class="typesHead"><span>SHOT TYPE</span><span class="keyhint"><kbd>Z</kbd><kbd>X</kbd></span></div>
+      <button id="typeCur" class="typeCur" title="Click to cycle (Z / X)">Normal</button>
+    </div>
+    <div class="clubCard">
+      <button id="clubPrev" class="arr" title="Previous club (Q)">‹</button>
+      <div class="clubMain" id="clubMain" title="Open club bag">
+        <div class="clubTop"><span id="clubTag" class="tag">IRON</span><span class="keyhint" title="Q club down · E club up"><kbd>Q</kbd><kbd>E</kbd></span><span id="clubLoft">33°</span></div>
+        <div id="clubName" class="clubName">7 Iron</div>
+        <div class="clubDist"><span>CARRY <b id="clubCarry">176</b></span><span>TOTAL <b id="clubTotal">181</b></span><span id="clubTraj">Mid</span></div>
+      </div>
+      <button id="clubNext" class="arr" title="Next club (E)">›</button>
+    </div>
+  </div>
+
+  <!-- LEFT SIDE: swing result dial (tempo + path) -->
+  <div id="dialWrap" class="hud hidden">
+    <canvas id="swingDial" width="132" height="132"></canvas>
+    <div id="dialTempo">PERFECT</div>
+    <div id="dialPath">On line</div>
+  </div>
+  <div id="holeOut" class="hud hidden"><b></b><span>Replay — click or press Enter to continue</span></div>
+  <div id="practiceBadge" class="hud hidden">PRACTICE SWING <span>C to exit</span></div>
+
+  <!-- penalty relief chooser -->
+  <div id="reliefPanel" class="panel hidden"></div>
+
+  <!-- BOTTOM CENTER: power / distance meter -->
+  <div id="hudSwing" class="hud">
+    <div id="swingGrade"></div>
+    <div class="pmeter">
+      <div id="pNeedLbl"></div>
+      <div class="ptrack">
+        <div id="pFill"></div>
+        <div id="pZone"></div>
+        <div class="pEnd"></div>
+      </div>
+      <div id="pNum">0%</div>
+    </div>
+    <div id="swingHint">Drag <b>down</b> to take it back · push <b>up</b> through the ball</div>
+  </div>
+
+  <!-- BOTTOM RIGHT: shot info + spin -->
+  <div id="hudShot" class="hud">
+    <div class="shotStats">
+      <div class="statHead"><span id="sLie">TEE BOX</span><span id="sType" class="stype">NORMAL</span></div>
+      <div class="statGrid">
+        <div><small>TARGET</small><b id="sTarget">—</b><em id="sPlays"></em></div>
+        <div><small>EST. CARRY</small><b id="sCarry">—</b></div>
+        <div><small>EST. TOTAL</small><b id="sTotal">—</b></div>
+        <div><small>SWING</small><b id="sPower">—</b></div>
+      </div>
+      <div class="statFoot" id="sFoot">—</div>
+    </div>
+    <button id="btnSpin" class="spinBtn" title="Spin & shot shape (S)">
+      <canvas id="spinMini" width="84" height="84"></canvas>
+      <span id="spinLbl">Stock</span>
+    </button>
+  </div>
+
+  <!-- shot result -->
+  <div id="result" class="hud hidden"></div>
+  <div id="toast"></div>
+  <div id="debug" class="hud hidden"></div>
+  <div id="skipHint" class="hidden">Click or press Space to skip</div>
+
+  <!-- Shot shape panel (hold Shift) -->
+  <div id="spinPanel" class="panel hidden">
+    <div class="pHead"><span>Shot Shape</span><button id="shapeReset" class="mini">Reset (R)</button></div>
+    <div class="spinBody">
+      <canvas id="spinBig" width="170" height="170" title="Drag the dot: left/right = draw/fade, up/down = topspin/backspin"></canvas>
+      <div class="trajCol" title="Drag: up = higher, down = lower">
+        <small>HI</small>
+        <div id="trajBar"><div id="trajZone"></div><div id="trajMark"></div><div class="trajMid"></div></div>
+        <small>LO</small>
+      </div>
+    </div>
+    <div class="shapeVals">
+      <div><small>SPIN</small><b id="vSpin">Stock</b></div>
+      <div><small>CURVE</small><b id="vCurve">Straight</b></div>
+      <div><small>HEIGHT</small><b id="vTraj">Standard</b></div>
+      <div><small>SPIN-BACK</small><b id="vBack">None</b></div>
+      <div class="wide"><small>LIE</small><b id="vLie">Flat</b></div>
+      <p class="note hidden" id="spinNote"></p>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <button id="btnControls" class="hud ctrlBtn" title="Controls (H)">⌨ Controls</button>
+  <div id="ctrlPanel" class="panel hidden">
+    <div class="pHead"><span>Controls</span><button class="x" data-close="ctrlPanel">✕</button></div>
+    <div class="keys" id="ctrlKeys"></div>
+  </div>
+</div>
+
+<div id="overlay" class="hidden"><div id="modal"></div></div>
+
+<script src="lib/three.min.js"></script>
+<script src="js/config.js"></script>
+<script src="js/environment.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/clubs.js"></script>
+<script src="courses.js"></script>
+<script src="js/course.js"></script>
+<script src="js/shot.js"></script>
+<script src="js/putting.js"></script>
+<script src="js/swing.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/render/scene.js"></script>
+<script src="js/render/golfer.js"></script>
+<script src="js/camera.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

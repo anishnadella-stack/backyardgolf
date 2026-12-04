@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Back Nine — Physics Test Range</title>
+<style>
+  body { margin: 0; background: #0f1512; color: #e8efe9; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; padding: 24px; }
+  h1 { margin: 0 0 4px; } .sub { color: #9fb5a8; margin-bottom: 18px; }
+  table { border-collapse: collapse; width: 100%; max-width: 1200px; }
+  td, th { border: 1px solid #24302a; padding: 6px 10px; text-align: left; vertical-align: top; }
+  th { background: #16201b; color: #9fb5a8; }
+  .pass { color: #45d483; font-weight: 800; } .fail { color: #ff6a55; font-weight: 800; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; margin: 20px 0; }
+  canvas { background: #131b17; border: 1px solid #24302a; border-radius: 8px; }
+  label { margin-right: 14px; } select, input { background: #0b1210; color: #e8efe9; border: 1px solid #2a3832; border-radius: 4px; padding: 4px; }
+  button { background: #1f8a52; color: #fff; border: 0; border-radius: 6px; padding: 6px 14px; font-weight: 700; cursor: pointer; }
+  .legend span { display: inline-block; margin-right: 14px; } .legend i { display: inline-block; width: 12px; height: 3px; margin-right: 5px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<h1>Physics test range</h1>
+<div class="sub">Repeatable shots under controlled conditions (flat range, standard air unless noted). Tunables live in <code>js/config.js</code>.</div>
+<table id="t"><tr><th></th><th>Test</th><th>Expected</th><th>Result</th></tr></table>
+
+<h2>Shot lab</h2>
+<div>
+  <label>Profile <select id="prof"><option value="tour">Tour</option><option value="amateur">Amateur</option></select></label>
+  <label>Club <select id="club"></select></label>
+  <label>Type <select id="type"></select></label>
+  <label>Wind mph <input id="wind" type="number" value="0" style="width:60px"></label>
+  <label>Wind dir <select id="wdir"><option value="3.14159">Into</option><option value="0">Helping</option><option value="1.5708">L→R</option><option value="-1.5708">R→L</option></select></label>
+  <label>Spin <input id="spin" type="number" step="0.1" value="0" style="width:60px"></label>
+  <label>Curve <input id="curve" type="number" step="0.1" value="0" style="width:60px"></label>
+  <label>Landing <select id="land"><option>fairway</option><option>green</option><option>rough</option></select></label>
+  <button id="go">Hit</button> <button id="clear">Clear</button>
+</div>
+<div class="row">
+  <canvas id="side" width="900" height="300"></canvas>
+  <canvas id="top" width="300" height="300"></canvas>
+</div>
+<div class="legend" id="legend"></div>
+<pre id="out"></pre>
+
+<script src="js/config.js"></script>
+<script src="js/environment.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/clubs.js"></script>
+<script src="js/course.js"></script>
+<script src="js/shot.js"></script>
+<script src="js/putting.js"></script>
+<script src="js/tests.js"></script>
+<script>
+  const res = Golf.Tests.run();
+  const t = document.getElementById("t");
+  for (const r of res) t.insertAdjacentHTML("beforeend", `<tr><td class="${r.pass ? "pass" : "fail"}">${r.pass ? "PASS" : "FAIL"}</td><td>${r.name}</td><td>${r.expect}</td><td>${r.value}</td></tr>`);
+
+  const $ = (id) => document.getElementById(id);
+  const fillClubs = () => { $("club").innerHTML = Golf.Clubs.clubs.filter((c) => !c.putter).map((c) => `<option value="${c.id}">${c.name} (${Math.round(c.stock.carry)})</option>`).join(""); $("club").value = "7i"; };
+  fillClubs();
+  $("type").innerHTML = Object.entries(Golf.SHOT_TYPES).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join("");
+  $("prof").onchange = () => { Golf.Clubs.init($("prof").value); fillClubs(); };
+  const shots = []; const colors = ["#46b4ff", "#ffd35c", "#ff6a55", "#45d483", "#c58cff", "#ffffff"];
+  function draw() {
+    const s = $("side").getContext("2d"), tp = $("top").getContext("2d");
+    s.clearRect(0, 0, 900, 300); tp.clearRect(0, 0, 300, 300);
+    const maxD = Math.max(120, ...shots.map((x) => x.sim.total)) * 1.05, maxH = Math.max(20, ...shots.map((x) => x.sim.apex)) * 1.3;
+    s.strokeStyle = "#24302a"; tp.strokeStyle = "#24302a";
+    for (let d = 0; d < maxD; d += 25) { const x = 30 + d / maxD * 860; s.beginPath(); s.moveTo(x, 0); s.lineTo(x, 280); s.stroke(); s.fillStyle = "#6f877a"; s.fillText(d, x + 2, 295); }
+    tp.beginPath(); tp.moveTo(150, 0); tp.lineTo(150, 300); tp.stroke();
+    shots.forEach((sh, i) => {
+      s.strokeStyle = tp.strokeStyle = colors[i % colors.length]; s.lineWidth = tp.lineWidth = 2;
+      s.beginPath(); sh.sim.frames.forEach((f, k) => { const x = 30 + (-f.y) / maxD * 860, y = 280 - f.z / maxH * 270; k ? s.lineTo(x, y) : s.moveTo(x, y); }); s.stroke();
+      tp.beginPath(); sh.sim.frames.forEach((f, k) => { const x = 150 + f.x * 3, y = 290 - (-f.y) / maxD * 280; k ? tp.lineTo(x, y) : tp.moveTo(x, y); }); tp.stroke();
+      for (const e of sh.sim.events) if (e.type === "bounce") { s.fillStyle = colors[i % colors.length]; s.fillRect(30 + (-e.y) / maxD * 860 - 2, 278, 4, 4); }
+    });
+    $("legend").innerHTML = shots.map((sh, i) => `<span><i style="background:${colors[i % colors.length]}"></i>${sh.label}: carry ${sh.sim.carry.toFixed(1)}, total ${sh.sim.total.toFixed(1)}, apex ${sh.sim.apex.toFixed(1)}, land ${sh.sim.landAngle.toFixed(0)}°, ${Math.round(sh.launch.spinRpm)} rpm</span>`).join("<br>");
+  }
+  $("go").onclick = () => {
+    const r = Golf.Tests.shot($("club").value, { type: $("type").value, windMph: +$("wind").value, windDir: +$("wdir").value, spin: +$("spin").value, shape: { curve: +$("curve").value }, landSurface: $("land").value, lie: $("type").value === "splash" ? "bunker" : "fairway" });
+    shots.push({ ...r, label: `${$("club").value} ${$("type").value}` });
+    $("out").textContent = JSON.stringify({ ballSpeedMph: +(r.launch.speed / Golf.MPH).toFixed(1), launchDeg: +r.launch.launchDeg.toFixed(1), spinRpm: Math.round(r.launch.spinRpm), tiltDeg: +r.launch.tiltDeg.toFixed(1), carry: +r.sim.carry.toFixed(1), total: +r.sim.total.toFixed(1), apex: +r.sim.apex.toFixed(1), flightTime: +r.sim.flightTime.toFixed(2), events: r.sim.events.map((e) => e.type).join(",") }, null, 1);
+    draw();
+  };
+  $("clear").onclick = () => { shots.length = 0; draw(); };
+  $("go").click();
+</script>
+</body>
+</html>
