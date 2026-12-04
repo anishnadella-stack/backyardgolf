@@ -38,6 +38,7 @@
       Golf.Golfer.create(Golf.Scene.scene);
       if (P.look) Golf.Golfer.setLook(P.look);
       Golf.Golfer.setStyle(P.style || "scott");
+      Golf.Golfer.setBrand(P.brand || "titleist");
       Golf.Scene.setQuality && Golf.Scene.setQuality(P.quality || "standard");
       Golf.Camera.init(Golf.Scene.camera);
       Golf.UI.init(this);
@@ -371,7 +372,8 @@
       const approach = !par3Tee && startD > 60 && landD < 25 && sim.carry > 60;
       if (isReplay) cam.setMode("replay");
       else if (shot.putt) cam.setMode(G.playT < 0.6 ? "putt" : "follow");
-      else if (G.playT < 0.5) cam.setMode("address");
+      // shots over 40 yds: stay behind the golfer a moment so you see the strike, the divot and the ball climbing away
+      else if (G.playT < (!shot.putt && (sim.carry || 0) > 40 ? 1.6 : 0.5)) cam.setMode("address");
       else if (sb && firstB && G.playT > firstB.t - 0.35) cam.setMode("spincam", { side: shot.landSide });
       else if (par3Tee && landT && G.playT > landT - 1.3) cam.setMode("flagView");
       else if (approach && landT && G.playT > landT - 1.1) cam.setMode("greenBird");
@@ -747,6 +749,7 @@
       window.addEventListener("keydown", (e) => {
         const tag = (e.target.tagName || "").toLowerCase();
         if (tag === "input" || tag === "select") return;
+        if ((e.key === "t" || e.key === "T") && Golf.Multi && Golf.Multi.code) { e.preventDefault(); Golf.Multi.chatFocus(); return; }
         Golf.Audio.ensure();
         if (Golf.UI.isOpen()) {
           if (e.key === "Enter") this.nextHole();

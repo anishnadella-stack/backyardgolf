@@ -105,6 +105,7 @@ const COURSES = [
       fringe: "#a9cc72", green: "#b4d87a", bunker: "#ecdcb0", bunkerEdge: "#b59d63",
       water: "#3c6f99", waterEdge: "#6d97bb", tee: "#a6c870", tree: "#4b5d34", treeHi: "#5f7442",
       trees: "none", treeEvery: 0, deepLabel: "Fescue",
+      fescue: { color: "#c9b978", color2: "#a19f5e", density: 1.5 },
       shrub: "#55682b", flower: ["#e9c93a", "#f0d44c"], shrubEvery: 5,
     },
     holes: [
@@ -138,7 +139,7 @@ const COURSES = [
     id: "stadium",
     name: "TPC Sawgrass",
     style: "Stadium Course · 18 holes",
-    tipsYds: 7275,
+    tipsYds: 7352,
     autoDogleg: false,
     firmness: 1.05,
     cornerHazard: "water",
@@ -157,42 +158,61 @@ const COURSES = [
       shrub: "#3c6a32", shrubEvery: 8,
     },
     holes: [
-      { par: 4, len: 415, dog: 22, end: 14, fw: [170, -24, 32], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.1] },
-        haz: [B(255, -21, 8, 18), B(-4, -16, 4, 8), B(-14, 15, 5, 5), T(150, 30, 12, 6)] },
-      { par: 5, len: 525, dog: -40, end: -22, fw: [180, -30, 32], elev: { tee: 4, mid: 3, green: 6, greenLift: 5 }, green: { r: 11, slope: [-0.15, 0.2] },
-        haz: [B(285, 22, 7, 14), T(240, -34, 14, 9), B(-14, 13, 5, 5), B(-3, -16, 4, 7), W(120, -38, 12, 30)] },
-      { par: 3, len: 177, dog: 0, end: -4, fw: null, elev: { tee: 4, mid: 2, green: 9, greenLift: 6 }, green: { r: 12, slope: [0.2, 0.15] },
+      // Holes traced from a satellite plan of the Stadium Course; `yds` = the real tournament-tee yardage.
+      // 1 — slight dogleg right, sand left in the landing zone, sand both sides of the green
+      { par: 4, yds: 424, dog: 20, end: 12, fw: [190, -24, 30], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.1] },
+        haz: [B(255, -22, 8, 22), B(-5, -17, 5, 9), B(-12, 16, 5, 5), T(150, 32, 12, 6)] },
+      // 2 — par 5 bending left along water, bunkers right of the layup, a tight green
+      { par: 5, yds: 555, dog: -40, end: -24, fw: [185, -30, 32], elev: { tee: 4, mid: 3, green: 6, greenLift: 5 }, green: { r: 11, slope: [-0.15, 0.2] },
+        haz: [W(150, -36, 12, 60), B(330, 24, 7, 18), B(-14, 13, 5, 5), B(-3, -16, 4, 7), T(250, 36, 14, 9)] },
+      // 3 — raised par 3, sand left and short
+      { par: 3, yds: 182, dog: 0, end: -4, fw: null, elev: { tee: 4, mid: 2, green: 9, greenLift: 6 }, green: { r: 12, slope: [0.2, 0.15] },
         haz: [B(-12, -15, 5, 6), B(-2, 16, 4, 6), S(80, -24, 14, 8)] },
-      { par: 4, len: 380, dog: -14, end: -10, fw: [160, -22, 30], elev: { tee: 4, mid: 2, green: 2, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0] },
-        haz: [W(-34, -27, 13, 34), B(240, 21, 6, 12), B(-3, 15, 4, 7)] },
-      { par: 4, len: 466, dog: 6, end: 4, fw: [185, -22, 32], elev: { tee: 6, mid: 4, green: 6, greenLift: 4 }, green: { r: 13, slope: [0.1, -0.25] },
-        haz: [B(270, 23, 8, 16), B(-4, -17, 5, 8), B(-4, 17, 5, 8), T(300, -34, 14, 7)] },
-      { par: 4, len: 388, dog: 26, end: 16, fw: [165, -22, 30], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [0.25, 0.1] },
-        haz: [W(110, 30, 14, 34), B(240, -22, 7, 12), B(-3, -15, 4, 7), T(250, 34, 14, 7)] },
-      { par: 4, len: 446, dog: -12, end: -14, fw: [180, -24, 30], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.2, -0.15] },
-        haz: [W(-80, -32, 13, 58), B(250, 22, 7, 40), B(-2, 16, 4, 7)] },
-      { par: 3, len: 237, dog: 0, end: 5, fw: [180, -18, 26], elev: { tee: 8, mid: 3, green: 4, greenLift: 3 }, green: { r: 14, slope: [-0.15, 0.15] },
-        haz: [B(-5, -18, 5, 9), B(-18, 14, 6, 5), S(110, 26, 14, 8)] },
-      { par: 5, len: 575, dog: 34, end: 22, fw: [190, -24, 32], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [-0.2, 0.15] },
-        haz: [W(-110, 0, 34, 4), B(290, -22, 8, 14), B(-3, -16, 4, 7), B(-14, 14, 5, 5), T(260, 34, 14, 8)] },
-      { par: 4, len: 418, dog: -18, end: -14, fw: [175, -22, 30], elev: { tee: 5, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [0.15, -0.2] },
-        haz: [B(235, -25, 7, 50), B(-3, 16, 4, 7), B(-16, -12, 5, 5)] },
-      { par: 5, len: 550, dog: -48, end: -30, fw: [180, -26, 32], elev: { tee: 4, mid: 3, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0.15] },
-        haz: [W(-62, -34, 15, 70), B(300, 25, 8, 40), B(-3, 16, 4, 7), T(200, 36, 14, 7)] },
-      { par: 4, len: 352, dog: -22, end: -18, fw: [150, -40, 30], elev: { tee: 5, mid: 4, green: 3, greenLift: 3 }, green: { r: 11, slope: [0.25, 0.1] },
-        haz: [W(-16, -28, 11, 28), B(200, 18, 6, 12), B(-24, 10, 6, 5)] },
-      { par: 3, len: 181, dog: 0, end: -4, fw: null, elev: { tee: 6, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.25, 0.1] },
-        haz: [W(-8, -27, 11, 22), B(-3, 16, 4, 7), B(-16, 8, 5, 4)] },
-      { par: 4, len: 472, dog: -26, end: -20, fw: [185, -22, 30], elev: { tee: 7, mid: 3, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
-        haz: [B(255, -25, 8, 60), B(-3, 16, 4, 8), T(250, 34, 14, 7)] },
-      { par: 4, len: 444, dog: 16, end: 12, fw: [180, -22, 30], elev: { tee: 6, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [-0.15, -0.2] },
-        haz: [B(255, 22, 8, 14), B(-3, -16, 4, 7), B(-14, 14, 5, 5), T(200, -34, 14, 7)] },
-      { marks: [["mound", -30, 40, 10, 45, 3], ["mound", 250, -38, 10, 40, 2.5]], par: 5, len: 515, dog: -30, end: -8, fw: [180, -20, 32], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.25, 0.1] },
-        haz: [W(-26, 31, 14, 46), T(300, 18, 3, 1), B(250, -24, 8, 14), B(-3, -16, 4, 7)] },
-      { marks: [["bulkhead", 0, 0], ["mound", "g+48", 0, 34, 9, 4], ["mound", -10, -46, 9, 26, 3.5], ["mound", -10, 44, 9, 26, 3.5]], par: 3, len: 137, dog: 0, end: 0, fw: null, elev: { tee: 8, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.15, 0.15], shape: 0.4 },
+      // 4 — short par 4, water short-left of the green, waste bunker right
+      { par: 4, yds: 387, dog: -14, end: -10, fw: [175, -24, 30], elev: { tee: 4, mid: 2, green: 2, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0] },
+        haz: [W(-34, -27, 13, 36), B(245, 21, 6, 16), B(-3, 15, 4, 7)] },
+      // 5 — long, nearly straight; long bunker right, sand both sides of the green
+      { par: 4, yds: 469, dog: 6, end: 4, fw: [200, -22, 32], elev: { tee: 6, mid: 4, green: 6, greenLift: 4 }, green: { r: 13, slope: [0.1, -0.25] },
+        haz: [B(285, 23, 8, 20), B(-4, -17, 5, 8), B(-4, 17, 5, 8), T(300, -34, 14, 7)] },
+      // 6 — dogleg right over a pond off the tee, bunker left of the landing zone
+      { par: 4, yds: 413, dog: 26, end: 16, fw: [180, -22, 30], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [0.25, 0.1] },
+        haz: [W(110, 30, 14, 34), B(255, -22, 7, 12), B(-3, -15, 4, 7), T(250, 34, 14, 7)] },
+      // 7 — water all down the left, long waste bunker right
+      { par: 4, yds: 450, dog: -12, end: -14, fw: [190, -24, 30], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.2, -0.15] },
+        haz: [W(-110, -33, 13, 90), B(260, 22, 7, 45), B(-2, 16, 4, 7)] },
+      // 8 — long par 3, water short-left, sand left and right
+      { par: 3, yds: 236, dog: 0, end: 5, fw: [180, -18, 26], elev: { tee: 8, mid: 3, green: 4, greenLift: 3 }, green: { r: 14, slope: [-0.15, 0.15] },
+        haz: [W(120, -26, 12, 34), B(-5, -18, 5, 9), B(-18, 14, 6, 5), S(110, 26, 14, 8)] },
+      // 9 — par 5 back to the clubhouse: water left of the drive, creek across the layup
+      { par: 5, yds: 601, dog: 34, end: 22, fw: [200, -24, 32], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [-0.2, 0.15] },
+        haz: [W(330, -34, 12, 50), W(-110, 0, 34, 4), B(300, -22, 8, 14), B(-3, -16, 4, 7), B(-14, 14, 5, 5), T(260, 34, 14, 8)] },
+      // 10 — mirror of 1: dogleg left, pond left by the tee, waste bunker down the left
+      { par: 4, yds: 419, dog: -18, end: -14, fw: [185, -22, 30], elev: { tee: 5, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [0.15, -0.2] },
+        haz: [W(70, -30, 12, 26), B(245, -25, 7, 50), B(-3, 16, 4, 7), B(-16, -12, 5, 5)] },
+      // 11 — par 5 doglegging left, water down the left by the green, waste bunker right of the layup
+      { par: 5, yds: 573, dog: -48, end: -30, fw: [190, -26, 32], elev: { tee: 4, mid: 3, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0.15] },
+        haz: [W(-62, -34, 15, 75), B(320, 25, 8, 40), B(-3, 16, 4, 7), T(200, 36, 14, 7)] },
+      // 12 — short, drivable par 4: water left of the green
+      { par: 4, yds: 365, dog: -22, end: -18, fw: [160, -40, 30], elev: { tee: 5, mid: 4, green: 3, greenLift: 3 }, green: { r: 11, slope: [0.25, 0.1] },
+        haz: [W(-16, -28, 11, 30), B(205, 18, 6, 12), B(-24, 10, 6, 5)] },
+      // 13 — par 3 with water all along the left
+      { par: 3, yds: 183, dog: 0, end: -4, fw: null, elev: { tee: 6, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.25, 0.1] },
+        haz: [W(-10, -27, 11, 28), B(-3, 16, 4, 7), B(-16, 8, 5, 4)] },
+      // 14 — long par 4, waste bunker the length of the left side
+      { par: 4, yds: 485, dog: -26, end: -20, fw: [195, -22, 30], elev: { tee: 7, mid: 3, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
+        haz: [B(270, -25, 8, 70), B(-3, 16, 4, 8), T(250, 34, 14, 7)] },
+      // 15 — dogleg right, bunker right of the landing zone, sand round the green
+      { par: 4, yds: 470, dog: 16, end: 12, fw: [195, -22, 30], elev: { tee: 6, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [-0.15, -0.2] },
+        haz: [B(270, 22, 8, 16), B(-3, -16, 4, 7), B(-14, 14, 5, 5), T(200, -34, 14, 7)] },
+      // 16 — reachable par 5, water right all the way round the green, big tree left
+            { marks: [["mound", -30, 40, 10, 45, 3], ["mound", 250, -38, 10, 40, 2.5]], par: 5, yds: 537, dog: -30, end: -8, fw: [190, -20, 32], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.25, 0.1] },
+        haz: [W(-40, 31, 14, 60), T(300, 18, 3, 1), B(260, -24, 8, 14), B(-3, -16, 4, 7)] },
+      // 17 — the island green
+            { marks: [["bulkhead", 0, 0], ["mound", "g+48", 0, 34, 9, 4], ["mound", -10, -46, 9, 26, 3.5], ["mound", -10, 44, 9, 26, 3.5]], par: 3, yds: 141, dog: 0, end: 0, fw: null, elev: { tee: 8, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.15, 0.15], shape: 0.4 },
         haz: [["island", 1.5, 0, 34, 30], W(70, 0, 38, 30), B(-2, 13, 2.5, 3.5), S(20, -30, 12, 10)] },
-      { marks: [["clubhouse", "g+70", 22, 64, 20, 11, "med"], ["mound", -60, 40, 10, 60, 3.5], ["mound", 200, 40, 10, 50, 2.5]], par: 4, len: 455, dog: -42, end: -26, fw: [190, -22, 32], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
-        haz: [W(250, -38, 20, 170), B(270, 24, 8, 14), B(-2, 17, 5, 9), T(200, 36, 14, 7)] },
+      // 18 — water all down the left to the clubhouse
+            { marks: [["clubhouse", "g+70", 22, 64, 20, 11, "med"], ["mound", -60, 40, 10, 60, 3.5], ["mound", 200, 40, 10, 50, 2.5]], par: 4, yds: 462, dog: -42, end: -26, fw: [195, -22, 32], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
+        haz: [W(260, -38, 20, 185), B(275, 24, 8, 14), B(-2, 17, 5, 9), T(200, 36, 14, 7)] },
     ],
   },
 
@@ -215,7 +235,8 @@ const COURSES = [
       oob: "#253820", deep: "#94744c", rough: "#3f8030", fairway: "#5cb03e", fairway2: "#78c356",
       fringe: "#7ec85b", green: "#92d76f", bunker: "#f4efe3", bunkerEdge: "#d6cbb0",
       water: "#2a6a8a", waterEdge: "#5a98b5", tee: "#78c356", tree: "#1d4325", treeHi: "#2e5d33",
-      trees: ["pine", "pine", "pine", "pine", "magnolia"], treeEvery: 5, deepLabel: "Pine Straw",
+      trees: ["pine", "pine", "pine", "pine", "magnolia"], treeEvery: 5, deepLabel: "Pine Straw", loblolly: true,
+      fescue: { color: "#7f8f4a", color2: "#5f7a3c", density: 0.35 },
       shrub: "#2c582c", flower: ["#e8579a", "#f3a2c6", "#ffffff", "#d3387a", "#f06aa8"], shrubEvery: 6,
     },
     holes: [
@@ -250,7 +271,7 @@ const COURSES = [
       { par: 5, len: 545, dog: 8, end: -6, fw: [190, -40, 40], elev: { tee: 26, mid: 18, green: 2, greenLift: 1 }, green: { r: 14, slope: [-0.15, -0.2] },
         haz: [W(-26, 0, 30, 12), B(-2, 18, 4, 6), T(260, -34, 14, 9)] },
       { par: 3, len: 170, dog: 0, end: 8, fw: null, elev: { tee: 10, mid: 2, green: 4, greenLift: 2 }, green: { r: 15, slope: [-0.3, 0.1] },
-        haz: [W(80, -10, 24, 72), B(-4, 17, 4, 7), B(-15, 12, 4, 4), S(40, 34, 14, 10)] },
+        haz: [W(100, -12, 24, 62), B(-4, 17, 4, 7), B(-15, 12, 4, 4), S(40, 34, 14, 10)] },
       { par: 4, len: 435, dog: -8, end: -4, fw: [180, -24, 38], elev: { tee: 14, mid: 18, green: 26, greenLift: 4 }, green: { r: 14, slope: [0.1, 0.25] },
         haz: [B(-16, -6, 6, 3.5), B(-16, 7, 5, 3.5), T(220, -26, 14, 8)] },
       { marks: [["clubhouse", "g+64", -18, 56, 20, 10, "augusta"], ["tree1", "g+36", -34, 16, 20, "round"], ["leaderboard", -140, 42, 16, 6, 1.57]], par: 4, len: 460, dog: 45, end: 26, fw: [180, -22, 32], elev: { tee: 20, mid: 30, green: 55, greenLift: 5 }, green: { r: 14, slope: [0.1, 0.3] },
@@ -341,6 +362,7 @@ const COURSES = [
       water: "#3c6f99", waterEdge: "#6d97bb", tee: "#a6c870", tree: "#4b5d34", treeHi: "#5f7442",
       trees: "none", treeEvery: 0, deepLabel: "Gorse",
       tufts: { color: "#b9b06a", color2: "#8f9a55", density: 0.9 },
+      fescue: { color: "#c8b874", color2: "#9c9a5a", density: 1.6 },
       shrub: "#55682b", flower: ["#e9c93a", "#f0d44c"], shrubEvery: 4,
     },
     holes: [

@@ -54,8 +54,15 @@
       this.ball = new T.Mesh(new T.SphereGeometry(0.042, 24, 16), new T.MeshStandardMaterial({ map: btex, roughness: 0.35 }));
       this.ball.castShadow = true;
       this.scene.add(this.ball);
-      this.ballGlow = new T.Mesh(new T.SphereGeometry(0.042, 12, 8), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false }));
+      this.ballGlow = new T.Mesh(new T.SphereGeometry(0.042, 12, 8), new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false }));
       this.scene.add(this.ballGlow);
+      // constant-size marker so the ball is easy to find on the ground from any camera distance
+      { const mc = document.createElement("canvas"); mc.width = mc.height = 64; const x = mc.getContext("2d");
+        x.fillStyle = "rgba(0,0,0,0.55)"; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill();
+        x.fillStyle = "#ffffff"; x.beginPath(); x.arc(32, 32, 20, 0, 7); x.fill();
+        x.strokeStyle = "rgba(255,230,90,0.95)"; x.lineWidth = 5; x.beginPath(); x.arc(32, 32, 27, 0, 7); x.stroke();
+        this.ballMark = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(mc), sizeAttenuation: false, depthWrite: false, transparent: true }));
+        this.ballMark.scale.set(0.022, 0.022, 1); this.ballMark.renderOrder = 15; this.scene.add(this.ballMark); }
       this.tee = new T.Mesh(new T.CylinderGeometry(0.012, 0.006, 0.07, 8), new T.MeshLambertMaterial({ color: 0xf0f0f0 }));
       this.scene.add(this.tee);
 
@@ -101,7 +108,9 @@
     // ---------------------------------------------------------------------
     paintTexture(H) {
       const th0 = H.course.theme, g = H.grid;
-      const th = {}; for (const k in th0) th[k] = typeof th0[k] === "string" && th0[k][0] === "#" ? tone(th0[k]) : th0[k];
+      // grass is graded darker and richer green (closer to real turf); everything else just gets the soft tone
+      const GRASS = new Set(["fairway", "fairway2", "rough", "fringe", "green", "tee", "deep"]);
+      const th = {}; for (const k in th0) th[k] = typeof th0[k] === "string" && th0[k][0] === "#" ? (GRASS.has(k) ? grass(th0[k], k) : tone(th0[k])) : th0[k];
       const tw = g.maxX - g.minX, thh = g.maxY - g.minY;
       const ppy = Math.min(6, 8192 / Math.max(tw, thh), this.renderer.capabilities.maxTextureSize / Math.max(tw, thh));
       const cv = document.createElement("canvas");
@@ -208,11 +217,18 @@
       c.setTransform(1, 0, 0, 1, 0, 0);
       const img = c.getImageData(0, 0, cv.width, cv.height), d = img.data;
       let seed = 1;
-      for (let i = 0; i < d.length; i += 4) {
+      // turf mottling: soft patches a couple of yards across (real grass is never one flat colour)
+      const S = Math.max(4, Math.round(2.6 * ppy)), gw = Math.ceil(cv.width / S) + 2, gh = Math.ceil(cv.height / S) + 2;
+      const mg = new Float32Array(gw * gh); for (let k = 0; k < mg.length; k++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; mg[k] = ((seed >> 16) & 255) / 255 - 0.5; }
+      const W = cv.width;
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
         seed = (seed * 1103515245 + 12345) & 0x7fffffff;
         const n = ((seed >> 16) & 255) / 255 - 0.5;
+        const px = p % W, py = (p / W) | 0, gx = px / S, gy = py / S, ix = gx | 0, iy = gy | 0, fx = gx - ix, fy = gy - iy;
+        const m0 = mg[iy * gw + ix] * (1 - fx) + mg[iy * gw + ix + 1] * fx, m1 = mg[(iy + 1) * gw + ix] * (1 - fx) + mg[(iy + 1) * gw + ix + 1] * fx;
+        const mot = 1 + (m0 * (1 - fy) + m1 * fy) * 0.16;
         const k = n * 9;
-        d[i] += k; d[i + 1] += k * 1.1; d[i + 2] += k * 0.7;
+        d[i] = d[i] * mot + k; d[i + 1] = d[i + 1] * mot + k * 1.1; d[i + 2] = d[i + 2] * mot + k * 0.7;
       }
       c.putImageData(img, 0, 0);
       return { canvas: cv, ppy };
@@ -297,6 +313,7 @@
       this.addTargets(grp, H);
       this.addLandmarks(grp, H);
       this.addTufts(grp, H, th);
+      this.addFescue(grp, H, th);
       if (H.stakes && H.stakes.length) {
         const im = new T.InstancedMesh(new T.CylinderGeometry(0.035, 0.035, 0.75, 6), new T.MeshLambertMaterial({ color: 0xffffff }), H.stakes.length);
         const dm = new T.Object3D(), cols = { red: 0xd63028, yellow: 0xf0c828, white: 0xffffff };
@@ -341,14 +358,46 @@
         grp.add(im);
       };
       const crownMat = this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff }));
-      // pine: trunk + two stacked cones
-      make(new T.CylinderGeometry(0.12, 0.2, 1, 6), trunkMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.15, t.y); d.scale.set(t.r * 0.6, t.h * 0.3, t.r * 0.6); d.rotation.set(0, 0, 0); });
-      make(new T.ConeGeometry(1, 1, 8), crownMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.52, t.y); d.scale.set(t.r, t.h * 0.75, t.r); d.rotation.set(0, t.v * 6, 0); });
-      make(new T.ConeGeometry(1, 1, 8), crownMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.78, t.y); d.scale.set(t.r * 0.7, t.h * 0.45, t.r * 0.7); d.rotation.set(0, t.v * 3, 0); });
-      // round: trunk + lumpy crown
-      make(new T.CylinderGeometry(0.15, 0.25, 1, 6), trunkMat, kinds.round, (t, d) => { d.position.set(t.x, t.base + t.h * 0.22, t.y); d.scale.set(t.r * 0.5, t.h * 0.45, t.r * 0.5); d.rotation.set(0, 0, 0); });
-      make(new T.IcosahedronGeometry(1, 1), crownMat, kinds.round, (t, d) => { d.position.set(t.x, t.base + t.h * 0.62, t.y); d.scale.set(t.r, t.h * 0.42, t.r); d.rotation.set(t.v, t.v * 5, 0); });
-      make(new T.IcosahedronGeometry(1, 1), crownMat, kinds.round, (t, d) => { d.position.set(t.x + t.r * 0.35, t.base + t.h * 0.78, t.y - t.r * 0.2); d.scale.set(t.r * 0.65, t.h * 0.3, t.r * 0.65); d.rotation.set(0, t.v * 2, t.v); });
+      // lumpy foliage: an icosphere with its vertices pushed in/out (reads as clumps of leaves, not a ball)
+      const lumpy = (detail, amt, seed) => {
+        const g = new T.IcosahedronGeometry(1, detail), p = g.attributes.position, r = U.mulberry32(seed), cache = new Map();
+        for (let i = 0; i < p.count; i++) {
+          const key = `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`;
+          if (!cache.has(key)) cache.set(key, 1 + (r() - 0.5) * amt);
+          const f = cache.get(key); p.setXYZ(i, p.getX(i) * f, p.getY(i) * f, p.getZ(i) * f);
+        }
+        g.computeVertexNormals(); return g;
+      };
+      const tierCone = (seed) => {   // drooping, ragged conifer tier
+        const g = new T.ConeGeometry(1, 1, 11, 2, true), p = g.attributes.position, r = U.mulberry32(seed);
+        for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < -0.4) { const f = 0.85 + r() * 0.3; p.setXYZ(i, p.getX(i) * f, y - r() * 0.12, p.getZ(i) * f); } }
+        g.computeVertexNormals(); return g;
+      };
+      const varied = (t, k) => new T.Color(th.tree).lerp(new T.Color(th.treeHi), U.clamp(t.v * 0.8 + k * 0.12 + 0.05, 0, 1));
+      const makeV = (geo, mat, list, fn, k = 0) => {
+        if (!list.length) return;
+        const im = new T.InstancedMesh(geo, mat, list.length);
+        list.forEach((t, i) => { fn(t, dummy); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, varied(t, k)); });
+        im.castShadow = true; grp.add(im);
+      };
+      if (th.loblolly) {
+        // tall Georgia pines: long bare trunk, crown only in the top third
+        make(new T.CylinderGeometry(0.1, 0.17, 1, 7), trunkMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.36, t.y); d.scale.set(t.r * 0.42, t.h * 0.74, t.r * 0.42); d.rotation.set(0, 0, (t.v - 0.5) * 0.05); });
+        const lb = lumpy(1, 0.5, 11);
+        makeV(lb, crownMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.78, t.y); d.scale.set(t.r * 0.8, t.h * 0.17, t.r * 0.8); d.rotation.set(0, t.v * 6, 0); }, 0);
+        makeV(lb, crownMat, kinds.pine, (t, d) => { d.position.set(t.x + t.r * 0.4, t.base + t.h * 0.9, t.y + t.r * 0.2); d.scale.set(t.r * 0.6, t.h * 0.13, t.r * 0.6); d.rotation.set(0, t.v * 3, 0); }, 1);
+        makeV(lb, crownMat, kinds.pine, (t, d) => { d.position.set(t.x - t.r * 0.35, t.base + t.h * 0.66, t.y - t.r * 0.25); d.scale.set(t.r * 0.55, t.h * 0.12, t.r * 0.55); d.rotation.set(0, t.v * 9, 0); }, 2);
+      } else {
+        // conifer: trunk + four ragged tiers
+        make(new T.CylinderGeometry(0.1, 0.2, 1, 6), trunkMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.2, t.y); d.scale.set(t.r * 0.55, t.h * 0.4, t.r * 0.55); d.rotation.set(0, 0, 0); });
+        const tiers = [[0.36, 1.0, 0.42], [0.53, 0.8, 0.36], [0.69, 0.6, 0.3], [0.83, 0.38, 0.26]];
+        tiers.forEach(([y, w, hh], k) => makeV(tierCone(31 + k), crownMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * y, t.y); d.scale.set(t.r * w, t.h * hh, t.r * w); d.rotation.set(0, t.v * 6 + k, 0); }, k));
+      }
+      // broadleaf: short trunk + 4 leafy clumps
+      make(new T.CylinderGeometry(0.13, 0.25, 1, 7), trunkMat, kinds.round, (t, d) => { d.position.set(t.x, t.base + t.h * 0.24, t.y); d.scale.set(t.r * 0.5, t.h * 0.48, t.r * 0.5); d.rotation.set(0, 0, 0); });
+      const leaf = lumpy(2, 0.38, 7);
+      const lobes = [[0, 0.62, 0, 0.95, 0.4], [0.42, 0.72, 0.2, 0.62, 0.3], [-0.38, 0.7, -0.22, 0.6, 0.3], [0.05, 0.85, -0.05, 0.55, 0.26]];
+      lobes.forEach(([ox, y, oz, w, hh], k) => makeV(leaf, crownMat, kinds.round, (t, d) => { d.position.set(t.x + ox * t.r, t.base + t.h * y, t.y + oz * t.r); d.scale.set(t.r * w, t.h * hh, t.r * w); d.rotation.set(t.v * k, t.v * 5 + k, 0); }, k));
       // palm: tall leaning trunk + fronds (7 per tree)
       const palmTrunk = new T.MeshLambertMaterial({ color: 0x8a7458 });
       make(new T.CylinderGeometry(0.16, 0.28, 1, 7), palmTrunk, kinds.palm, (t, d) => { d.position.set(t.x, t.base + t.h * 0.47, t.y); d.scale.set(1, t.h * 0.95, 1); d.rotation.set(0, 0, (t.v - 0.5) * 0.12); });
@@ -496,6 +545,46 @@
       if (this.holeRef) this.holeRef._crowdMoves = (this.holeRef._crowdMoves || 0) + 1;
       this.crowdMesh.instanceMatrix.needsUpdate = true; this.crowdHeads.instanceMatrix.needsUpdate = true;
       this.crowdPooled = null;
+    },
+
+    /** Fescue (3-4 ft wispy grass) and brush in the native areas past the rough, on every course. */
+    addFescue(grp, H, th) {
+      const r = U.mulberry32((H.index || 0) * 29 + 3), hi = this.quality === "high";
+      const fes = th.fescue || { color: "#a9a86a", color2: "#6f8a45" };
+      const pts = [], brush = [];
+      const n = Math.round((hi ? 7000 : 3200) * (fes.density ?? 1)), inner = H.w / 2 + H.roughW + 2, outer = inner + H.deepW + 22;
+      for (let k = 0; k < n * 4 && pts.length < n; k++) {
+        const s2 = -15 + r() * (H.total + 40), c0 = H.at(U.clamp(s2, 0, H.total)), n0 = H.nrm(U.clamp(s2, 0, H.total));
+        const off = (r() < 0.5 ? -1 : 1) * (inner + r() * (outer - inner));
+        const x = c0.x + n0.x * off, y = c0.y + n0.y * off, sf = H.surfaceAt(x, y);
+        if ((sf !== "deep" && sf !== "oob") || Math.hypot(x - H.green.x, y - H.green.y) < H.green.r + 12 || Math.hypot(x, y) < 14) continue;
+        // clumps: fescue gathers in drifts
+        const clump = 1 + Math.floor(r() * 4);
+        for (let c = 0; c < clump; c++) { const xx = x + (r() - 0.5) * 2.2, yy = y + (r() - 0.5) * 2.2; pts.push({ x: xx, y: yy, z: this.holeHeight(xx, yy), h: 1.0 + r() * 0.35, v: r() }); }
+        if (r() < 0.06) brush.push({ x: x + (r() - 0.5) * 4, y: y + (r() - 0.5) * 4, s: 0.8 + r() * 1.4, v: r() });
+      }
+      if (pts.length) {
+        // one clump = 14 thin, uneven blades
+        const pos = [], rr = U.mulberry32(5);
+        for (let b = 0; b < 14; b++) {
+          const a = rr() * Math.PI * 2, lean = 0.03 + rr() * 0.16, h = 0.55 + rr() * 0.5, w = 0.018 + rr() * 0.01;
+          const tx = Math.cos(a) * lean, tz = Math.sin(a) * lean, px = -Math.sin(a) * w, pz = Math.cos(a) * w;
+          pos.push(-px, 0, -pz, px, 0, pz, tx, h, tz);
+          pos.push(tx * 0.5 - px * 0.6, h * 0.5, tz * 0.5 - pz * 0.6, tx * 0.5 + px * 0.6, h * 0.5, tz * 0.5 + pz * 0.6, tx * 1.15, h * 1.05, tz * 1.15);
+        }
+        const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+        const im = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide })), pts.length);
+        const d = new T.Object3D(), c1 = new T.Color(fes.color), c2 = new T.Color(fes.color2);
+        pts.forEach((p, i) => { d.position.set(p.x, p.z - 0.05, p.y); d.scale.set(p.h, p.h, p.h); d.rotation.set(0, p.v * 6.28, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, p.v)); });
+        grp.add(im);
+      }
+      if (brush.length) {
+        const g = new T.IcosahedronGeometry(1, 1);
+        const im = new T.InstancedMesh(g, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff })), brush.length);
+        const d = new T.Object3D(), c1 = new T.Color(th.shrub || "#3c5a2c"), c2 = new T.Color("#6b6a3a");
+        brush.forEach((b, i) => { const z = this.holeHeight(b.x, b.y); d.position.set(b.x, z + b.s * 0.35, b.y); d.scale.set(b.s, b.s * 0.6, b.s * 0.9); d.rotation.set(0, b.v * 6, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, b.v * 0.6)); });
+        im.castShadow = true; grp.add(im);
+      }
     },
 
     /** Long grass you can see: thick rough (Oakmont) / wispy fescue (links). theme.tufts = { color, density }. */
@@ -762,26 +851,60 @@
      * Pass null to hide.
      */
     /** Shift held off the green: a small grid draped around the ball so you can see the lie (slope) yourself. */
+    /** Shift held off the green: the same read as on the green — a green grid draped over the ground round the
+     *  ball, dots drifting downhill (faster = steeper), and a label with the stance slope. */
     showLieGrid(H, ball, aim) {
-      while (this.lieGroup.children.length) { const c = this.lieGroup.children.pop(); c.geometry && c.geometry.dispose(); c.material && c.material.dispose(); }
-      if (!H) return;
-      const u = { x: Math.sin(aim), y: -Math.cos(aim) }, v = { x: -u.y, y: u.x };
-      const back = 2.5, fwd = 3.5, half = 3, step = 0.5, pos = [], col = [];
-      const pt = (a, b) => { const x = ball.x + u.x * a + v.x * b, y = ball.y + u.y * a + v.y * b; return { p: V(x, y, H.heightAt(x, y) + 0.02), f: 1 - Math.min(1, Math.hypot(a / (a > 0 ? fwd : back), b / half)) }; };
-      const seg = (a0, b0, a1, b1) => {
-        const n = Math.max(2, Math.ceil(Math.hypot(a1 - a0, b1 - b0) / 0.25));
-        for (let i = 0; i < n; i++) {
-          const A = pt(a0 + (a1 - a0) * i / n, b0 + (b1 - b0) * i / n), B = pt(a0 + (a1 - a0) * (i + 1) / n, b0 + (b1 - b0) * (i + 1) / n);
-          if (A.f <= 0 && B.f <= 0) continue;
-          pos.push(A.p.x, A.p.y, A.p.z, B.p.x, B.p.y, B.p.z);
-          for (const f of [A.f, B.f]) { const k = Math.max(0, Math.min(1, f * 1.6)); col.push(k, k, k); }
+      while (this.lieGroup.children.length) { const c = this.lieGroup.children.pop(); c.geometry && c.geometry.dispose(); c.material && c.material.map && c.material.map.dispose(); }
+      if (!H) { if (this._lieOwnsGrid) { this.showPuttGrid(null); this._lieOwnsGrid = false; } return; }
+      while (this.gridGroup.children.length) { const c = this.gridGroup.children.pop(); c.geometry && c.geometry.dispose(); }
+      this._lieOwnsGrid = true;
+      const u = { x: Math.sin(aim), y: -Math.cos(aim) }, v = { x: -u.y, y: u.x }, R = 4.5, step = 0.5;
+      const inside = (x, y) => Math.hypot(x - ball.x, y - ball.y) <= R;
+      const pos = [];
+      const addLine = (ax, ay, bx, by) => {
+        const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.25)); let prev = null;
+        for (let i = 0; i <= n; i++) {
+          const x = ax + (bx - ax) * (i / n), y = ay + (by - ay) * (i / n);
+          const cur = inside(x, y) ? V(x, y, H.heightAt(x, y) + 0.03) : null;
+          if (prev && cur) pos.push(prev.x, prev.y, prev.z, cur.x, cur.y, cur.z);
+          prev = cur;
         }
       };
-      for (let a = -back; a <= fwd + 1e-6; a += step) seg(a, -half, a, half);
-      for (let b = -half; b <= half + 1e-6; b += step) seg(-back, b, fwd, b);
-      const g = new T.BufferGeometry();
-      g.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new T.Float32BufferAttribute(col, 3));
-      this.lieGroup.add(new T.LineSegments(g, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.8, blending: T.AdditiveBlending, depthWrite: false })));
+      for (let a = -R; a <= R + 1e-6; a += step) addLine(ball.x + u.x * a - v.x * R, ball.y + u.y * a - v.y * R, ball.x + u.x * a + v.x * R, ball.y + u.y * a + v.y * R);
+      for (let b = -R; b <= R + 1e-6; b += step) addLine(ball.x + v.x * b - u.x * R, ball.y + v.y * b - u.y * R, ball.x + v.x * b + u.x * R, ball.y + v.y * b + u.y * R);
+      // dark disc under the grid so the lines read on any grass
+      const sv = [], si = [], N = 36;
+      sv.push(...Object.values(V(ball.x, ball.y, H.heightAt(ball.x, ball.y) + 0.02)));
+      for (let k = 0; k <= N; k++) { const a = (k / N) * Math.PI * 2, x = ball.x + Math.cos(a) * (R + 0.3), y = ball.y + Math.sin(a) * (R + 0.3); const p = V(x, y, H.heightAt(x, y) + 0.02); sv.push(p.x, p.y, p.z); if (k) si.push(0, k, k + 1); }
+      const sg = new T.BufferGeometry(); sg.setAttribute("position", new T.Float32BufferAttribute(sv, 3)); sg.setIndex(si);
+      this.gridGroup.add(new T.Mesh(sg, new T.MeshBasicMaterial({ color: 0x0c3a14, transparent: true, opacity: 0.35, depthWrite: false })));
+      const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+      this.gridGroup.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x7dff6e, transparent: true, opacity: 0.85, depthWrite: false })));
+      const samples = [];
+      for (let a = -R; a <= R; a += 1) for (let b = -R; b <= R; b += 1) {
+        const x = ball.x + u.x * a + v.x * b, y = ball.y + u.y * a + v.y * b;
+        if (!inside(x, y)) continue;
+        const sl = Golf.Putting.slopeAt(H, x, y);
+        samples.push({ x, y, z: H.heightAt(x, y), pct: sl.pct, dir: sl.dir, ph: Math.random() });
+      }
+      this.gridSamples = samples;
+      const dgeo = new T.BufferGeometry(); dgeo.setAttribute("position", new T.Float32BufferAttribute(new Float32Array(samples.length * 3), 3));
+      if (!this.dotTex) { const dc = document.createElement("canvas"); dc.width = dc.height = 32; const dx2 = dc.getContext("2d"); dx2.fillStyle = "#fff"; dx2.beginPath(); dx2.arc(16, 16, 13, 0, 7); dx2.fill(); this.dotTex = new T.CanvasTexture(dc); }
+      this.gridDots = new T.Points(dgeo, new T.PointsMaterial({ color: 0xffffff, map: this.dotTex, size: 0.09, transparent: true, opacity: 0.95, depthWrite: false, alphaTest: 0.3 }));
+      this.gridGroup.add(this.gridDots);
+      // slope label (like the pin label on the green), just past the ball toward the target
+      const sl = Golf.Shot.lieSlope(H, ball, aim), parts = [];
+      const lefty = Golf.Golfer && Golf.Golfer.lefty, side = sl.sideDeg * (lefty ? -1 : 1);
+      if (Math.abs(sl.alongDeg) >= 0.5) parts.push(`${sl.alongDeg > 0 ? "▲ UPHILL" : "▼ DOWNHILL"} ${Math.abs(sl.alongDeg).toFixed(0)}°`);
+      if (Math.abs(side) >= 0.5) parts.push(`BALL ${side > 0 ? "ABOVE" : "BELOW"} FEET ${Math.abs(side).toFixed(0)}°`);
+      const txt = parts.length ? parts.join("  ·  ") : "FLAT LIE";
+      const cv = document.createElement("canvas"); cv.width = 512; cv.height = 64; const c = cv.getContext("2d");
+      c.font = "bold 30px system-ui, sans-serif"; const w = Math.min(500, c.measureText(txt).width + 40);
+      c.fillStyle = "rgba(6,20,10,.78)"; c.fillRect((512 - w) / 2, 6, w, 52); c.fillStyle = "#9dff8f"; c.textAlign = "center"; c.fillText(txt, 256, 43);
+      const spr = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(cv), depthTest: false, transparent: true }));
+      const lx = ball.x + u.x * 3.2, ly = ball.y + u.y * 3.2;
+      spr.position.copy(V(lx, ly, H.heightAt(lx, ly) + 1.1)); spr.scale.set(3.6, 0.45, 1); spr.renderOrder = 20;
+      this.lieGroup.add(spr);
     },
 
     showPuttGrid(H, ball, pin) {
@@ -883,6 +1006,9 @@
       const dcam = this.camera.position.distanceTo(this.ball.position);
       this.ballGlow.scale.setScalar(U.clamp(dcam / 30, 1, 14));
       this.ballGlow.visible = this.ball.visible && dcam > 12;
+      this.ballMark.position.copy(this.ball.position); this.ballMark.position.y += 0.05;
+      this.ballMark.visible = this.ball.visible && dcam > 9;
+      this.ballMark.material.opacity = U.clamp((dcam - 9) / 15, 0, 1);
       this.renderer.render(this.scene, this.camera);
     },
 
@@ -907,6 +1033,14 @@
   function tone(hex) {
     const c = new T.Color(hex), l = c.r * 0.3 + c.g * 0.59 + c.b * 0.11;
     c.r = (c.r * 0.92 + l * 0.08) * 0.95; c.g = (c.g * 0.92 + l * 0.08) * 0.95; c.b = (c.b * 0.92 + l * 0.08) * 0.95;
+    return "#" + c.getHexString();
+  }
+  // turf grade: darker, more saturated green; fairways/greens a touch deeper than the rough
+  function grass(hex, key) {
+    const c = new T.Color(hex), hsl = {}; c.getHSL(hsl);
+    if (hsl.h < 0.15 || hsl.h > 0.45) return tone(hex);             // straw / fescue / sand colours: leave alone
+    const dark = { fairway: 0.64, fairway2: 0.67, green: 0.7, fringe: 0.67, tee: 0.68, rough: 0.7, deep: 0.76 }[key] || 0.7;
+    c.setHSL(hsl.h * 0.97 + 0.33 * 0.03, Math.min(1, hsl.s * 1.12), hsl.l * dark);
     return "#" + c.getHexString();
   }
   function shade(hex, f) {

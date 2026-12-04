@@ -65,7 +65,31 @@
   }
 
   // ---- hole builder ------------------------------------------------------------
+  // length along the centreline at scale 1 (same curve as buildHole; straight-dogleg courses only)
+  function curveTotal(def) {
+    const len = def.len, cf = def.par >= 5 ? 0.5 : 0.6;
+    const C = { x: (def.dog || 0) * 1.15, y: -len * cf }, P3 = { x: def.end || 0, y: -len };
+    const C2 = def.dog2 != null ? { x: def.dog2 * 1.15, y: -len * 0.82 } : C;
+    let tot = 0, px = 0, py = 0;
+    for (let i = 1; i <= 200; i++) {
+      const t = i / 200, u = 1 - t, k1 = 3 * u * u * t, k2 = 3 * u * t * t;
+      const x = k1 * C.x + k2 * C2.x + t * t * t * P3.x, y = k1 * C.y + k2 * C2.y + t * t * t * P3.y;
+      tot += Math.hypot(x - px, y - py); px = x; py = y;
+    }
+    return tot;
+  }
+
   function buildHole(course, def, index, opts = {}) {
+    // real-course holes give a scorecard yardage (`yds`): fit the hole so its centreline measures exactly that
+    if (def.yds && !def._fit) {
+      let d = { ...def, len: def.len || def.yds * 0.95 };
+      for (let it = 0; it < 4; it++) {
+        const k = def.yds / curveTotal(d);
+        d = { ...d, len: d.len * k, dog: (d.dog || 0) * k, end: (d.end || 0) * k, dog2: d.dog2 != null ? d.dog2 * k : d.dog2 };
+      }
+      d._fit = true;
+      return buildHole(course, d, index, opts);
+    }
     const scale = opts.scale ?? (typeof LENGTH_SCALE === "number" ? LENGTH_SCALE : 1);
     const rng = U.mulberry32(course.seed * 1000 + index * 131 + 17);
     const len = def.len * scale, dog = (def.dog || 0) * scale, end = (def.end || 0) * scale;

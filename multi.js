@@ -31,7 +31,7 @@
 
     showSignIn(err) {
       const N = Golf.Net;
-      Golf.UI.modal(`<div class="home"><div class="logo">BACK<span>NINE</span></div>
+      Golf.UI.modal(`<div class="home"><div class="logo">BACKYARD<span>GOLF</span></div>
         <div class="signin">
           <button class="hbtn" id="siGoogle">Continue with Google</button>
           <div class="orline">or</div>

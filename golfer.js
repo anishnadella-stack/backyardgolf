@@ -42,7 +42,10 @@
   //  leadHeel = lead heel lifts going back; finA/finT = finish arms/turn; hold = seconds the finish is held;
   //  twirl = club twirl in the finish; run = run-up distance (yds); feet = footwork; walk = steps through after impact
   const STYLES = {
-    scott:   { name: "Adam Scott",     hand: 1,  top: 2.5,  hinge: 1.55, coil: 0.47, hips: 0.2,  drop: 0.0,  roll: 0.0,   leadHeel: 0,    finA: 2.8,  finT: 1.55, hold: 1.2, twirl: 0, run: 0,   feet: 0.6, walk: 0,   tempo: 0.92, postHip: 0.7 },
+    // Adam Scott (from the reference sequence): one-piece takeaway, hands high at the top with the club just short of
+    // parallel, lots of lag into a shallow delivery, hips well open at impact, tall balanced finish facing the target
+    // with the club wrapped behind the neck and the trail foot straight up on its toe.
+    scott:   { name: "Adam Scott",     hand: 1,  top: 2.35, hinge: 1.65, coil: 0.53, hips: 0.18, drop: 0.0,  roll: 0.0,   leadHeel: 0,    finA: 3.05, finT: 1.8,  hold: 1.4, twirl: 0, run: 0,   feet: 0.6, walk: 0,   tempo: 0.92, postHip: 0.85, lag: 3.2, stand: 0.85 },
     tiger:   { name: "Tiger Woods",    hand: 1,  top: 2.25, hinge: 1.7,  coil: 0.56, hips: 0.13, drop: 0.08, roll: 0.0,   leadHeel: 0,    finA: 2.3,  finT: 1.35, hold: 0.9, twirl: 1, run: 0,   feet: 0.8, walk: 0,   tempo: 1.15, postHip: 0.75 },
     dj:      { name: "Dustin Johnson", hand: 1,  top: 2.2,  hinge: 1.35, coil: 0.5,  hips: 0.26, drop: 0.03, roll: -0.8,  leadHeel: 0,    finA: 2.85, finT: 1.65, hold: 1.0, twirl: 0, run: 0,   feet: 0.7, walk: 0,   tempo: 1.05, postHip: 0.95 },
     gilmore: { name: "Happy Gilmore",  hand: 1,  top: 2.75, hinge: 1.6,  coil: 0.52, hips: 0.3,  drop: 0.0,  roll: 0.0,   leadHeel: 0.2,  finA: 2.9,  finT: 1.8,  hold: 0.5, twirl: 0, run: 4.5, feet: 1.0, walk: 0.6, tempo: 1.25, postHip: 0.9 },
@@ -129,7 +132,7 @@
       return this;
     },
 
-    zeroPose() { return { alpha: 0, hinge: 0, turn: 0, hip: 0, shift: 0, lead: 0, trail: 0, heel: 0, lheel: 0, drop: 0, run: 0, head: 0, roll: 0, hop: 0, stride: 0, twirl: 0, step: 0 }; },
+    zeroPose() { return { stand: 0, alpha: 0, hinge: 0, turn: 0, hip: 0, shift: 0, lead: 0, trail: 0, heel: 0, lheel: 0, drop: 0, run: 0, head: 0, roll: 0, hop: 0, stride: 0, twirl: 0, step: 0 }; },
 
     /** Appearance: gender ("m"/"f"), skin, shirt, pants, hat ("cap"/"visor"/"none"), hatColor, shoes, hair colors. */
     setLook(look) {
@@ -149,6 +152,10 @@
       this.hairMesh.visible = L.hat !== "cap" || f;
     },
 
+    brand: "titleist",
+    /** Club brand: looks only, no performance difference. */
+    setBrand(key) { this.brand = Golf.ClubModels.BRANDS[key] ? key : "titleist"; },
+
     setStyle(key) {
       this.style = STYLES[key] || STYLES.scott;
       const lefty = this.style.hand < 0;
@@ -162,7 +169,7 @@
     configure(clubSpec) {
       const arms = this.arms, club = this.club;
       [...arms.children].forEach((c) => { if (c !== club) { arms.remove(c); c.geometry && c.geometry.dispose(); } });
-      [...club.children].forEach((c) => { club.remove(c); c.geometry && c.geometry.dispose(); });
+      [...club.children].forEach((c) => { club.remove(c); c.traverse((o) => o.geometry && o.geometry.dispose()); });
       const type = clubSpec.type, putter = type === "putter";
       const L = { wood: clubSpec.id === "D" ? 1.18 : 1.1, hybrid: 1.04, iron: 1.0 - (clubSpec.loft - 21) * 0.0016, wedge: 0.95, putter: 0.93 }[type];
       const H = putter ? v(0.12, -0.66, 0) : v(0.17, -0.58, 0);
@@ -186,15 +193,8 @@
       // club in the hands
       club.position.copy(hand);
       const tip = s.clone().multiplyScalar(L);
-      club.add(limb(v(0, 0.05, 0).addScaledVector(s, -0.08), tip, 0.011, 0.006, MAT.shaft));
-      club.add(limb(v(0, 0, 0).addScaledVector(s, -0.08), s.clone().multiplyScalar(0.18), 0.017, 0.015, MAT.belt)); // grip
-      let headMesh;
-      if (type === "wood") { headMesh = new T.Mesh(new T.SphereGeometry(clubSpec.id === "D" ? 0.065 : 0.05, 16, 10), MAT.head); headMesh.scale.set(1.2, 0.6, 1); }
-      else if (type === "hybrid") { headMesh = new T.Mesh(new T.SphereGeometry(0.045, 14, 10), MAT.head); headMesh.scale.set(1.15, 0.6, 0.9); }
-      else if (putter) { headMesh = new T.Mesh(new T.BoxGeometry(0.05, 0.03, 0.13), MAT.iron); }
-      else { headMesh = new T.Mesh(new T.BoxGeometry(0.03, 0.06, 0.09), MAT.iron); headMesh.rotation.z = -(clubSpec.loft * Math.PI / 180) * 0.6; }
-      headMesh.position.copy(tip).add(v(0.02, 0.0, 0)); headMesh.castShadow = true;
-      club.add(headMesh);
+      Golf.ClubModels.build(club, clubSpec, s, tip, this.brand);   // cosmetic only
+      club.traverse((o) => { if (o.isMesh) o.castShadow = true; });
       this.applyPose();
     },
 
@@ -251,7 +251,7 @@
           P.hip = hipTop * (1 - hf) - S.postHip * U.smooth(0.25, 1, fwd);
           P.turn = coilTop * (1 - U.smooth(0.1, 0.95, fwd)) - 0.25 * U.smooth(0.7, 1, fwd);
           P.alpha = aTop * (1 - fwd);
-          P.hinge = hTop * (1 - Math.pow(fwd, 2.5));
+          P.hinge = hTop * (1 - Math.pow(fwd, S.lag || 2.5));   // holding the lag
           P.shift = -0.25 * sc * (1 - hf) + 0.6 * U.smooth(0.2, 1, fwd);
           P.lead = 0.35 * sc * S.feet * (1 - U.smooth(0, 0.5, fwd)) - 0.1 * U.smooth(0.5, 1, fwd);
           P.trail = 0.35 * U.smooth(0.3, 1, fwd);
@@ -289,6 +289,7 @@
         P.heel = 0.9 * k * pw;                   // trail heel up, up on the toe
         P.drop = 0; P.roll = 0; P.run = 0; P.hop = 0; P.stride = 0; P.lheel = 0;
         P.head = 1.1 * U.smooth(0.15, 0.8, f.t / f.dur); // head comes up to watch the flight
+        P.stand = (S.stand ?? 0.5) * U.smooth(0.3, 1, f.t / f.dur);   // rises out of the posture into a tall finish
         // signature finishes: Tiger's club twirl, Bubba/Gilmore stepping through
         if (S.twirl) P.twirl = Math.PI * 4 * U.smooth(f.dur, f.dur + Math.max(0.4, f.hold), f.t);
         if (S.walk) { P.step = S.walk * U.smooth(f.dur * 0.6, f.dur + 0.3, f.t); P.heel = Math.max(P.heel, 0.9 * P.step / S.walk); }
@@ -299,6 +300,14 @@
 
     resetAddress() { this.follow = null; this.pose = this.zeroPose(); this.applyPose(); },
 
+    /** Lift the heel by angle th, pivoting at the toe (shoe is 0.3 long, 0.08 tall, toe toward +X). */
+    footOnToe(shoe, th, dx) {
+      const toeX = 0.02 + 0.15 + dx, half = 0.15, hh = 0.04, c = Math.cos(th), sn = Math.sin(th);
+      shoe.rotation.z = -th;                                   // negative z rotation lifts the -X (heel) end
+      shoe.position.x = toeX - half * c + hh * sn;             // keep the toe's bottom edge on the ground
+      shoe.position.y = half * sn + hh * c;
+    },
+
     applyPose() {
       if (!this.n) return;
       const p = this.pose;
@@ -308,6 +317,13 @@
       if (p.twirl && this.s) q.multiply(new T.Quaternion().setFromAxisAngle(this.s, p.twirl));  // finish twirl
       this.club.quaternion.copy(q);
       this.twist.rotation.y = -p.turn * 0.8;
+      const tt = TILT * (1 - (p.stand || 0) * 0.75);
+      this.tilt.rotation.z = -tt;
+      // chest, arms and head ride on the spine as it straightens up
+      const cx = HIP.x + Math.sin(tt) * 0.46, cy = HIP.y + Math.cos(tt) * 0.46;
+      this.arms.position.set(cx, cy, 0);
+      this.headG.position.x = cx + Math.sin(tt) * 0.14 + 0.05; this.headG.position.y = cy + Math.cos(tt) * 0.14 + 0.06;
+      this.headG.rotation.z = -0.55 * (1 - (p.stand || 0) * 0.6);
       this.pelvis.rotation.y = -p.hip;
       this.pelvis.position.z = HIP.z - p.shift * 0.06;
       this.tilt.position.z = HIP.z - p.shift * 0.05;
@@ -320,14 +336,15 @@
         if (L.s < 0) {
           L.hipJ.rotation.x = -p.lead * 0.35 + sw; L.kneeJ.rotation.x = p.lead * 0.35 + Math.abs(sw) * 0.6;
           L.hipJ.rotation.z = -p.drop * 2;
-          L.shoe.rotation.z = p.lheel * 0.5; L.shoe.position.y = 0.04 + p.lheel * 0.03;
+          this.footOnToe(L.shoe, p.lheel * 0.55, 0);
           L.shoe.position.z = L.s * 0.2 + sw * 0.35;
         } else {
           L.hipJ.rotation.x = p.trail * 0.4 + sw; L.kneeJ.rotation.x = -p.trail * 0.3 + Math.abs(sw) * 0.6;
           L.hipJ.rotation.z = -p.drop * 2;
-          L.shoe.rotation.z = p.heel * 0.6; L.shoe.rotation.x = p.heel * 0.15;
+          // trail foot rolls up onto its toe (vertical at a full finish), pivoting at the toe
+          this.footOnToe(L.shoe, Math.min(1.35, p.heel * 1.3), p.step * 0.12);
+          L.shoe.rotation.x = p.heel * 0.12;
           L.shoe.position.z = L.s * 0.2 + sw * 0.35 - p.step * 0.55;   // steps through toward the target
-          L.shoe.position.x = 0.02 + p.step * 0.12;
         }
       }
     },

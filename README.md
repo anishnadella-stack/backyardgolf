@@ -1,6 +1,6 @@
-# Back Nine: 3D golf simulation (prototype)
+# Backyard Golf: 3D golf simulation (prototype)
 
-Back Nine is a full-screen 3D golf game for the browser. The ball is simulated: its flight comes out of the physics rather than a fixed distance per club. Clubs are calibrated to TrackMan PGA Tour averages, with an amateur profile as an option.
+Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulated: its flight comes out of the physics rather than a fixed distance per club. Clubs are calibrated to TrackMan PGA Tour averages, with an amateur profile as an option.
 
 ## Launch
 
@@ -262,3 +262,20 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - Multiplayer: Home → Multiplayer → Create game (pick course/tees/wind/holes) → share the 4-letter code → friends Join → host presses Start. 2–4 players, stroke play. Everyone gets the same pins, wind and temperature. Honor on the tee, then furthest from the hole plays. Each shot is replayed on everyone's screen (ghost ball + tracer); the shooter's final ball position counts. Disconnected players are skipped and can rejoin with the code; if the host leaves, the next player takes over.
 - Live chat in the lobby and during play: press T (Enter sends, Esc closes) or tap a quick reaction (👏 Nice shot, 🔥, 😬 Unlucky, 😂, ⛳ GG).
 - Database rules: paste `database.rules.json` into Firebase → Realtime Database → Rules.
+
+
+## Look & feel update
+
+- Name is now Backyard Golf.
+- Turf is graded darker and richer, with soft mottled patches. Fescue (3–4 ft wispy grass) and brush fill the native areas past the rough on every course (golden on the links, greener inland; set per course with `theme.fescue`). Trees: ragged multi-tier conifers, lumpy broadleaf crowns, and tall bare-trunk Georgia pines at Augusta (`theme.loblolly`).
+- Holding Shift off the green shows the slope like the green read: a green grid draped round the ball, dots drifting downhill (faster = steeper) and a label such as "▲ UPHILL 3° · BALL ABOVE FEET 2°".
+- Every tee box is flat (Augusta 16's pond no longer reaches the tee).
+- The ball has a constant-size marker so you can spot it from far cameras.
+- Adam Scott's swing follows his photo sequence: one-piece takeaway, club just short of parallel at the top, held lag, hips open at impact, tall finish with the club behind the neck and the trail foot up on its toe.
+
+
+## Clubs, Sawgrass, rollout
+
+- Clubs: new `js/render/clubmodels.js`. Clubs look like Titleist's: GT-style dark driver and woods with a flat lofted face, score lines and a sole weight port; T-series chrome cavity-back irons with a dark badge; Vokey-style teardrop wedges with a wide sole; a Newport-style milled blade putter with a plumber's neck and sight line. There are also graphite or stepped-steel shafts, a ferrule and cord grips. Brands are only for looks: add one to `ClubModels.BRANDS` and pick it with `Golf.Golfer.setBrand(key)` (saved as `prefs.brand`). Performance never changes.
+- TPC Sawgrass: each hole now has a real tournament-tee yardage (`yds`, totalling 7,352). The builder bends and stretches each hole so its centreline measures exactly that yardage. Water and sand were re-traced from a satellite plan.
+- Driver and woods roll out less: fairway and tee turf bounces less and grips more. A drive is now about 282 carry and 302 total, and a 3-wood about 18 yds of roll. Stinger rollout is still 30–40 yds.

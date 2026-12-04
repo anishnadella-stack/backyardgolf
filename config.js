@@ -93,8 +93,8 @@ Golf.CONFIG = {
  *   lie.launch: extra launch degrees, lie.disp: extra face scatter (deg sd)
  */
 Golf.SURFACES = {
-  tee:      { name: "Tee Box",    maxBack: 1.2, crater: 1.0, eMul: 0.9, mu: 0.38, grassDrag: 0.00, rollRes: 2.0, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
-  fairway:  { name: "Fairway",    maxBack: 1.3, crater: 1.0, eMul: 0.9, mu: 0.38, grassDrag: 0.00, rollRes: 2.0, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+  tee:      { name: "Tee Box",    maxBack: 1.2, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+  fairway:  { name: "Fairway",    maxBack: 1.3, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
   firstCut: { name: "First Cut",  maxBack: 0.6, crater: 0.85, eMul: 1.20, mu: 0.36, grassDrag: 0.15, rollRes: 2.0,  lie: { speed: 0.98, spin: 0.88, launch: 0.3, disp: 0.3 } },
   fringe:   { name: "Fringe",     maxBack: 1.6, crater: 0.90, eMul: 1.10, mu: 0.40, grassDrag: 0.05, rollRes: 1.0,  lie: { speed: 0.98, spin: 0.95, launch: 0,   disp: 0.2 } },
   green:    { name: "Green",      maxBack: 2.4, crater: 1.12, eMul: 0.85, mu: 0.40, grassDrag: 0.00, rollRes: 0.52, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
@@ -125,7 +125,7 @@ Golf.SHOT_TYPES = {
   chip:    { name: "Chip",    desc: "Short and low. Lands and releases like a putt.",          speed: 0.42, launch: 0.75, launchAdd: 0,  spin: 0.7, roll: 1.2, clubs: ["6i","7i","8i","9i","PW","GW","SW","LW","XW"] },
   flop:    { name: "Flop",    desc: "Open face, sky-high, lands softly and stops dead.",        speed: 0.58, launch: 1.0,  launchAdd: 18, spin: 0.55, clubs: ["SW","LW","XW"] },
   spinner: { name: "Spinner", desc: "Low, zippy wedge: skips once or twice and stops. Needs a clean lie; from the rough it usually comes out hot with no spin.", speed: 0.86, launch: 0.70, launchAdd: 0, spin: 1.45, clubs: ["PW","GW","SW","LW","XW"], lies: ["tee","fairway","fringe","firstCut","rough","deep"], bite: 1.5 },
-  stinger: { name: "Stinger", desc: "Delofted, low and boring. Stays under the wind and runs out.", speed: 0.95, launch: 0.52, launchAdd: 0, spin: 1.12, clubs: ["D","2i"], lies: ["tee","fairway","firstCut","fringe"], liesByClub: { D: ["tee"] }, roll: 1.35, rollByClub: { D: 0.3 } },
+  stinger: { name: "Stinger", desc: "Delofted, low and boring. Stays under the wind and runs out.", speed: 0.95, launch: 0.52, launchAdd: 0, spin: 1.12, clubs: ["D","2i"], lies: ["tee","fairway","firstCut","fringe"], liesByClub: { D: ["tee"] }, roll: 2.6, rollByClub: { D: 1.25 } },
   splash:  { name: "Splash",  desc: "Bunker technique: hit the sand behind the ball.",        speed: 0.62, launch: 1.25, launchAdd: 0,  spin: 0.70, clubs: ["GW","SW","LW","XW"], lies: ["bunker"], ignoreLie: true },
 };
 

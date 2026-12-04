@@ -437,7 +437,7 @@
 
     // ---------------------------------------------------------------- main menu
     showHome() {
-      this.modal(`<div class="home"><div class="logo">BACK<span>NINE</span></div>
+      this.modal(`<div class="home"><div class="logo">BACKYARD<span>GOLF</span></div>
         <div class="homeBtns">
           <button class="hbtn" id="hPlay">Play</button>
           <button class="hbtn" id="hMulti">Multiplayer</button>
@@ -593,7 +593,7 @@
     // ---------------------------------------------------------------- first-time tutorial
     tutorial(onDone) {
       const steps = [
-        ["Welcome to Back Nine", "A quick tour of the controls. You can skip it, and replay it any time from Settings → Tutorial."],
+        ["Welcome to Backyard Golf", "A quick tour of the controls. You can skip it, and replay it any time from Settings → Tutorial."],
         ["Aim and target", "Press <kbd>Space</kbd> for the bird's-eye target view and move the target with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the arrows. The club and power follow the target; wind is up to you."],
         ["Clubs and shot types", "<kbd>Q</kbd>/<kbd>E</kbd> change clubs (they wrap round), <kbd>Z</kbd>/<kbd>X</kbd> change the shot type — punch, pitch, chip, flop, spinner, stinger, splash."],
         ["Shape the shot", "Hold <kbd>Shift</kbd>: <kbd>W</kbd>/<kbd>S</kbd> lower/higher, <kbd>↑</kbd>/<kbd>↓</kbd> top/backspin, <kbd>←</kbd>/<kbd>→</kbd> draw/fade — or drag with the mouse. The grid on the ground shows your lie; sloping lies aren't auto-adjusted."],
