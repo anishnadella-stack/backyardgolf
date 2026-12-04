@@ -90,7 +90,7 @@
       if (putt) { $("clubCarry").textContent = "—"; $("clubTotal").textContent = F.small(G.puttScale || 0); $("clubTraj").textContent = "(100% stroke)"; }
       else {
         const lf = (Golf.SURFACES[G.lie].lie || { speed: 1 }).speed;
-        $("clubCarry").textContent = F.distShort(club.stock.carry * (Golf.SHOT_TYPES[G.type].ignoreLie ? 1 : lf) * Golf.SHOT_TYPES[G.type].speed ** 1.6);
+        $("clubCarry").textContent = F.distShort(club.stock.carry * (Golf.SHOT_TYPES[G.type].ignoreLie && (Golf.SHOT_TYPES[G.type].ignoreLie === true || Golf.SHOT_TYPES[G.type].ignoreLie === G.lie) ? 1 : lf) * Golf.SHOT_TYPES[G.type].speed ** 1.6);
         $("clubTotal").textContent = F.distShort(club.stock.total * Golf.SHOT_TYPES[G.type].speed ** 1.6);
         $("clubTraj").textContent = Golf.Clubs.trajectoryLabel(club);
       }
@@ -654,7 +654,7 @@
       const c = COURSES[ci], G = this.g.state;
       const prev = G.courseIdx === ci && G.setup ? G.setup : {};
       const n = c.holes.length;
-      const st = { tees: prev.tees || "tips", wind: prev.wind || "course", start: prev.start || 0, holes: prev.holes || "18" };
+      const st = { tees: prev.tees || "tips", wind: prev.wind || "course", weather: prev.weather || "clear", start: prev.start || 0, holes: prev.holes || "18" };
       const TE = Golf.Course.TEES, WP = this.g.WIND_PRESETS;
       const teeBtns = Object.entries(TE).map(([k, t]) => `<button class="opt" data-tee="${k}"><i class="teeDot" style="background:${t.color}"></i>${t.name}<small id="teeY_${k}"></small></button>`).join("");
       const windBtns = Object.entries(WP).map(([k, w]) => `<button class="opt" data-wind="${k}">${w.name}<small>${k === "course" ? `${c.wind[0]}–${c.wind[1]} mph` : w.desc}</small></button>`).join("");
@@ -662,6 +662,7 @@
       this.modal(`<h2>${c.name}</h2>
         <div class="setupRow"><div class="lbl">TEES</div><div class="opts">${teeBtns}</div></div>
         <div class="setupRow"><div class="lbl">WIND</div><div class="opts">${windBtns}</div></div>
+        <div class="setupRow"><div class="lbl">WEATHER</div><div class="opts">${Object.entries(Golf.Env.WEATHER).map(([k, w]) => `<button class="opt" data-wx="${k}">${w.name}<small>${w.desc}</small></button>`).join("")}</div></div>
         ${n > 9 ? `<div class="setupRow"><div class="lbl">HOLES</div><div class="opts"><button class="opt" data-set="18">18 holes</button><button class="opt" data-set="front">Front 9</button><button class="opt" data-set="back">Back 9</button></div></div>` : ""}
         <div class="lbl">STARTING HOLE</div><div class="holePicks">${holeCards}</div>
         <div class="btns"><button class="btn" id="mTeeOff">${this._mpSetup ? "Create game" : "Tee off"}</button><button class="btn alt" id="mBack">Back</button></div>`, true);
@@ -676,10 +677,12 @@
         document.querySelectorAll(".holePick").forEach((b, i) => b.classList.toggle("na", !inSet(i)));
         document.querySelectorAll("[data-tee]").forEach((b) => b.classList.toggle("on", b.dataset.tee === st.tees));
         document.querySelectorAll("[data-wind]").forEach((b) => b.classList.toggle("on", b.dataset.wind === st.wind));
+        document.querySelectorAll("[data-wx]").forEach((b) => b.classList.toggle("on", b.dataset.wx === st.weather));
         document.querySelectorAll(".holePick").forEach((b, i) => { b.classList.toggle("on", i === st.start); b.querySelector(".hy").textContent = F.dist(plan.yards[i]); });
       };
       document.querySelectorAll("[data-tee]").forEach((b) => (b.onclick = () => { st.tees = b.dataset.tee; paint(); }));
       document.querySelectorAll("[data-wind]").forEach((b) => (b.onclick = () => { st.wind = b.dataset.wind; paint(); }));
+      document.querySelectorAll("[data-wx]").forEach((b) => (b.onclick = () => { st.weather = b.dataset.wx; paint(); }));
       document.querySelectorAll(".holePick").forEach((b) => (b.onclick = () => { if (!b.classList.contains("na")) { st.start = +b.dataset.h; paint(); } }));
       document.querySelectorAll("[data-set]").forEach((b) => (b.onclick = () => { st.holes = b.dataset.set; paint(); }));
       $("mTeeOff").onclick = () => (this._mpSetup ? Golf.Multi.create({ ci, ...st }).catch((e) => this.toast(String(e.message || e), 2500)) : this.g.startRound(ci, st));

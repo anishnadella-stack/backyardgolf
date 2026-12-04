@@ -12,6 +12,7 @@
         try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { this.enabled = false; return null; }
         this.master = this.ctx.createGain(); this.master.gain.value = 0.55; this.master.connect(this.ctx.destination);
         this._ambient();
+        if (this._rainWant) { const w = this._rainWant; this._rainWant = 0; setTimeout(() => this.rain(w), 0); }
       }
       if (this.ctx.state === "suspended") this.ctx.resume();
       return this.ctx;
@@ -25,6 +26,19 @@
       const g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, t0);
       g.gain.exponentialRampToValueAtTime(peak, t0 + a); g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + dec);
       node.connect(g); g.connect(this.master); return g;
+    },
+    /** Rain bed: looping filtered noise. level 0 = off, 1 = rain, 2 = downpour. */
+    rain(level) {
+      const c = this.ensure(); if (!c) { this._rainWant = level; return; }
+      if (!this._rain) {
+        const src = this.noise(2.5); src.loop = true;
+        const f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 1800; f.Q.value = 0.5;
+        const g = c.createGain(); g.gain.value = 0.0001; src.connect(f); f.connect(g); g.connect(this.master); src.start();
+        this._rain = { src, f, g };
+      }
+      const R = this._rain, t = c.currentTime;
+      R.g.gain.cancelScheduledValues(t); R.g.gain.setTargetAtTime(level ? (level > 1 ? 0.22 : 0.09) : 0.0001, t, 0.6);
+      R.f.frequency.setTargetAtTime(level > 1 ? 1300 : 2100, t, 0.6);
     },
     whoosh(power = 1) {
       const c = this.ensure(); if (!c) return; const t = c.currentTime;

@@ -28,7 +28,8 @@
     const profile = ctx.profile || Golf.Clubs.profile;
     const T = Golf.SHOT_TYPES[ctx.type] || Golf.SHOT_TYPES.normal;
     const surf = Golf.SURFACES[ctx.lie] || Golf.SURFACES.fairway;
-    const lie = T.ignoreLie ? { speed: 1, spin: 1, launch: 0, disp: 0.5 } : (surf.lie || Golf.SURFACES.fairway.lie);
+    const ign = T.ignoreLie && (T.ignoreLie === true || T.ignoreLie === ctx.lie);
+    const lie = ign ? { speed: 1, spin: 1, launch: 0, disp: 0.5 } : (surf.lie || Golf.SURFACES.fairway.lie);
     const q = U.clamp(sw.quality, 0, 1);
     const consistency = profile.consistency ?? 0.8;
     const forgiveness = (club.forgiveness + (profile.forgiveness ?? 0.5)) / 2;
@@ -45,7 +46,7 @@
     // rough: short irons and wedges cut through the grass; long clubs and woods get grabbed
     //   (carry kept from deep rough: SW ~80%, 7i ~70%, 5W ~40%, driver ~30%; hybrids a bit better)
     const roughK = Golf.CONFIG.roughByLoft[ctx.lie];
-    const lieSpeed = T.ignoreLie ? lie.speed
+    const lieSpeed = ign ? lie.speed
       : roughK ? (U.lerp(roughK[0], roughK[1], Math.pow(U.clamp((club.loft - 10) / 46, 0, 1), 0.6)) + (club.type === "hybrid" ? 0.04 : 0)) * (1 - (ctx.hole && ctx.hole.roughSeverity || 0))
       : ctx.lie === "bunker" ? lie.speed - Math.max(0, 30 - club.loft) * 0.007 : lie.speed;
     let speed = clubSpeed * smash * lieSpeed * T.speed * Golf.MPH;          // m/s
@@ -139,7 +140,7 @@
     if (spinBack > 0.1 && !ctx.deterministic && rng() < 0.12) spinBig = 2.2 + rng();
 
     return {
-      launch: { pos: ctx.pos, speed, launchDeg: launch, dir, spinRpm: spin, tiltDeg: tilt, putt: false, spinBack, spinBig, bite, roll: ((T.rollByClub && T.rollByClub[club.id]) || T.roll || 1) * (offDeck ? 0.75 : 1), check: !!ctx._spinnerGrip },
+      launch: { pos: ctx.pos, speed: speed * (ctx.lie === "bunker" ? Golf.Env.wx().sand : 1), launchDeg: launch, dir, spinRpm: spin * Golf.Env.wx().spin, tiltDeg: tilt, putt: false, spinBack, spinBig, bite, roll: ((T.rollByClub && T.rollByClub[club.id]) || T.roll || 1) * (offDeck ? 0.75 : 1), check: !!ctx._spinnerGrip },
       factors: { clubSpeed, smash, power, lieSpeed, lieSpin: lie.spin, typeSpeed: T.speed, faceDeg, tilt, quality: q },
     };
   }

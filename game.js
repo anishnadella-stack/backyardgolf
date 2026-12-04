@@ -59,7 +59,7 @@
     // ------------------------------------------------------------------ round flow
     /** setup: { tees: "tips"|"standard"|"reds", wind: key of WIND_PRESETS, start: first hole index } */
     startRound(ci, setup, opts = {}) {
-      setup = { tees: "tips", wind: "course", start: 0, ...(setup || (G.courseIdx === ci && G.setup) || {}) };
+      setup = { tees: "tips", wind: "course", weather: "clear", start: 0, ...(setup || (G.courseIdx === ci && G.setup) || {}) };
       G.courseIdx = ci; G.course = COURSES[ci]; G.holes = []; G.scores = Array(COURSES[ci].holes.length).fill(null);
       G.setup = setup; G.mode = opts.mp ? "mp" : "round"; G.cups = null; Golf.UI.practiceHud(null);
       if (Golf.Net && Golf.Net.online) G.player = Golf.Net.user.name;
@@ -89,6 +89,8 @@
       Golf.Scene.clearDivots && Golf.Scene.clearDivots();
       if (G.flagIn == null) G.flagIn = true;
       H.flagIn = G.flagIn; Golf.Scene.setFlagIn(G.flagIn);
+      Golf.Env.weather = (G.mode === "round" || G.mode === "mp") && G.setup ? G.setup.weather || "clear" : "clear";
+      Golf.Scene.setWeather && Golf.Scene.setWeather(Golf.Env.weather);
       Golf.Env.randomize(this.windRange());
       if (G.mode === "mp") Golf.Multi.applyHole(H);   // everyone gets the same pin, wind and temperature
       Golf.Env.firmness = G.course.firmness ?? 1;
@@ -207,7 +209,7 @@
     setClub(i, user) {
       const nC = Golf.Clubs.clubs.length; G.clubIdx = ((i % nC) + nC) % nC;   // wraps: past the driver -> putter and back
       const avail = Golf.Clubs.shotTypesFor(this.club(), G.lie);
-      if (!avail.includes(G.type)) G.type = avail.includes("splash") ? "splash" : "normal";
+      if (!avail.includes(G.type)) G.type = avail.includes("splash") && G.lie === "bunker" ? "splash" : "normal";
       if (this.club().putter) { G.target = { ...G.hole.pin }; G.aim = Math.atan2(G.target.x - G.ball.x, -(G.target.y - G.ball.y)); }
       this.clampShape();
       this.configureGolfer();
@@ -355,7 +357,7 @@
           const e = sim.events[i];
           if (e.t <= G.playT && !shot.fired.has(i)) {
             shot.fired.add(i);
-            if (e.type === "bounce") Golf.Audio.thud(e.vn);
+            if (e.type === "bounce") { Golf.Audio.thud(e.vn); if (Golf.Env.wx().roll > 1 && e.vn > 2 && !["water", "bunker"].includes(e.surface)) Golf.Scene.wetSplash(e.x, e.y, G.hole.heightAt(e.x, e.y)); }
             if (e.type === "water") { Golf.Audio.splash(); Golf.UI.toast("Splash!"); }
             if (e.type === "holed") { Golf.Audio.cup(); Golf.Audio.cheer(); }
             if (e.type === "lip") Golf.UI.toast("Lipped out!");
@@ -595,6 +597,7 @@
       if (G.hole && !G.atHome) Golf.UI.showPause(); else Golf.UI.showHome();
     },
     quitToHome() {
+      Golf.Env.weather = "clear"; Golf.Scene.setWeather("clear");
       if (Golf.Multi && Golf.Multi.code) { Golf.Multi.leave(true); }
       Golf.Swing.reset(); Golf.Scene.unpoolCrowd && Golf.Scene.unpoolCrowd();
       G.hole = null; G.state = "menu"; G.mode = null; G.cups = null;
@@ -980,6 +983,7 @@
     },
   };
 
+  Game.WEATHER = () => Golf.Env.WEATHER;
   Game.WIND_PRESETS = {
     course: { name: "Course", desc: "Typical for this course" },
     calm:   { name: "Calm",   range: [0, 3],   desc: "0–3 mph" },

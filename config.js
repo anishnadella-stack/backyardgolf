@@ -97,7 +97,7 @@ Golf.SURFACES = {
   fairway:  { name: "Fairway",    maxBack: 1.3, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
   firstCut: { name: "First Cut",  maxBack: 0.6, crater: 0.85, eMul: 1.20, mu: 0.36, grassDrag: 0.15, rollRes: 2.0,  lie: { speed: 0.98, spin: 0.88, launch: 0.3, disp: 0.3 } },
   fringe:   { name: "Fringe",     maxBack: 1.6, crater: 0.90, eMul: 1.10, mu: 0.40, grassDrag: 0.05, rollRes: 1.0,  lie: { speed: 0.98, spin: 0.95, launch: 0,   disp: 0.2 } },
-  green:    { name: "Green",      maxBack: 2.4, crater: 1.12, eMul: 0.85, mu: 0.40, grassDrag: 0.00, rollRes: 0.52, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+  green:    { name: "Green",      maxBack: 2.2, crater: 1.0, eMul: 0.87, mu: 0.37, grassDrag: 0.00, rollRes: 0.52, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
   rough:    { name: "Rough",      maxBack: 0.2, crater: 1.20, eMul: 0.75, mu: 0.30, grassDrag: 0.40, rollRes: 3.6,  lie: { speed: 0.93, spin: 0.7, launch: 1.2, disp: 1.2 } },
   deep:     { name: "Deep Rough", maxBack: 0.05, crater: 1.40, eMul: 0.50, mu: 0.25, grassDrag: 0.70, rollRes: 7.0,  lie: { speed: 0.82, spin: 0.55, launch: 3.0, disp: 2.4 } },
   bunker:   { name: "Bunker",     maxBack: 0.0, crater: 2.00, eMul: 0.25, mu: 0.50, grassDrag: 0.85, rollRes: 14,   lie: { speed: 0.92, spin: 0.82, launch: 0.5, disp: 1.8 } },
@@ -112,7 +112,7 @@ Golf.SURFACES = {
  *   spin    : spin multiplier
  *   clubs   : which club ids can play it (null = all except putter)
  *   lies    : restrict to these lies (null = any)
- *   ignoreLie: the technique already accounts for the lie (splash)
+ *   ignoreLie: the technique already accounts for this lie (splash: bunker only)
  */
 // Ball-speed multiplier out of the rough by loft: [driver-loft (10°), sand-wedge-loft (56°)].
 // Short clubs cut through the grass; long clubs and woods get grabbed. Curve favours the short clubs.
@@ -126,7 +126,7 @@ Golf.SHOT_TYPES = {
   flop:    { name: "Flop",    desc: "Open face, sky-high, lands softly and stops dead.",        speed: 0.58, launch: 1.0,  launchAdd: 18, spin: 0.55, clubs: ["SW","LW","XW"] },
   spinner: { name: "Spinner", desc: "Low, zippy wedge: skips once or twice and stops. Needs a clean lie; from the rough it usually comes out hot with no spin.", speed: 0.86, launch: 0.70, launchAdd: 0, spin: 1.45, clubs: ["PW","GW","SW","LW","XW"], lies: ["tee","fairway","fringe","firstCut","rough","deep"], bite: 1.5 },
   stinger: { name: "Stinger", desc: "Delofted, low and boring. Stays under the wind and runs out.", speed: 0.95, launch: 0.52, launchAdd: 0, spin: 1.12, clubs: ["D","2i"], lies: ["tee","fairway","firstCut","fringe"], liesByClub: { D: ["tee"] }, roll: 2.6, rollByClub: { D: 1.25 } },
-  splash:  { name: "Splash",  desc: "Bunker technique: hit the sand behind the ball.",        speed: 0.62, launch: 1.25, launchAdd: 0,  spin: 0.70, clubs: ["GW","SW","LW","XW"], lies: ["bunker"], ignoreLie: true },
+  splash:  { name: "Splash",  desc: "Bunker technique: hit the sand behind the ball.",        speed: 0.62, launch: 1.25, launchAdd: 0,  spin: 0.70, clubs: ["GW","SW","LW","XW"], ignoreLie: "bunker" },   // playable from any lie; only suggested in bunkers
 };
 
 Golf.fmt = {

@@ -213,7 +213,7 @@
       const holes = c.holes.length > 9 ? ({ "18": "18 holes", front: "Front 9", back: "Back 9" }[r.setup.holes] || "18 holes") : "9 holes";
       Golf.UI.modal(`<h2>Game lobby</h2>
         <div class="codeBig">${this.code}</div><div class="msub" style="text-align:center">Friends join with this code</div>
-        <div class="msub" style="text-align:center">${esc(c.name)} · ${holes} · ${esc(Golf.Course.TEES[r.setup.tees].name)} tees</div>
+        <div class="msub" style="text-align:center">${esc(c.name)} · ${holes} · ${esc(Golf.Course.TEES[r.setup.tees].name)} tees · ${esc((Golf.Env.WEATHER[r.setup.weather] || Golf.Env.WEATHER.clear).name)}</div>
         <div class="plist">${ids.map((id) => `<div class="pl"><i style="background:${r.players[id].color}"></i>${esc(r.players[id].name)}${id === r.host ? ' <small>host</small>' : ""}${id === this.me ? ' <small>you</small>' : ""}</div>`).join("")}</div>
         <div class="btns">${host ? `<button class="btn" id="lbStart">Start (${ids.length} player${ids.length > 1 ? "s" : ""})</button>` : '<div class="msub">Waiting for the host to start…</div>'}<button class="btn alt" id="lbLeave">Leave</button></div>`, true);
       if (host) $("lbStart").onclick = () => this.start();

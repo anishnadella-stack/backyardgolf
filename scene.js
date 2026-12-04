@@ -281,7 +281,7 @@
       const th = H.course.theme, g = H.grid;
       const sky = this.sky.material.uniforms;
       sky.ground.value.set(th.oob);
-      this.scene.fog.color.set(0xcfe3f2);
+      this.scene.fog.color.set(this.fogNow || 0xcfe3f2);
 
       // --- terrain mesh
       const tex = this.paintTexture(H);
@@ -572,7 +572,74 @@
       this.scene.fog.color.set(P.fog); this.fogBase = P.fog;
       this.renderer.toneMappingExposure = P.exp;
       if (this.waterMats) for (const m of this.waterMats) if (m.userData.sky) m.userData.sky.copy(new T.Color(P.top).lerp(new T.Color(P.hor), 0.4));
-      this.buildEnv(P);
+      this.todP = P;
+      this.applyWeatherLook();
+    },
+    /** Weather on top of the time of day: greyer skies, flatter light, closer haze, rain. */
+    setWeather(key) { this.weatherKey = key || "clear"; this.applyWeatherLook(); },
+    applyWeatherLook() {
+      const P = this.todP; if (!P) return;
+      const W = { clear: null,
+        overcast: { sun: 0.45, hemi: 1.3, top: 0x98a1aa, hor: 0xc4c9ce, k: 0.88, near: 180, far: 1100, exp: 0.95, rain: 0 },
+        rain:     { sun: 0.28, hemi: 1.15, top: 0x6f7982, hor: 0x9fa7ae, k: 0.8, near: 110, far: 650, exp: 0.86, rain: 1 },
+        holy:     { sun: 0.1, hemi: 0.9, top: 0x434a51, hor: 0x666e75, k: 0.92, near: 12, far: 190, exp: 0.78, rain: 2 } }[this.weatherKey || "clear"];
+      const u = this.sky.material.uniforms, top = new T.Color(P.top), hor = new T.Color(P.hor), fog = new T.Color(P.fog);
+      let si = P.si, hi = P.hi, near = 300, far = 1500, exp = P.exp;
+      if (W) { top.lerp(new T.Color(W.top), W.k); hor.lerp(new T.Color(W.hor), W.k); fog.lerp(new T.Color(W.hor), W.k); si *= W.sun; hi *= W.hemi; near = W.near; far = W.far; exp *= W.exp; }
+      u.top.value.copy(top); u.horizon.value.copy(hor);
+      this.sun.intensity = si; this.hemi.intensity = hi;
+      this.scene.fog.color.copy(fog); this.scene.fog.near = near; this.scene.fog.far = far; this.fogNow = fog.getHex();
+      this.renderer.toneMappingExposure = exp;
+      this.sky.material.uniforms.horizon && (this.sky.visible = !W || W.rain < 2);   // in a downpour the fog is the sky
+      this.renderer.setClearColor(fog);
+      this.buildEnv({ ...P, top: top.getHex(), hor: hor.getHex() });
+      this.setRain(W ? W.rain : 0);
+      if (Golf.Audio && Golf.Audio.rain) Golf.Audio.rain(W ? W.rain : 0);
+    },
+    /** Falling rain: streaks in a box that follows the camera, slanted by the wind. */
+    setRain(level) {
+      this.rainLevel = level;
+      if (this.rain) { this.scene.remove(this.rain); this.rain.geometry.dispose(); this.rain = null; }
+      if (!level) return;
+      const N = level > 1 ? 9000 : 3500, pos = new Float32Array(N * 6), r = U.mulberry32(3);
+      for (let i = 0; i < N; i++) { const x = (r() - 0.5) * 70, y = r() * 36, z = (r() - 0.5) * 70; pos.set([x, y, z, x, y - 0.5, z], i * 6); }
+      const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.BufferAttribute(pos, 3));
+      const m = new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xc8d2dc, transparent: true, opacity: level > 1 ? 0.5 : 0.35, fog: false }));
+      m.frustumCulled = false; this.rain = m; this.scene.add(m);
+    },
+    updateRain(dt) {
+      if (!this.rain) return;
+      const cam = Golf.Camera && Golf.Camera.camera; if (!cam) return;
+      const w = Golf.Env.windAt ? Golf.Env.windAt(5, this.time || 0) : { x: 0, y: 0 };
+      const fall = this.rainLevel > 1 ? 16 : 11, a = this.rain.geometry.attributes.position, p = a.array;
+      const sx = w.x * 0.9 * dt, sz = -w.y * 0.9 * dt, slx = w.x * 0.03, slz = -w.y * 0.03;
+      for (let i = 0; i < p.length; i += 6) {
+        p[i + 1] -= fall * dt; p[i] += sx; p[i + 2] += sz;
+        if (p[i + 1] < -2) { p[i + 1] += 36; }
+        if (p[i] > 35) p[i] -= 70; else if (p[i] < -35) p[i] += 70;
+        if (p[i + 2] > 35) p[i + 2] -= 70; else if (p[i + 2] < -35) p[i + 2] += 70;
+        p[i + 3] = p[i] - slx; p[i + 4] = p[i + 1] - (this.rainLevel > 1 ? 0.7 : 0.5); p[i + 5] = p[i + 2] - slz;
+      }
+      a.needsUpdate = true;
+      this.rain.position.set(cam.position.x, cam.position.y - 18, cam.position.z);
+    },
+    /** A splash where the ball lands on wet turf. */
+    wetSplash(x, y, z) {
+      const N = 14, pos = new Float32Array(N * 3), vel = [];
+      for (let i = 0; i < N; i++) { const a = (i / N) * Math.PI * 2; pos.set([x, z + 0.03, y], i * 3); vel.push(new T.Vector3(Math.cos(a) * (0.8 + Math.random()), 1.5 + Math.random() * 1.5, Math.sin(a) * (0.8 + Math.random()))); }
+      const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.BufferAttribute(pos, 3));
+      const pts = new T.Points(geo, new T.PointsMaterial({ color: 0xdfe8ef, size: 0.06, transparent: true, opacity: 0.85 }));
+      this.scene.add(pts); (this.splashes = this.splashes || []).push({ pts, vel, t: 0 });
+    },
+    updateSplashes(dt) {
+      if (!this.splashes) return;
+      this.splashes = this.splashes.filter((s) => {
+        s.t += dt; const p = s.pts.geometry.attributes.position.array;
+        for (let i = 0; i < s.vel.length; i++) { s.vel[i].y -= 9.8 * 1.09 * dt; p[i * 3] += s.vel[i].x * dt; p[i * 3 + 1] += s.vel[i].y * dt; p[i * 3 + 2] += s.vel[i].z * dt; }
+        s.pts.geometry.attributes.position.needsUpdate = true; s.pts.material.opacity = Math.max(0, 0.85 * (1 - s.t / 0.6));
+        if (s.t > 0.6) { this.scene.remove(s.pts); s.pts.geometry.dispose(); s.pts.material.dispose(); return false; }
+        return true;
+      });
     },
     /** Image-based reflections (water, clubs, ball) from a sky + treeline panorama matching the time of day. */
     buildEnv(P) {
@@ -1202,7 +1269,8 @@
         p.needsUpdate = true;
         this.flag.rotation.y = Math.PI / 2 - W.dir;
       }
-      if (this.rippleTex) { this.rippleTex.offset.x = this.time * 0.006; this.rippleTex.offset.y = this.time * 0.004; }
+      if (this.rippleTex) { const rs = 1 + (this.rainLevel || 0) * 1.5; this.rippleTex.offset.x = this.time * 0.006 * rs; this.rippleTex.offset.y = this.time * 0.004 * rs; }
+      this.updateRain(dt); this.updateSplashes(dt);
       this.updateDivots(dt);
       if (this.swayU) {
         this.swayU.uTime.value = this.time;

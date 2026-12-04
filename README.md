@@ -293,3 +293,14 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - **Replays** start with the swing. Camera 5 is a face-on swing view.
 - **Graphics**: Low / Medium / High / Ultra, with separate shadows, grass, resolution and anti-aliasing settings, plus five times of day (early morning to sunset). Filmic tone mapping and sky/treeline reflections. Water has moving ripples. Mowing stripes follow each hole, bunkers are raked, and oaks, maples and birches are added.
 - **TPC Sawgrass** is traced from a routing map (`sawgrass-trace.js`, scaled to the real yardages). It's an approximation from images, not survey data.
+
+## Weather & greens
+
+- Weather is chosen on the round setup screen (the host's choice applies in multiplayer). It lasts all round.
+  - **Clear** is the default.
+  - **Overcast** is grey and cooler.
+  - **Rain**: about 14% less spin, wet turf (lower bounces, less rollout), slightly slower putts, falling rain and splashes when the ball lands.
+  - **Holy sh*t**: about 26% less spin, soaked turf, heavy wet sand, 38–46°F, a downpour and thick fog.
+  - The values are in `Env.WEATHER` (environment.js).
+- Greens are a little less receptive: approach shots release a few more yards, and spin-back still works with full spin.
+- Splash can be chosen from any lie but is only suggested in bunkers. Outside sand it doesn't skip the lie penalty.

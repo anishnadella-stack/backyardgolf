@@ -11,6 +11,16 @@
     altitudeFt: 500,
     wind: { mph: 0, dir: 0, gust: 0.18, phase: 0 },
 
+    /** Round weather. Effects are multipliers on the ball and turf; temperature changes air density. */
+    WEATHER: {
+      clear:    { name: "Clear",      desc: "Sunny, dry",                spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: null,     turf: null },
+      overcast: { name: "Overcast",   desc: "Grey and cool",             spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: [55, 68], turf: null },
+      rain:     { name: "Rain",       desc: "Less spin, less rollout",   spin: 0.86, roll: 1.9,  greenRoll: 1.12, soft: 1.06, bounce: 0.72, sand: 0.95, temp: [56, 70], turf: "Wet" },
+      holy:     { name: "Holy sh*t",  desc: "Downpour, fog and cold",    spin: 0.74, roll: 2.8,  greenRoll: 1.25, soft: 1.1, bounce: 0.55, sand: 0.88, temp: [38, 46], turf: "Soaked" },
+    },
+    weather: "clear",
+    wx() { return this.WEATHER[this.weather] || this.WEATHER.clear; },
+
     reset(opts = {}) {
       this.tempF = opts.tempF ?? C().environment.tempF;
       this.altitudeFt = opts.altitudeFt ?? C().environment.altitudeFt;
@@ -20,17 +30,26 @@
 
     /** Turf firmness: >1 = firm & fast (links), <1 = soft & receptive (parkland/forest). */
     firmness: 1,
-    turfLabel() { const f = this.firmness; return f >= 1.25 ? "Firm" : f >= 1.08 ? "Firm-ish" : f <= 0.85 ? "Soft" : f <= 0.94 ? "Receptive" : "Medium"; },
+    turfLabel() { if (this.wx().turf) return this.wx().turf; const f = this.firmness; return f >= 1.25 ? "Firm" : f >= 1.08 ? "Firm-ish" : f <= 0.85 ? "Soft" : f <= 0.94 ? "Receptive" : "Medium"; },
 
     /** Surface properties adjusted for today's firmness (firm = less check, more bounce & roll). */
     surface(name) {
       const S = Golf.SURFACES[name] || Golf.SURFACES.rough;
       // greens are watered: firmness shows mostly on fairways, only a little on greens
       const f = name === "green" || name === "fringe" ? 1 + (this.firmness - 1) * 0.3 : this.firmness;
-      if (f === 1 || !S.crater) return S;
+      const W = this.wx(), wet = W.roll !== 1 && S.crater;
+      if ((f === 1 || !S.crater) && !wet) return S;
+      if (f === 1 || !S.crater) return this.wetSurface(name, S, W);
       const roll = name === "green" || name === "fringe" ? Math.pow(f, -0.35) : Math.pow(f, -0.7);
       // soft turf grabs spin (more pull-back), firm turf kills it (more release)
-      return { ...S, crater: S.crater / Math.pow(f, f < 1 ? 0 : 1.3), eMul: S.eMul * Math.pow(f, 0.7), mu: S.mu / Math.pow(f, 0.6), rollRes: S.rollRes * roll, maxBack: (S.maxBack ?? 1.5) * Math.pow(f, -0.5) };
+      return this.wetSurface(name, { ...S, crater: S.crater / Math.pow(f, f < 1 ? 0 : 1.3), eMul: S.eMul * Math.pow(f, 0.7), mu: S.mu / Math.pow(f, 0.6), rollRes: S.rollRes * roll, maxBack: (S.maxBack ?? 1.5) * Math.pow(f, -0.5) }, this.wx());
+    },
+    /** Wet ground: lower, deader bounces and more drag, so the ball rolls out less (and putts are slower). */
+    wetSurface(name, S, W) {
+      if (W.roll === 1 || !S.crater) return S;
+      const g = name === "green" || name === "fringe";
+      // wet greens are soft: the ball plugs a little and stops sooner, while putts only slow slightly
+      return { ...S, rollRes: S.rollRes * (g ? W.greenRoll : W.roll), eMul: S.eMul * W.bounce, crater: S.crater * (g ? W.soft || 1 : 1) };
     },
 
     randomize(range, rng = Math.random) {
@@ -38,6 +57,7 @@
       this.wind.dir = rng() * Math.PI * 2;
       this.wind.phase = rng() * 100;
       this.tempF = Math.round(62 + rng() * 26);
+      const W = this.wx(); if (W.temp) this.tempF = Math.round(Golf.util.lerp(W.temp[0], W.temp[1], rng()));
     },
 
     /** Air density (kg/m^3) from temperature and altitude (dry air). */
