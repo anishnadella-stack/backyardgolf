@@ -1,0 +1,85 @@
+/* ============================================================================
+ * Audio — small synthesized sound set (no audio files needed):
+ * swing whoosh, club impact (crisper for better strikes), landing thud,
+ * splash, cup rattle, ambient birds/wind bed. Starts after first user input.
+ * ==========================================================================*/
+(function () {
+  const A = {
+    ctx: null, enabled: true, master: null,
+    ensure() {
+      if (!this.enabled) return null;
+      if (!this.ctx) {
+        try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { this.enabled = false; return null; }
+        this.master = this.ctx.createGain(); this.master.gain.value = 0.55; this.master.connect(this.ctx.destination);
+        this._ambient();
+      }
+      if (this.ctx.state === "suspended") this.ctx.resume();
+      return this.ctx;
+    },
+    noise(dur) {
+      const c = this.ctx, b = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate), d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const s = c.createBufferSource(); s.buffer = b; return s;
+    },
+    env(node, t0, a, peak, dec) {
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(peak, t0 + a); g.gain.exponentialRampToValueAtTime(0.0001, t0 + a + dec);
+      node.connect(g); g.connect(this.master); return g;
+    },
+    whoosh(power = 1) {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      const n = this.noise(0.5), f = c.createBiquadFilter(); f.type = "bandpass"; f.Q.value = 1.2;
+      f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(1800 + 1500 * power, t + 0.22);
+      n.connect(f); this.env(f, t, 0.12, 0.35 * power + 0.05, 0.3); n.start(t);
+    },
+    impact(quality = 1, putter = false) {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      const n = this.noise(0.12), f = c.createBiquadFilter(); f.type = putter ? "lowpass" : "highpass"; f.frequency.value = putter ? 1800 : 1200 + quality * 2500;
+      n.connect(f); this.env(f, t, 0.002, putter ? 0.25 : 0.7, putter ? 0.05 : 0.09); n.start(t);
+      const o = c.createOscillator(); o.type = "triangle"; o.frequency.setValueAtTime(putter ? 900 : 2400 + quality * 1200, t);
+      this.env(o, t, 0.002, putter ? 0.12 : 0.2 * quality + 0.05, 0.08); o.start(t); o.stop(t + 0.12);
+    },
+    /** Heartbeat: a few deep "lub-dub" thumps (ball closing in on the hole). */
+    heartbeat(beats = 4) {
+      const c = this.ensure(); if (!c) return; const t0 = c.currentTime;
+      for (let k = 0; k < beats; k++) for (const [dt, pk] of [[0, 0.75], [0.17, 0.5]]) {
+        const t = t0 + k * 0.62 + dt, o = c.createOscillator(); o.type = "sine";
+        o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.12);
+        this.env(o, t, 0.008, pk, 0.16); o.start(t); o.stop(t + 0.25);
+      }
+    },
+    thud(v = 1) {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      const o = c.createOscillator(); o.type = "sine"; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(60, t + 0.1);
+      this.env(o, t, 0.003, Math.min(0.5, 0.1 + v * 0.03), 0.12); o.start(t); o.stop(t + 0.2);
+    },
+    splash() {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      const n = this.noise(0.8), f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 1400;
+      n.connect(f); this.env(f, t, 0.01, 0.5, 0.6); n.start(t);
+    },
+    cup() {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      [0, 0.07, 0.15].forEach((d, i) => { const o = c.createOscillator(); o.type = "square"; o.frequency.value = 520 - i * 90; this.env(o, t + d, 0.002, 0.12, 0.06); o.start(t + d); o.stop(t + d + 0.1); });
+    },
+    cheer() {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      const n = this.noise(2.2), f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 900; f.Q.value = 0.6;
+      n.connect(f); this.env(f, t, 0.25, 0.25, 1.8); n.start(t);
+    },
+    _ambient() {
+      const c = this.ctx, t = c.currentTime;
+      const n = this.noise(4); n.loop = true; const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 400;
+      const g = c.createGain(); g.gain.value = 0.035; n.connect(f); f.connect(g); g.connect(this.master); n.start(t);
+      const bird = () => {
+        if (!this.enabled || !this.ctx) return; const tt = c.currentTime;
+        const o = c.createOscillator(); o.type = "sine"; const f0 = 2200 + Math.random() * 1600;
+        o.frequency.setValueAtTime(f0, tt); o.frequency.exponentialRampToValueAtTime(f0 * 1.3, tt + 0.08); o.frequency.exponentialRampToValueAtTime(f0 * 0.9, tt + 0.16);
+        this.env(o, tt, 0.01, 0.025, 0.15); o.start(tt); o.stop(tt + 0.2);
+        setTimeout(bird, 2500 + Math.random() * 6000);
+      };
+      setTimeout(bird, 2000);
+    },
+  };
+  Golf.Audio = A;
+})();

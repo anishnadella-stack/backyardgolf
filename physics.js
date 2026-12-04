@@ -1,0 +1,422 @@
+/* ============================================================================
+ * GolfBallPhysics — the ball is a simulated object.
+ *
+ * Flight: gravity + quadratic drag + Magnus lift (ω × v), spin decay, wind with
+ * height shear and gusts, air density from the environment.
+ * Ground: bounces off the terrain normal (restitution + tangential loss per
+ * surface), then slides (spin vs. turf friction — this is what makes wedges
+ * check and spin back) and rolls (rolling resistance + gravity along slope).
+ * Cup capture uses ball speed and offset from cup center.
+ *
+ * Internal frame "R" (right-handed): X = game x, Y = -game y, Z = up.
+ * Positions in yards, velocities in m/s, spin in rad/s.
+ * A whole shot is simulated up front into a timeline (frames) that the game
+ * plays back — which also gives us replays and a landing camera for free.
+ * ==========================================================================*/
+(function () {
+  const YD = Golf.YD, RPM = Golf.RPM;
+  const P = () => Golf.CONFIG.physics;
+
+  const v3 = (x, y, z) => ({ x, y, z });
+  const add = (a, b) => v3(a.x + b.x, a.y + b.y, a.z + b.z);
+  const sub = (a, b) => v3(a.x - b.x, a.y - b.y, a.z - b.z);
+  const mul = (a, s) => v3(a.x * s, a.y * s, a.z * s);
+  const dot = (a, b) => a.x * b.x + a.y * b.y + a.z * b.z;
+  const cross = (a, b) => v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+  const len = (a) => Math.hypot(a.x, a.y, a.z);
+  const norm = (a) => { const l = len(a) || 1; return v3(a.x / l, a.y / l, a.z / l); };
+
+  // Flat test range (used for calibration and tests)
+  const FLAT = {
+    heightAt: () => 0, normalAt: () => ({ x: 0, y: 0, z: 1 }), surfaceAt: () => "fairway",
+    waterAt: () => null, trees: [], pin: null, flat: true,
+  };
+
+  function standardRho() {
+    const T = (75 - 32) * 5 / 9 + 273.15, h = 500 * 0.3048;
+    return 101325 * Math.pow(1 - 2.25577e-5 * h, 5.25588) / (287.05 * T);
+  }
+
+  /**
+   * Simulate a shot.
+   * L: { pos:{x,y,z} game yards, speed m/s, launchDeg, dir (game aim radians),
+   *      spinRpm, tiltDeg (+ = fade/right), putt:boolean }
+   * hole: course hole interface (or FLAT)
+   * opts: { rho, noWind, stopAtLanding, rng, recordHz }
+   */
+  function simulate(L, hole = FLAT, opts = {}) {
+    const C = P();
+    const r = C.ballRadius, rYd = r / YD, m = C.ballMass;
+    const rho = opts.rho ?? (Golf.Env ? Golf.Env.airDensity() : standardRho());
+    const k = 0.5 * rho * Math.PI * r * r / m;
+    const rng = opts.rng || Math.random;
+    const recordEvery = 1 / (opts.recordHz || 60);
+
+    // initial state (R frame)
+    let p = v3(L.pos.x, -L.pos.y, L.pos.z + (L.putt ? 0 : rYd));
+    const d = v3(Math.sin(L.dir), Math.cos(L.dir), 0);
+    const right = v3(d.y, -d.x, 0);
+    let v, w = v3(0, 0, 0), mode = "air";
+    if (L.putt) {
+      v = mul(d, L.speed); mode = "roll";
+    } else {
+      const la = L.launchDeg * Math.PI / 180;
+      v = add(mul(d, Math.cos(la) * L.speed), v3(0, 0, Math.sin(la) * L.speed));
+      const tilt = (L.tiltDeg || 0) * Math.PI / 180;
+      const axis = norm(add(mul(right, Math.cos(tilt)), v3(0, 0, -Math.sin(tilt))));
+      w = mul(axis, (L.spinRpm || 0) * RPM);
+    }
+
+    const frames = [], events = [];
+    const startG = { x: L.pos.x, y: L.pos.y };
+    let t = 0, nextRec = 0, carryPoint = null, landSpeed = 0, landAngle = 0, flightTime = 0;
+    let maxZ = p.z, apexPoint = { x: L.pos.x, y: L.pos.y, z: L.pos.z };
+    let result = "timeout", restSurface = null, treeCool = 0, cupCool = 0, shrubHit = null;
+    // rolling state
+    let rollDir = null, wb = 0, sliding = false, maxBack = 1.5;
+    const backAllow = L.spinBack ?? 1;   // 0 = ball checks but never spins backward
+    // Earned spin-back: the ball skips forward a few times before the spin bites
+    const skips = backAllow > 0.05 && L.spinBack != null ? (backAllow > 0.55 && !(L.bite > 1.3) ? 3 : 2) : 0;
+    let contactN = 0, movedBack = false, spinRec = 0;
+
+    const g2 = () => ({ x: p.x, y: -p.y });
+    const record = (force) => {
+      if (force || t >= nextRec) { frames.push({ t, x: p.x, y: -p.y, z: p.z, m: mode === "air" ? 0 : 1, w: spinRec }); nextRec = t + recordEvery; }
+    };
+    const normalR = (gx, gy) => { const n = hole.normalAt(gx, gy); return v3(n.x, -n.y, n.z); };
+    const pin = hole.pin;
+    const cupR = C.cupRadius / YD;
+
+    record(true);
+    while (t < C.maxSimTime) {
+      if (mode === "air") {
+        const dt = opts.dt || C.flightDt;
+        const gp = g2();
+        const ground = hole.heightAt(gp.x, gp.y);
+        const hAbove = Math.max(0, (p.z - ground) * YD);
+        const wind = opts.noWind || !Golf.Env ? v3(0, 0, 0) : Golf.Env.windAt(hAbove, t);
+        const vr = sub(v, wind);
+        const V = len(vr) || 1e-6;
+        const wl = len(w);
+        const S = (r * wl) / V;
+        const Cd = C.cd0 + C.cdSpin * Math.min(S, 0.5);
+        const Cl = Math.min(C.clMax, (C.clBase || 0) + C.clSlope * S);
+        let a = v3(0, 0, -C.g);
+        a = add(a, mul(vr, -k * Cd * V));
+        if (wl > 1e-3) a = add(a, mul(norm(cross(w, vr)), k * Cl * V * V));
+        v = add(v, mul(a, dt));
+        p = add(p, mul(v, dt / YD));
+        w = mul(w, Math.exp(-dt / C.spinDecayTau));
+        spinRec = w.x * right.x + w.y * right.y + w.z * right.z;
+        t += dt;
+        if (!carryPoint) { flightTime = t; if (p.z > maxZ) { maxZ = p.z; apexPoint = { x: p.x, y: -p.y, z: p.z }; } }
+        treeCool -= dt;
+
+        // trees: the canopy (leaves, needles) is "soft" — it slows the ball by a random amount and nudges it;
+        // the trunk is solid — the ball caroms off it like off a post
+        if (treeCool <= 0 && hole.trees.length && p.z < (hole.treeTop ?? Infinity)) {
+          const q = g2();
+          for (const tr of (hole.treesNear ? hole.treesNear(q.x, q.y) : hole.trees)) {
+            const dx = q.x - tr.x, dy = q.y - tr.y, d2 = dx * dx + dy * dy;
+            const trunkR = tr.kind === "palm" ? 0.2 : tr.kind === "cactus" ? 0.45 : 0.28;
+            const crownLo = tr.base + tr.h * (tr.lo ?? 0.25);
+            if (d2 < trunkR * trunkR && p.z < crownLo + 0.5 && p.z >= tr.base) {
+              // trunk: reflect the horizontal velocity about the trunk's surface normal
+              const dl = Math.sqrt(d2) || 1e-3, nx = dx / dl, ny = -dy / dl;   // physics frame (y flipped)
+              const vn = v.x * nx + v.y * ny;
+              if (vn < 0) {
+                const eT = 0.45 + rng() * 0.15;
+                v = v3((v.x - (1 + eT) * vn * nx) * 0.85, (v.y - (1 + eT) * vn * ny) * 0.85, v.z * 0.8);
+                w = mul(w, 0.4); treeCool = 0.15;
+                events.push({ type: "tree", t, x: q.x, y: q.y, z: p.z, trunk: true });
+                break;
+              }
+            } else if (d2 < tr.r * tr.r && p.z > crownLo && p.z < tr.base + tr.h) {
+              const depth = 1 - Math.sqrt(d2) / tr.r;                 // deeper into the crown = denser
+              if (rng() < 0.25 + 0.5 * depth) {
+                if (rng() < 0.18 + 0.3 * depth) {
+                  // caught a branch: knocked down and sideways, most of the pace gone
+                  const ang = rng() * Math.PI * 2, sp = len(v) * C.treeDamping;
+                  v = v3(Math.cos(ang) * sp * 0.6, Math.sin(ang) * sp * 0.6, -Math.abs(v.z) * C.treeDamping);
+                  w = mul(w, 0.3);
+                } else {
+                  // through the leaves: random loss of pace, small change of direction
+                  const keep = 0.5 + rng() * 0.4, jit = (rng() - 0.5) * 0.35;
+                  const c = Math.cos(jit), s2 = Math.sin(jit);
+                  v = v3((v.x * c - v.y * s2) * keep, (v.x * s2 + v.y * c) * keep, v.z * keep);
+                  w = mul(w, 0.7);
+                }
+                treeCool = 0.12;
+                events.push({ type: "tree", t, x: q.x, y: q.y, z: p.z });
+                break;
+              }
+              treeCool = 0.05;
+            }
+          }
+        }
+        // spectators: the ball can clatter off someone in the gallery (lucky... or not)
+        if (hole.crowdNear && treeCool <= 0) {
+          const q = g2();
+          for (const sp of hole.crowdNear(q.x, q.y)) {
+            const dx = q.x - sp.x, dy = q.y - sp.y;
+            if (dx * dx + dy * dy < sp.r * sp.r && p.z >= sp.base && p.z < sp.base + sp.h) {
+              const dl = Math.sqrt(dx * dx + dy * dy) || 1e-3, nx = dx / dl, ny = -dy / dl;
+              const vn = v.x * nx + v.y * ny, keep = 0.2 + rng() * 0.25, jit = (rng() - 0.5) * 1.2;
+              let vx = v.x - 2 * Math.min(0, vn) * nx, vy = v.y - 2 * Math.min(0, vn) * ny;
+              const c = Math.cos(jit), s2 = Math.sin(jit);
+              v = v3((vx * c - vy * s2) * keep, (vx * s2 + vy * c) * keep, Math.min(v.z, 0) * 0.3);
+              w = mul(w, 0.2); treeCool = 0.25;
+              events.push({ type: "crowd", t, x: q.x, y: q.y, z: p.z });
+              break;
+            }
+          }
+        }
+        // grandstands: solid
+        if (hole.stands && hole.stands.length && treeCool <= 0) {
+          const q = g2();
+          for (const st of hole.stands) {
+            const rx = q.x - st.x, ry = q.y - st.y, along = -(rx * st.u.x + ry * st.u.y), across = rx * -st.u.y + ry * st.u.x;
+            if (Math.abs(across) < st.w / 2 && Math.abs(along) < st.d / 2) {
+              const k = Math.floor((along + st.d / 2) / (st.d / st.steps));
+              if (p.z < st.base + (k + 1) * st.stepH + 0.3) {
+                const nx = st.u.x, ny = -st.u.y, vn = v.x * nx + v.y * ny;   // bounce back toward the green
+                v = v3((v.x - 1.5 * Math.min(0, vn) * nx) * 0.45, (v.y - 1.5 * Math.min(0, vn) * ny) * 0.45, Math.abs(v.z) * 0.3);
+                treeCool = 0.25; events.push({ type: "crowd", t, x: q.x, y: q.y, z: p.z, stand: true });
+                break;
+              }
+            }
+          }
+        }
+        // bushes / shrubs at ground level: soak up pace
+        if (hole.shrubsNear) {
+          const q = g2();
+          for (const sh of hole.shrubsNear(q.x, q.y)) {
+            const dx = q.x - sh.x, dy = q.y - sh.y;
+            if (dx * dx + dy * dy < sh.r * sh.r && p.z < (sh.base || 0) + sh.h && !(shrubHit && shrubHit.has(sh))) {
+              (shrubHit || (shrubHit = new Set())).add(sh);
+              const keep = 0.25 + rng() * 0.45;
+              v = v3(v.x * keep, v.y * keep, v.z * keep); w = mul(w, 0.5);
+              events.push({ type: "tree", t, x: q.x, y: q.y, z: p.z, bush: true });
+              break;
+            }
+          }
+        }
+
+        // ground contact
+        const q = g2();
+        const hG = hole.heightAt(q.x, q.y);
+        const water = hole.waterAt(q.x, q.y);
+        if (water && p.z <= water.level + rYd) {
+          p.z = water.level;
+          events.push({ type: "water", t, x: q.x, y: q.y, z: water.level });
+          if (!carryPoint) { carryPoint = { x: q.x, y: q.y, z: water.level }; landSpeed = len(v); }
+          result = "water"; record(true); break;
+        }
+        if (p.z <= hG + rYd && (v.z < 0 || t > 0.25)) {
+          p.z = hG + rYd;
+          const surf = hole.surfaceAt(q.x, q.y);
+          if (!carryPoint) {
+            carryPoint = { x: q.x, y: q.y, z: hG };
+            landSpeed = len(v);
+            landAngle = Math.atan2(-v.z, Math.hypot(v.x, v.y)) * 180 / Math.PI;
+            if (opts.stopAtLanding) { result = "landed"; record(true); break; }
+          }
+          // direct hole-out (ball lands in the cup)
+          if (pin && Math.hypot(q.x - pin.x, q.y - pin.y) < cupR && len(v) < (hole.flagIn === false ? 3.5 : 7)) {   // the flagstick stops a fast one
+            events.push({ type: "holed", t, x: pin.x, y: pin.y });
+            p = v3(pin.x, -pin.y, pin.z - 0.05); result = "holed"; record(true); break;
+          }
+          const S2 = Golf.Env && Golf.Env.surface ? Golf.Env.surface(surf) : (Golf.SURFACES[surf] || Golf.SURFACES.rough);
+          const n = normalR(q.x, q.y);
+          if (dot(v, n) < 0) {
+            // --- Penner bounce: the impact plane tilts back by a crater angle ---
+            const speed = len(v);
+            const vh = sub(v, mul(n, dot(v, n)));
+            const vhl = len(vh);
+            const fwd = vhl > 1e-6 ? mul(vh, 1 / vhl) : d;
+            const ax = norm(cross(fwd, n));                 // backspin axis for this motion
+            const inAngle = Math.atan2(-dot(v, n), vhl) * 180 / Math.PI;
+            const thc = (15.4 * (speed / 18.6) * (inAngle / 44.4)) * S2.crater * Math.PI / 180;
+            contactN++;
+            const skipping = contactN <= skips;
+            const thetaC = Math.min(thc, 0.6) * (skipping ? 0.8 : 1);
+            const nT = norm(sub(mul(n, Math.cos(thetaC)), mul(fwd, Math.sin(thetaC))));
+            const tT = norm(cross(nT, ax));                 // tangent along motion in tilted frame
+            const vn = dot(v, nT);                          // negative (into surface)
+            const vt = dot(v, tT);
+            // landing slope: into an upslope the turf grabs more spin, on a downslope it skids
+            const nhAlong = n.x * fwd.x + n.y * fwd.y;            // < 0 = ground rises ahead (upslope)
+            const slopeGrip = Golf.util.clamp(1 - 7 * nhAlong, 0.55, 1.6);
+            const wbNow = dot(w, ax) * slopeGrip;
+            const vnA = Math.abs(vn);
+            const eP = vnA <= 20 ? 0.510 - 0.0375 * vnA + 0.000903 * vnA * vnA : 0.12;
+            const e = skipping ? (contactN === 1 ? 0.14 : 0.11) * (L.bite > 1.3 ? 0.6 : L.bite > 1 ? 0.8 : 1) : Golf.util.clamp(eP * S2.eMul, 0.03, 0.7);
+            // friction impulse toward the rolling condition, limited by mu*(1+e)*|vn|
+            const vc = vt + r * wbNow;                      // contact-point slip speed
+            const maxD = S2.mu * (skipping ? (L.check ? (backAllow < 0.12 ? 2.2 : 1.25) : 0.85) : 1) * (1 + e) * vnA;   // a spinner bites hard on the first hops
+            const D = Math.sign(vc) * Math.min(Math.abs(vc) * 2 / 7, maxD);
+            let vtNew = (vt - D) * (1 - S2.grassDrag);
+            if (backAllow < 1 && vtNew < 0) vtNew *= backAllow;   // no backward hop unless spin-back is earned
+            let wbNew = skipping ? wbNow * 0.9 : wbNow - 2.5 * D / r;
+            const vnNew = vnA * e;
+            events.push({ type: "bounce", t, x: q.x, y: q.y, z: hG, surface: surf, vn: vnA });
+            let vOut = add(mul(tT, vtNew), mul(nT, vnNew));
+            { // backward motion off a bounce is limited by what the turf can do with the spin
+              const al = vOut.x * d.x + vOut.y * d.y;   // relative to the shot's original direction
+              const lim = (S2.maxBack ?? 1.5) * backAllow;
+              if (al < -lim) vOut = sub(vOut, v3(d.x * (al + lim), d.y * (al + lim), 0));
+            }
+            const vOutN = dot(vOut, n);
+            if (vOutN < C.rollThreshold && !skipping) {
+              mode = "roll";
+              const hv = sub(vOut, mul(n, vOutN));
+              const hl = Math.hypot(hv.x, hv.y);
+              rollDir = hl > 1e-6 ? v3(hv.x / hl, hv.y / hl, 0) : v3(fwd.x, fwd.y, 0);
+              v = v3(hv.x, hv.y, 0);
+              // keep the spin relative to the original direction of travel
+              const sameDir = rollDir.x * fwd.x + rollDir.y * fwd.y >= 0;
+              rollDir = v3(fwd.x, fwd.y, 0);
+              const rl = Math.hypot(rollDir.x, rollDir.y) || 1; rollDir = v3(rollDir.x / rl, rollDir.y / rl, 0);
+              const fwdOk = fwd.x * d.x + fwd.y * d.y > 0;   // still travelling forward?
+              wb = fwdOk ? wbNew * (C.spinAbsorb ?? 1) * (skips ? (L.bite || 1) * (1.6 + 2 * backAllow) : 1) : 0;
+              sliding = fwdOk; maxBack = 0.65 * (S2.maxBack ?? 1.5) * backAllow * Math.sqrt(L.bite || 1) * Math.sqrt(L.spinBig || 1);   // ~2-3 yds back from where it stops going forward
+              if (!fwdOk && backAllow > 0.1) {
+                // already reversed on the hop (steep, high-spin landing): it still has the spin to draw back
+                const vb = v.x * d.x + v.y * d.y, want = -maxBack * 0.9;
+                if (vb > want) v = v3(v.x + d.x * (want - vb), v.y + d.y * (want - vb), 0);
+              }
+              void sameDir;
+            } else {
+              v = vOut;
+              w = mul(ax, wbNew);
+            }
+          }
+        }
+        record();
+      } else {
+        // ---------------- rolling / sliding on the surface ----------------
+        const dt = opts.rollDt || C.rollDt;
+        const q = g2();
+        const surf = hole.surfaceAt(q.x, q.y);
+        const water = hole.waterAt(q.x, q.y);
+        if (water) {
+          events.push({ type: "water", t, x: q.x, y: q.y, z: water.level });
+          p.z = water.level; result = "water"; record(true); break;
+        }
+        const S2 = Golf.Env && Golf.Env.surface ? Golf.Env.surface(surf) : (Golf.SURFACES[surf] || Golf.SURFACES.rough);
+        const n = normalR(q.x, q.y);
+        const slope = v3(n.x * C.g, n.y * C.g, 0);        // downhill acceleration (m/s^2)
+        let a = v3(0, 0, 0);
+        const sp = Math.hypot(v.x, v.y);
+
+        if (sliding && rollDir) {
+          const along = v.x * rollDir.x + v.y * rollDir.y;
+          const slip = along + r * wb;                       // contact-point speed along rollDir
+          const mu = C.slideMu * (surf === "bunker" ? 3 : surf === "rough" || surf === "deep" ? 1.8 : 1) * (skips ? (L.bite || 1) * 1.5 : 1);
+          if (Math.abs(slip) < 0.02) { sliding = false; }
+          else {
+            const sgn = Math.sign(slip);
+            a = add(a, mul(rollDir, -sgn * mu * C.g));
+            wb += -sgn * 2.5 * mu * C.g / r * dt;
+            if (Math.sign(along + r * wb) !== sgn) sliding = false;
+            // turf can only pull the ball back so fast
+            const nb = v.x * d.x + v.y * d.y + a.x * dt * d.x + a.y * dt * d.y;   // vs. the shot's direction
+            if (nb < -maxBack) { const vb = v.x * d.x + v.y * d.y; v = v3(v.x - d.x * (vb + maxBack), v.y - d.y * (vb + maxBack), 0); a = v3(slope.x, slope.y, 0); sliding = false; if (maxBack < 0.02) { v = v3(0, 0, 0); } }   // keep the sideways (slope) part
+          }
+          a = add(a, slope);
+          if (sp > 1e-4) a = add(a, mul(v3(v.x / sp, v.y / sp, 0), -S2.rollRes * 0.5));
+        } else {
+          a = add(a, mul(slope, 5 / 7));
+          if (sp > 1e-4) a = add(a, mul(v3(v.x / sp, v.y / sp, 0), -S2.rollRes / (L.roll || 1)));
+        }
+
+        // stopping
+        const slopeMag = Math.hypot(slope.x, slope.y) * 5 / 7;
+        if (!sliding && sp < 0.03 && slopeMag < S2.rollRes * 0.95) {
+          result = "rest"; restSurface = surf; record(true); break;
+        }
+        const prevSp = sp;
+        v = v3(v.x + a.x * dt, v.y + a.y * dt, 0);
+        // rolling resistance should stop, not reverse, the ball
+        const nsp = Math.hypot(v.x, v.y);
+        if (!sliding && prevSp > 0 && nsp > 0 && (v.x * (v.x - a.x * dt) + v.y * (v.y - a.y * dt)) < 0 && slopeMag < S2.rollRes) {
+          v = v3(0, 0, 0);
+        }
+        const alongD = v.x * d.x + v.y * d.y;
+        spinRec = sliding ? wb : -alongD / r;
+        if (!movedBack && alongD < -0.05) { movedBack = true; events.push({ type: "spinback", t, x: p.x, y: -p.y }); }
+        p = v3(p.x + v.x * dt / YD, p.y + v.y * dt / YD, 0);
+        const q2 = g2();
+        p.z = hole.heightAt(q2.x, q2.y) + rYd;
+        t += dt; cupCool -= dt;
+
+        // cup
+        if (pin && cupCool <= 0) {
+          const dc = Math.hypot(q2.x - pin.x, q2.y - pin.y) * YD; // m
+          if (dc < C.cupRadius) {
+            const s = Math.hypot(v.x, v.y);
+            // closest-approach offset of the ball's line from the cup center (m)
+            const rx = (pin.x - q2.x) * YD, ry = -(pin.y - q2.y) * YD;
+            const off = s > 1e-4 ? Math.abs(rx * v.y - ry * v.x) / s : 0;
+            const vcap = (C.cupCaptureSpeed * Math.sqrt(Math.max(0, 1 - (off / C.cupRadius) ** 2)) + 0.12) * (hole.flagIn === false ? 1 : 1.2);   // flag in: a firm putt can hit the stick and drop
+            if (s < vcap) {
+              events.push({ type: "holed", t, x: pin.x, y: pin.y });
+              p = v3(pin.x, -pin.y, pin.z - 0.05); result = "holed"; record(true); break;
+            }
+            if (off < C.cupRadius * 0.4) {
+              // too firm, dead center: hops the back edge and keeps going (slower)
+              v = v3(v.x * 0.8, v.y * 0.8, 0);
+              events.push({ type: "lip", t, x: q2.x, y: q2.y, over: true });
+            } else {
+              // glancing: lips out, deflected around the rim
+              const side = Math.sign(rx * v.y - ry * v.x) || 1;
+              const ang = -side * (0.3 + 0.7 * off / C.cupRadius);
+              const c = Math.cos(ang), sn = Math.sin(ang);
+              v = v3((v.x * c - v.y * sn) * 0.7, (v.x * sn + v.y * c) * 0.7, 0);
+              events.push({ type: "lip", t, x: q2.x, y: q2.y });
+            }
+            cupCool = 0.3;
+          }
+        }
+        record();
+      }
+    }
+
+    const restG = { x: p.x, y: -p.y, z: p.z };
+    if (result === "rest") {
+      restSurface = restSurface || hole.surfaceAt(restG.x, restG.y);
+      if (restSurface === "oob") result = "oob";
+    }
+    if (result === "timeout") restSurface = hole.surfaceAt(restG.x, restG.y);
+    const carry = carryPoint ? Math.hypot(carryPoint.x - startG.x, carryPoint.y - startG.y) : 0;
+    return {
+      frames, events, result, rest: restG, restSurface,
+      carry, carryPoint, total: Math.hypot(restG.x - startG.x, restG.y - startG.y),
+      apex: maxZ - L.pos.z, apexPoint, landAngle, landSpeed, flightTime, duration: t, launch: L,
+    };
+  }
+
+  const Physics = {
+    simulate, FLAT, standardRho,
+    /** Carry (yds) on the flat range, standard air, no wind. */
+    flatCarry(speed, launchDeg, spinRpm) {
+      return simulate({ pos: { x: 0, y: 0, z: 0 }, speed, launchDeg, dir: 0, spinRpm, tiltDeg: 0 }, FLAT, { rho: standardRho(), noWind: true, stopAtLanding: true }).carry;
+    },
+    flatShot(speed, launchDeg, spinRpm) {
+      const s = simulate({ pos: { x: 0, y: 0, z: 0 }, speed, launchDeg, dir: 0, spinRpm, tiltDeg: 0 }, FLAT, { rho: standardRho(), noWind: true });
+      return { carry: s.carry, total: s.total, apex: s.apex, landAngle: s.landAngle, flightTime: s.flightTime };
+    },
+    /** Sample a timeline at time t (linear interpolation). */
+    sample(frames, t) {
+      if (t <= frames[0].t) return frames[0];
+      const last = frames[frames.length - 1];
+      if (t >= last.t) return last;
+      let lo = 0, hi = frames.length - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (frames[mid].t <= t) lo = mid; else hi = mid; }
+      const a = frames[lo], b = frames[hi], f = (t - a.t) / (b.t - a.t || 1);
+      return { t, x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, z: a.z + (b.z - a.z) * f, m: b.m };
+    },
+  };
+
+  Golf.Physics = Physics;
+})();
