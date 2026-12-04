@@ -26,7 +26,7 @@
     // ------------------------------------------------------------------ saved preferences (this browser)
     prefs: {},
     loadPrefs() { try { this.prefs = JSON.parse(localStorage.getItem("backnine.prefs") || "{}") || {}; } catch (e) { this.prefs = {}; } return this.prefs; },
-    savePrefs(patch) { this.prefs = { ...this.prefs, ...patch }; try { localStorage.setItem("backnine.prefs", JSON.stringify(this.prefs)); } catch (e) { /* storage off */ } },
+    savePrefs(patch) { this.prefs = { ...this.prefs, ...patch }; try { localStorage.setItem("backnine.prefs", JSON.stringify(this.prefs)); } catch (e) { /* storage off */ } if (Golf.Online) Golf.Online.saveProfile(); },
 
     init() {
       const P = this.loadPrefs();
@@ -48,7 +48,7 @@
       Golf.Swing.onCancel = (why) => { Golf.Golfer.resetAddress(); Golf.UI.toast(why === "slow" ? "Backswing too slow — swing cancelled" : "Swing cancelled"); };
       Golf.Swing.onClick = (x, y) => { const p = Golf.Scene.pick(x, y, G.hole); if (p) this.setTarget(p, true); };
       if (P.settings) this.applySettings(P.settings, true);
-      Golf.UI.showHome();
+      Golf.Online.boot();
       this.last = performance.now();
       requestAnimationFrame((t) => this.loop(t));
     },
@@ -58,10 +58,11 @@
 
     // ------------------------------------------------------------------ round flow
     /** setup: { tees: "tips"|"standard"|"reds", wind: key of WIND_PRESETS, start: first hole index } */
-    startRound(ci, setup) {
+    startRound(ci, setup, opts = {}) {
       setup = { tees: "tips", wind: "course", start: 0, ...(setup || (G.courseIdx === ci && G.setup) || {}) };
       G.courseIdx = ci; G.course = COURSES[ci]; G.holes = []; G.scores = Array(COURSES[ci].holes.length).fill(null);
-      G.setup = setup; G.mode = "round"; G.cups = null; Golf.UI.practiceHud(null);
+      G.setup = setup; G.mode = opts.mp ? "mp" : "round"; G.cups = null; Golf.UI.practiceHud(null);
+      if (Golf.Net && Golf.Net.online) G.player = Golf.Net.user.name;
       G.tee = Golf.Course.teePlan(G.course, setup.tees);
       const n = G.course.holes.length;
       // which holes: all, front nine or back nine; starting hole wraps within that set
@@ -71,6 +72,7 @@
       const k0 = Math.max(0, set.indexOf(setup.start));
       G.order = set.map((_, k) => set[(k0 + k) % set.length]); G.roundPos = 0;
       Golf.UI.close();
+      if (opts.mp) return;                 // multiplayer: the room tells us which hole to load
       this.loadHole(G.order[0]);
       if (!this.prefs.tutorialDone) setTimeout(() => Golf.UI.tutorial(), 600);
     },
@@ -81,13 +83,14 @@
 
     loadHole(i) {
       const def = G.course.holes[i];
-      const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: G.mode === "round" && G.course.tipsYds ? (this.prefs.quality || "standard") : null });
+      const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? (this.prefs.quality || "standard") : null });
       Golf.Course.setPin(H);
       G.holes[i] = H; G.hole = H; G.hi = i;
       Golf.Scene.clearDivots && Golf.Scene.clearDivots();
       if (G.flagIn == null) G.flagIn = true;
       H.flagIn = G.flagIn; Golf.Scene.setFlagIn(G.flagIn);
       Golf.Env.randomize(this.windRange());
+      if (G.mode === "mp") Golf.Multi.applyHole(H);   // everyone gets the same pin, wind and temperature
       Golf.Env.firmness = G.course.firmness ?? 1;
       Golf.Scene.buildHole(H);
       Golf.Scene.setPin(H.pin);
@@ -113,6 +116,7 @@
     },
 
     nextHole() {
+      if (G.mode === "mp") return;          // the host moves everyone on
       if (G.scores[G.hi] == null) return;
       if (this.roundOver()) return;
       Golf.UI.close();
@@ -124,6 +128,16 @@
 
     finishHole(strokes, pickedUp) {
       G.scores[G.hi] = strokes;
+      if (G.mode === "mp") {
+        Golf.Multi.holed(strokes);
+        const d0 = strokes - G.hole.par, nm = { "-3": "Albatross", "-2": "Eagle", "-1": "Birdie", 0: "Par", 1: "Bogey", 2: "Double Bogey" };
+        Golf.UI.toast(`${strokes === 1 ? "HOLE IN ONE!" : nm[d0] || (d0 > 0 ? "+" + d0 : d0)} — waiting for the others`, 2600);
+        Golf.UI.refresh(); return;
+      }
+      if (this.roundOver() && G.mode === "round") {
+        const c = G.course, tot = G.order.reduce((a, i) => a + (G.scores[i] || 0), 0), par = G.order.reduce((a, i) => a + c.holes[i].par, 0);
+        Golf.Online.saveRound({ courseId: c.id, course: c.name, holesKey: (G.setup && G.setup.holes) || "all", holesLabel: G.order.length + " holes", total: tot, toPar: tot - par, mp: false });
+      }
       const d = strokes - G.hole.par;
       const names = { "-3": "Albatross", "-2": "Eagle", "-1": "Birdie", 0: "Par", 1: "Bogey", 2: "Double Bogey", 3: "Triple Bogey" };
       const title = pickedUp ? "Picked up" : strokes === 1 ? "HOLE IN ONE!" : names[d] || (d > 0 ? `+${d}` : `${d}`);
@@ -287,7 +301,9 @@
       let launch, factors = null;
       if (club.putter) launch = Golf.Putting.launch({ pos: { ...G.ball }, aim: G.aim, power: sw.power, swing: sw, scaleYd: G.puttScale });
       else ({ launch, factors } = Golf.Shot.computeLaunch({ ...this.shotCtx(), swing: sw }));
-      const sim = Golf.Physics.simulate(launch, H, {});
+      const mpSeed = G.mode === "mp" ? Golf.Multi.shotSeed() : null;
+      const sim = Golf.Physics.simulate(launch, H, mpSeed != null ? { rng: U.mulberry32(mpSeed) } : {});
+      if (mpSeed != null) Golf.Multi.recordShot(launch, mpSeed, G.ball);
       G.lastShot = { sim, frames: sim.frames, launch, factors, clubName: club.name, clubId: club.id, putt: !!club.putter, type: G.type, sw,
         expectedCarry: G.pred ? G.pred.carry : null, start: { ...G.ball, lie: G.lie }, fired: new Set(), landSide: Math.random() < 0.5 ? -1 : 1 };
       G.state = "flight"; G.playT = 0; G.fast = false;
@@ -501,6 +517,7 @@
     toAddress() {
       G.lie = G.hole.surfaceAt(G.ball.x, G.ball.y);
       if (G.lie === "water" || G.lie === "oob") G.lie = "rough";
+      if (G.mode === "mp") setTimeout(() => Golf.Multi.afterMyShot(), 0);   // my shot resolved -> publish & pass the turn
       Golf.Golfer.resetAddress();
       Golf.Scene.setBall(G.ball, G.lie === "tee");
       Golf.Scene.clearTracer();
@@ -551,6 +568,7 @@
       if (G.hole && !G.atHome) Golf.UI.showPause(); else Golf.UI.showHome();
     },
     quitToHome() {
+      if (Golf.Multi && Golf.Multi.code) { Golf.Multi.leave(true); }
       Golf.Swing.reset(); Golf.Scene.unpoolCrowd && Golf.Scene.unpoolCrowd();
       G.hole = null; G.state = "menu"; G.mode = null; G.cups = null;
       Golf.UI.practiceHud(null); Golf.UI.replayBar(false); Golf.UI.pulse(false);
@@ -685,6 +703,7 @@
           // Shift + left-drag: left/right = draw/fade, up/down = topspin/backspin
           orbit = { x: e.clientX, y: e.clientY, spin: true }; canvas.setPointerCapture(e.pointerId); return;
         }
+        if (G.mode === "mp" && !Golf.Multi.myTurn() && !G.practice) { Golf.UI.toast(Golf.Multi.room && Golf.Multi.room.turn ? `${Golf.Multi.nameOf(Golf.Multi.room.turn)} is playing` : "Waiting…", 1200); return; }
         if (Golf.Swing.pointerDown(e.clientX, e.clientY, performance.now())) { canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); }
       });
       canvas.addEventListener("pointermove", (e) => {
@@ -887,6 +906,7 @@
       const H = G.hole;
       G.atHome = document.body.classList.contains("atHome");
       if (!H || G.atHome) return;          // home / course pages: nothing renders behind them
+      if (G.mode === "mp") Golf.Multi.update(dt);
       const S = Golf.Swing;
       S.update(dt);
 

@@ -1,0 +1,440 @@
+/* ============================================================================
+ * Online — sign-in screen, cloud profile, stats & round history.
+ * Multi  — multiplayer rooms: lobby, shared conditions, turns (furthest away
+ *          plays; honor on the tee), shot sync (each shot's launch + seed is
+ *          replayed by everyone, the shooter's final ball position is what
+ *          counts), ghost balls, shared scorecard, disconnects.
+ * Room data (Realtime Database, rooms/<CODE>):
+ *   host, status (lobby|playing|done), created, setup {ci,tees,wind,holes,start},
+ *   players {uid: {name,color,look,style,joined,connected}}, order [uid],
+ *   hole {pos,hi,pinSeed,windSeed}, balls {uid: {x,y,z,lie,strokes,holed}},
+ *   turn uid, scores {uid: {hi: strokes}}, shots {key: {uid,hi,pos,launch,seed,start}}
+ * ==========================================================================*/
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const U = Golf.util;
+  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const COLORS = ["#ffd54a", "#4fc3f7", "#ff8a65", "#ba68c8", "#81c784", "#f06292"];
+
+  // ======================================================================== accounts
+  const Online = {
+    profileTimer: null,
+
+    /** After the game has started: sign-in screen unless already signed in (or they chose offline). */
+    async boot() {
+      const N = Golf.Net, game = Golf.Game;
+      N.onUser((u) => { if (u) this.onSignIn(u); Golf.UI.accountChip && Golf.UI.accountChip(); });
+      await N.ready;
+      if (N.user || game.prefs.offline || N.mode === "none") Golf.UI.showHome();
+      else this.showSignIn();
+    },
+
+    showSignIn(err) {
+      const N = Golf.Net;
+      Golf.UI.modal(`<div class="home"><div class="logo">BACK<span>NINE</span></div>
+        <div class="signin">
+          <button class="hbtn" id="siGoogle">Continue with Google</button>
+          <div class="orline">or</div>
+          <input id="siName" placeholder="Name (new accounts)" maxlength="20">
+          <input id="siEmail" type="email" placeholder="Email">
+          <input id="siPass" type="password" placeholder="Password (6+ characters)">
+          <div class="row2"><button class="btn" id="siIn">Sign in</button><button class="btn alt" id="siUp">Create account</button></div>
+          <div class="orline">or</div>
+          <button class="hbtn small" id="siGuest">Play as guest</button>
+          <button class="linkbtn" id="siOffline">Play offline (no account)</button>
+          <div class="err" id="siErr">${esc(err || (N.mode === "none" ? "Can't reach the online service — offline play only." : ""))}</div>
+        </div></div>`, true);
+      const run = async (fn) => { $("siErr").textContent = "…"; try { await fn(); Golf.UI.showHome(); } catch (e) { $("siErr").textContent = this.niceError(e); } };
+      $("siGoogle").onclick = () => run(() => N.signInGoogle());
+      $("siIn").onclick = () => run(() => N.signInEmail($("siEmail").value.trim(), $("siPass").value));
+      $("siUp").onclick = () => run(() => N.signUpEmail($("siEmail").value.trim(), $("siPass").value, $("siName").value.trim()));
+      $("siGuest").onclick = () => run(() => N.signInGuest());
+      $("siOffline").onclick = () => { Golf.Game.savePrefs({ offline: true }); Golf.UI.showHome(); };
+    },
+    niceError(e) {
+      const c = (e && (e.code || e.message)) || String(e);
+      if (/invalid-credential|wrong-password|user-not-found/.test(c)) return "Email or password is wrong.";
+      if (/email-already-in-use/.test(c)) return "That email already has an account — sign in instead.";
+      if (/weak-password/.test(c)) return "Password needs at least 6 characters.";
+      if (/invalid-email/.test(c)) return "That email doesn't look right.";
+      if (/popup-closed|cancelled-popup/.test(c)) return "Sign-in window was closed.";
+      if (/unauthorized-domain/.test(c)) return "This site isn't on Firebase's authorized domains list yet.";
+      if (/operation-not-allowed|admin-restricted/.test(c)) return "That sign-in method isn't switched on in Firebase yet.";
+      return c.replace(/^Firebase: /, "");
+    },
+
+    /** Load the cloud profile (look, swing, bag, settings) or seed it from this browser. */
+    async onSignIn(u) {
+      const N = Golf.Net, game = Golf.Game;
+      try {
+        const prof = await N.get(`users/${u.uid}/profile`);
+        if (prof) {
+          const keep = ["look", "style", "bag", "settings", "quality", "tutorialDone"];
+          const patch = {}; for (const k of keep) if (prof[k] != null) patch[k] = prof[k];
+          Object.assign(game.prefs, patch);
+          try { localStorage.setItem("backnine.prefs", JSON.stringify(game.prefs)); } catch (e) { /* ignore */ }
+          if (patch.look) Golf.Golfer.setLook(patch.look);
+          if (patch.style) Golf.Golfer.setStyle(patch.style);
+          if (patch.bag) Golf.Clubs.setBag(patch.bag);
+          if (patch.quality) Golf.Scene.setQuality(patch.quality);
+          if (patch.settings) game.applySettings(patch.settings, true);
+        } else this.saveProfile(true);
+        await N.update(`users/${u.uid}`, { name: u.name, lastSeen: N.serverTime() });
+      } catch (e) { console.warn("profile sync", e); }
+    },
+    saveProfile(now) {
+      const N = Golf.Net; if (!N.online) return;
+      clearTimeout(this.profileTimer);
+      const go = () => { const p = Golf.Game.prefs; N.set(`users/${N.user.uid}/profile`, { look: p.look || Golf.Golfer.look, style: p.style || "scott", bag: p.bag || null, settings: p.settings || null, quality: p.quality || "standard", tutorialDone: !!p.tutorialDone }).catch((e) => console.warn(e)); };
+      if (now) go(); else this.profileTimer = setTimeout(go, 1500);
+    },
+
+    /** A finished round -> history + best score per course. */
+    async saveRound(r) {
+      const N = Golf.Net; if (!N.online) return;
+      try {
+        const uid = N.user.uid;
+        N.push(`users/${uid}/rounds`, { ...r, date: Date.now() });
+        const key = `${r.courseId}_${r.holesKey}`;
+        const best = await N.get(`users/${uid}/best/${key}`);
+        if (!best || r.total < best.total) await N.set(`users/${uid}/best/${key}`, { total: r.total, toPar: r.toPar, course: r.course, holes: r.holesLabel, date: Date.now() });
+      } catch (e) { console.warn("saveRound", e); }
+    },
+
+    async showAccount(inRound) {
+      const N = Golf.Net, back = () => Golf.UI.showSettingsHub(inRound);
+      if (!N.online) { this.showSignIn(); return; }
+      Golf.UI.modal(`<h2>Account</h2><div class="msub">Loading…</div>`, !inRound);
+      let rounds = {}, best = {};
+      try { rounds = (await N.get(`users/${N.user.uid}/rounds`)) || {}; best = (await N.get(`users/${N.user.uid}/best`)) || {}; } catch (e) { /* offline */ }
+      const list = Object.values(rounds).sort((a, b) => b.date - a.date);
+      const avg = list.length ? (list.reduce((a, r) => a + r.toPar, 0) / list.length) : null;
+      const tp = (v) => (v === 0 ? "E" : v > 0 ? "+" + v : String(v));
+      Golf.UI.modal(`<h2>Account</h2>
+        <div class="setupRow"><div class="lbl">NAME</div><div class="row2"><input id="acName" value="${esc(N.user.name)}" maxlength="20"><button class="btn alt" id="acSave">Save</button></div>
+          <div class="msub" style="margin:6px 0 0">${N.user.email ? esc(N.user.email) : "Guest account"}</div></div>
+        <div class="stats3"><div><b>${list.length}</b><small>Rounds</small></div><div><b>${avg == null ? "—" : tp(Math.round(avg * 10) / 10)}</b><small>Avg to par</small></div><div><b>${Object.keys(best).length}</b><small>Courses played</small></div></div>
+        <div class="lbl">BEST SCORES</div>
+        <table class="sc small">${Object.values(best).map((b) => `<tr><td class="rl">${esc(b.course)}</td><td>${esc(b.holes)}</td><td>${b.total}</td><td>${tp(b.toPar)}</td></tr>`).join("") || "<tr><td>None yet</td></tr>"}</table>
+        <div class="lbl" style="margin-top:10px">RECENT ROUNDS</div>
+        <table class="sc small">${list.slice(0, 12).map((r) => `<tr><td class="rl">${new Date(r.date).toLocaleDateString()}</td><td>${esc(r.course)}</td><td>${esc(r.holesLabel)}</td><td>${r.total}</td><td>${tp(r.toPar)}</td><td>${r.mp ? "MP" : ""}</td></tr>`).join("") || "<tr><td>None yet</td></tr>"}</table>
+        <div class="btns"><button class="btn alt" id="acBack">Back</button><button class="btn alt danger" id="acOut">Sign out</button></div>`, !inRound);
+      $("acSave").onclick = async () => { const n = $("acName").value.trim(); if (n) { await N.setName(n); await N.update(`users/${N.user.uid}`, { name: n }); Golf.UI.toast("Name saved", 1200); } };
+      $("acBack").onclick = back;
+      $("acOut").onclick = async () => { await N.signOut(); Golf.Game.savePrefs({ offline: false }); if (Multi.code) Multi.leave(true); this.showSignIn(); };
+    },
+  };
+
+  // ======================================================================== multiplayer
+  const Multi = {
+    code: null, room: null, started: false, holePos: -1, seenShots: new Set(), ghosts: new Map(), anims: new Map(),
+    myTurnShown: false, pending: false, doneShown: false, unsub: null,
+
+    get me() { return Golf.Net.user && Golf.Net.user.uid; },
+    active() { return !!this.code && Golf.Game.state.mode === "mp"; },
+    myTurn() { return this.room && this.room.turn === this.me; },
+    nameOf(uid) { const p = this.room && this.room.players && this.room.players[uid]; return p ? p.name : "Player"; },
+    effectiveHost(r = this.room) {
+      if (!r || !r.players) return null;
+      if (r.players[r.host] && r.players[r.host].connected !== false) return r.host;
+      const ids = (r.order || Object.keys(r.players)).filter((id) => r.players[id] && r.players[id].connected !== false);
+      return ids.sort()[0] || r.host;
+    },
+    isHost() { return this.effectiveHost() === this.me; },
+
+    // ---------------------------------------------------------------- menus
+    showMenu() {
+      const N = Golf.Net;
+      if (!N.online) { Online.showSignIn(N.mode === "none" ? null : "Sign in (or play as guest) to play online."); return; }
+      Golf.UI.modal(`<h2>Multiplayer</h2>
+        <div class="homeBtns col">
+          <button class="hbtn" id="mpCreate">Create game</button>
+          <div class="joinRow"><input id="mpCode" maxlength="4" placeholder="CODE" autocomplete="off"><button class="btn" id="mpJoin">Join</button></div>
+          <div class="err" id="mpErr"></div>
+        </div><div class="btns"><button class="btn alt" id="mpBack">Back</button></div>`, true);
+      $("mpCreate").onclick = () => { Golf.UI._mpSetup = true; Golf.UI.showCourses(); };
+      $("mpJoin").onclick = () => this.join($("mpCode").value.trim().toUpperCase()).catch((e) => ($("mpErr").textContent = e.message || String(e)));
+      $("mpCode").oninput = (e) => (e.target.value = e.target.value.toUpperCase().replace(/[^A-Z]/g, ""));
+      $("mpBack").onclick = () => Golf.UI.showHome();
+    },
+
+    playerEntry(color) {
+      const N = Golf.Net, gf = Golf.Golfer;
+      return { name: N.user.name, color, look: gf.look, style: Golf.Game.prefs.style || "scott", joined: Date.now(), connected: true };
+    },
+
+    async create(setup) {
+      const N = Golf.Net; Golf.UI._mpSetup = false;
+      const L = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+      let code = "";
+      for (let tries = 0; tries < 6; tries++) {
+        code = Array.from({ length: 4 }, () => L[Math.floor(Math.random() * L.length)]).join("");
+        if (!(await N.get(`rooms/${code}/host`))) break;
+      }
+      await N.set(`rooms/${code}`, { host: this.me, status: "lobby", created: N.serverTime(), setup, players: { [this.me]: this.playerEntry(COLORS[0]) } });
+      this.enter(code);
+    },
+    async join(code) {
+      const N = Golf.Net;
+      if (!/^[A-Z]{4}$/.test(code)) throw new Error("Codes are 4 letters.");
+      const r = await N.get(`rooms/${code}`);
+      if (!r) throw new Error("No game with that code.");
+      const member = r.players && r.players[this.me];
+      if (!member && r.status !== "lobby") throw new Error("That game has already started.");
+      if (!member && Object.keys(r.players || {}).length >= 4) throw new Error("That game is full (4 players).");
+      if (member) await N.update(`rooms/${code}/players/${this.me}`, { connected: true });
+      else { const used = Object.values(r.players || {}).map((p) => p.color); await N.set(`rooms/${code}/players/${this.me}`, this.playerEntry(COLORS.find((c) => !used.includes(c)) || COLORS[5])); }
+      this.enter(code);
+    },
+    enter(code) {
+      const N = Golf.Net;
+      Object.assign(this, { code, room: null, started: false, holePos: -1, seenShots: new Set(), myTurnShown: false, pending: false, doneShown: false });
+      N.onDisconnectSet(`rooms/${code}/players/${this.me}/connected`, false);
+      this.unsub && this.unsub();
+      this.unsub = N.on(`rooms/${code}`, (r) => this.onRoom(r));
+    },
+    async leave(silent) {
+      const N = Golf.Net, code = this.code;
+      this.unsub && this.unsub(); this.unsub = null; this.code = null; this.room = null; this.clearGhosts(); this.hud(null);
+      if (code && N.online) {
+        try {
+          const r = await N.get(`rooms/${code}`);
+          if (r && r.status === "lobby") { if (r.host === this.me) await N.remove(`rooms/${code}`); else await N.remove(`rooms/${code}/players/${this.me}`); }
+          else if (r) await N.update(`rooms/${code}/players/${this.me}`, { connected: false });
+        } catch (e) { /* ignore */ }
+      }
+      if (!silent) Golf.Game.quitToHome();
+    },
+
+    lobby(r) {
+      const ids = Object.keys(r.players || {}).sort((a, b) => r.players[a].joined - r.players[b].joined);
+      const c = COURSES[r.setup.ci], host = r.host === this.me;
+      const holes = c.holes.length > 9 ? ({ "18": "18 holes", front: "Front 9", back: "Back 9" }[r.setup.holes] || "18 holes") : "9 holes";
+      Golf.UI.modal(`<h2>Game lobby</h2>
+        <div class="codeBig">${this.code}</div><div class="msub" style="text-align:center">Friends join with this code</div>
+        <div class="msub" style="text-align:center">${esc(c.name)} · ${holes} · ${esc(Golf.Course.TEES[r.setup.tees].name)} tees</div>
+        <div class="plist">${ids.map((id) => `<div class="pl"><i style="background:${r.players[id].color}"></i>${esc(r.players[id].name)}${id === r.host ? ' <small>host</small>' : ""}${id === this.me ? ' <small>you</small>' : ""}</div>`).join("")}</div>
+        <div class="btns">${host ? `<button class="btn" id="lbStart">Start (${ids.length} player${ids.length > 1 ? "s" : ""})</button>` : '<div class="msub">Waiting for the host to start…</div>'}<button class="btn alt" id="lbLeave">Leave</button></div>`, true);
+      if (host) $("lbStart").onclick = () => this.start();
+      $("lbLeave").onclick = () => this.leave();
+    },
+
+    // ---------------------------------------------------------------- game flow
+    holeOrder(r) {
+      const c = COURSES[r.setup.ci], n = c.holes.length;
+      let set = Array.from({ length: n }, (_, i) => i);
+      if (n > 9 && r.setup.holes === "front") set = set.slice(0, 9);
+      if (n > 9 && r.setup.holes === "back") set = set.slice(9);
+      const k0 = Math.max(0, set.indexOf(r.setup.start));
+      return set.map((_, k) => set[(k0 + k) % set.length]);
+    },
+    seeds() { return { pinSeed: (Math.random() * 1e9) | 0, windSeed: (Math.random() * 1e9) | 0 }; },
+    async start() {
+      const N = Golf.Net, r = this.room;
+      const order = Object.keys(r.players).sort((a, b) => r.players[a].joined - r.players[b].joined);
+      const hi = this.holeOrder(r)[0];
+      const balls = {}; for (const id of order) balls[id] = { x: 0, y: 0, z: 0, lie: "tee", strokes: 0, holed: false, atTee: true };
+      await N.update(`rooms/${this.code}`, { status: "playing", order, hole: { pos: 0, hi, ...this.seeds() }, balls, turn: order[0], scores: null, shots: null });
+    },
+
+    onRoom(r) {
+      const game = Golf.Game, G = game.state;
+      if (!r) { if (this.code) { Golf.UI.toast("The game was closed", 2000); this.code = null; this.unsub && this.unsub(); this.clearGhosts(); this.hud(null); game.quitToHome(); } return; }
+      this.room = r;
+      if (r.status === "lobby") { this.lobby(r); return; }
+      if (!this.started) {
+        this.started = true;
+        game.startRound(r.setup.ci, { ...r.setup }, { mp: true });   // sets mode "mp" and order; hole loads below
+      }
+      if (r.hole && r.hole.pos !== this.holePos) {
+        this.holePos = r.hole.pos; this.myTurnShown = false; this.pending = false;
+        G.roundPos = r.hole.pos;
+        game.loadHole(r.hole.hi); game.endIntro();
+        this.anims.clear();
+      }
+      // other players' new shots on this hole -> replay them
+      for (const [k, s] of Object.entries(r.shots || {})) {
+        if (this.seenShots.has(k)) continue;
+        this.seenShots.add(k);
+        if (s.uid !== this.me && s.pos === this.holePos) this.replayShot(s);
+      }
+      this.syncGhosts();
+      // my turn?
+      const mine = r.balls && r.balls[this.me];
+      if (r.turn === this.me && mine && !mine.holed && !this.pending) {
+        if (!this.myTurnShown && ["address", "rest", "intro"].includes(G.state)) {
+          this.myTurnShown = true;
+          if (!mine.atTee) { G.ball = { x: mine.x, y: mine.y, z: mine.z }; G.strokes = mine.strokes; }
+          if (G.state === "address" || G.state === "rest") game.toAddress();
+          Golf.UI.toast("Your turn", 1400);
+        }
+      } else if (r.turn !== this.me) this.myTurnShown = false;
+      this.hud(r);
+      // host keeps things moving
+      if (this.isHost()) this.hostDuties(r);
+      if (r.status === "done" && !this.doneShown) { this.doneShown = true; this.showFinal(r); }
+    },
+
+    /** loadHole hook: everyone uses the room's seeds -> same pin, wind and temperature. */
+    applyHole(H) {
+      const r = this.room; if (!r || !r.hole) return;
+      Golf.Course.setPin(H, U.mulberry32(r.hole.pinSeed));
+      Golf.Env.randomize(Golf.Game.windRange(), U.mulberry32(r.hole.windSeed));
+    },
+
+    /** strike hook: a seed so everyone's replay bounces the same way. */
+    shotSeed() { return (Math.random() * 1e9) | 0; },
+    recordShot(launch, seed, start) {
+      if (!this.code) return;
+      this.pending = true;
+      Golf.Net.push(`rooms/${this.code}/shots`, { uid: this.me, hi: Golf.Game.state.hi, pos: this.holePos, launch: JSON.parse(JSON.stringify(launch)), seed, start: { x: start.x, y: start.y, z: start.z } });
+    },
+    /** After my shot has fully resolved (penalties/relief done): publish my ball and pass the turn. */
+    async afterMyShot() {
+      if (!this.code || !this.pending) return;
+      const G = Golf.Game.state, N = Golf.Net;
+      this.pending = false; this.myTurnShown = false;
+      const ball = { x: G.ball.x, y: G.ball.y, z: G.ball.z, lie: G.lie, strokes: G.strokes, holed: false, atTee: false };
+      const balls = { ...(this.room.balls || {}), [this.me]: ball };
+      await N.update(`rooms/${this.code}`, { [`balls/${this.me}`]: ball, turn: this.nextTurn(balls) });
+    },
+    async holed(strokes) {
+      if (!this.code) return;
+      const N = Golf.Net, G = Golf.Game.state;
+      this.pending = false;
+      const ball = { x: G.hole.pin.x, y: G.hole.pin.y, z: G.hole.pin.z, lie: "green", strokes, holed: true, atTee: false };
+      const balls = { ...(this.room.balls || {}), [this.me]: ball };
+      await N.update(`rooms/${this.code}`, { [`balls/${this.me}`]: ball, [`scores/${this.me}/${G.hi}`]: strokes, turn: this.nextTurn(balls) });
+    },
+    /** Honor on the tee (order), then whoever is furthest from the hole. Skips holed / disconnected players. */
+    nextTurn(balls, r = this.room) {
+      const pin = Golf.Game.state.hole.pin;
+      const live = (r.order || []).filter((id) => balls[id] && !balls[id].holed && r.players[id] && r.players[id].connected !== false);
+      if (!live.length) return null;
+      const onTee = live.filter((id) => balls[id].atTee);
+      if (onTee.length) return onTee[0];
+      return live.sort((a, b) => Math.hypot(balls[b].x - pin.x, balls[b].y - pin.y) - Math.hypot(balls[a].x - pin.x, balls[a].y - pin.y))[0];
+    },
+    hostDuties(r) {
+      if (r.status !== "playing" || !r.balls || this._hostBusy) return;
+      const N = Golf.Net, live = (r.order || []).filter((id) => r.players[id] && r.players[id].connected !== false);
+      // stuck turn (player left or already holed) -> repair
+      const t = r.turn;
+      if (t && (!r.players[t] || r.players[t].connected === false || (r.balls[t] && r.balls[t].holed))) { N.update(`rooms/${this.code}`, { turn: this.nextTurn(r.balls, r) }); return; }
+      // everyone (still connected) holed -> next hole or finish
+      if (live.length && live.every((id) => r.balls[id] && r.balls[id].holed)) {
+        this._hostBusy = true;
+        setTimeout(async () => {
+          try {
+            const holes = this.holeOrder(r), pos = r.hole.pos;
+            if (pos + 1 >= holes.length) await N.update(`rooms/${this.code}`, { status: "done", turn: null });
+            else {
+              const hi = r.hole.hi;
+              const sc = (id) => (r.scores && r.scores[id] && r.scores[id][hi]) ?? 99;
+              const order = [...r.order].sort((a, b) => sc(a) - sc(b));   // honor: best score on the last hole
+              const balls = {}; for (const id of order) balls[id] = { x: 0, y: 0, z: 0, lie: "tee", strokes: 0, holed: false, atTee: true };
+              await N.update(`rooms/${this.code}`, { order, hole: { pos: pos + 1, hi: holes[pos + 1], ...this.seeds() }, balls, turn: order.find((id) => live.includes(id)) || order[0] });
+            }
+          } finally { this._hostBusy = false; }
+        }, 2500);
+      }
+    },
+
+    // ---------------------------------------------------------------- ghosts (other players' balls)
+    ghost(uid) {
+      if (this.ghosts.has(uid)) return this.ghosts.get(uid);
+      const T = THREE, p = this.room.players[uid];
+      const grp = new T.Group();
+      const ball = new T.Mesh(new T.SphereGeometry(0.06, 14, 10), new T.MeshBasicMaterial({ color: p.color, transparent: true, opacity: 0.85 }));
+      grp.add(ball);
+      const cv = document.createElement("canvas"); cv.width = 256; cv.height = 64; const c = cv.getContext("2d");
+      c.fillStyle = "rgba(0,0,0,.55)"; c.beginPath(); c.roundRect ? c.roundRect(8, 10, 240, 44, 12) : c.rect(8, 10, 240, 44); c.fill();
+      c.fillStyle = p.color; c.font = "bold 28px system-ui, sans-serif"; c.textAlign = "center"; c.fillText(p.name.slice(0, 14), 128, 43);
+      const spr = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(cv), depthTest: false, transparent: true }));
+      spr.scale.set(2.4, 0.6, 1); spr.position.y = 0.9; spr.renderOrder = 10; grp.add(spr);
+      const trail = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: p.color, transparent: true, opacity: 0.8 }));
+      Golf.Scene.scene.add(grp, trail);
+      const g = { grp, ball, spr, trail };
+      this.ghosts.set(uid, g);
+      return g;
+    },
+    clearGhosts() {
+      for (const g of this.ghosts.values()) { Golf.Scene.scene.remove(g.grp, g.trail); }
+      this.ghosts.clear(); this.anims.clear();
+    },
+    syncGhosts() {
+      const r = this.room; if (!r || !r.balls) return;
+      for (const [uid, b] of Object.entries(r.balls)) {
+        if (uid === this.me) continue;
+        const g = this.ghost(uid);
+        if (this.anims.has(uid)) continue;
+        const H = Golf.Game.state.hole;
+        const k = (this.room.order || []).indexOf(uid) + 1;
+        const pos = b.atTee ? { x: (k % 2 ? 1 : -1) * 1.6 * Math.ceil(k / 2), y: 0.4, z: H.heightAt(0, 0) } : b;   // side by side on the tee
+        g.grp.visible = !b.holed;
+        g.grp.position.set(pos.x, pos.z + 0.06, pos.y);
+        g.trail.visible = false;
+      }
+    },
+    replayShot(s) {
+      const H = Golf.Game.state.hole;
+      const sim = Golf.Physics.simulate(s.launch, H, { rng: U.mulberry32(s.seed) });
+      this.anims.set(s.uid, { frames: sim.frames, t: 0, end: sim.frames.length ? sim.frames[sim.frames.length - 1].t : 0 });
+      Golf.UI.toast(`${this.nameOf(s.uid)} hits`, 1200);
+      Golf.Audio.impact && Golf.Audio.impact(0.9, false);
+    },
+    update(dt) {
+      for (const [uid, a] of this.anims) {
+        const g = this.ghost(uid); a.t += dt;
+        const fr = a.frames; let k = 0; while (k < fr.length - 1 && fr[k + 1].t < a.t) k++;
+        const f = fr[k] || { x: 0, y: 0, z: 0 };
+        g.grp.visible = true; g.grp.position.set(f.x, f.z + 0.06, f.y);
+        const pts = []; for (let i = 0; i <= k; i += 2) pts.push(new THREE.Vector3(fr[i].x, fr[i].z + 0.05, fr[i].y));
+        if (pts.length > 1) { g.trail.geometry.dispose(); g.trail.geometry = new THREE.BufferGeometry().setFromPoints(pts); g.trail.visible = true; }
+        if (a.t > a.end + 1.2) { this.anims.delete(uid); g.trail.visible = false; this.syncGhosts(); }
+      }
+    },
+
+    // ---------------------------------------------------------------- HUD + scorecard
+    hud(r) {
+      let el = $("mpHud");
+      if (!el) { el = document.createElement("div"); el.id = "mpHud"; el.className = "hud"; $("game").appendChild(el); }
+      if (!r || r.status !== "playing") { el.classList.add("hidden"); return; }
+      el.classList.remove("hidden");
+      const par = Golf.Game.state.hole ? Golf.Game.state.hole.par : 4;
+      const rows = (r.order || []).map((id) => {
+        const p = r.players[id] || { name: "?", color: "#fff" }, b = (r.balls || {})[id] || {};
+        const tot = Object.entries((r.scores || {})[id] || {}).reduce((a, [hi, s]) => a + s - COURSES[r.setup.ci].holes[+hi].par, 0);
+        return `<div class="mpRow ${r.turn === id ? "turn" : ""} ${p.connected === false ? "off" : ""}"><i style="background:${p.color}"></i><span>${esc(p.name)}</span><small>${b.holed ? "✓" : b.strokes || 0}</small><b>${tot === 0 ? "E" : tot > 0 ? "+" + tot : tot}</b></div>`;
+      }).join("");
+      const t = r.turn === this.me ? '<div class="mpTurn you">YOUR TURN</div>' : r.turn ? `<div class="mpTurn">${esc(this.nameOf(r.turn))} to play</div>` : '<div class="mpTurn">Hole finished</div>';
+      el.innerHTML = `${t}<div class="mpCode">Game ${this.code}</div>${rows}`;
+      void par;
+    },
+    scorecardRows() {
+      const r = this.room; if (!r) return "";
+      const G = Golf.Game.state, defs = G.course.holes;
+      return (r.order || []).map((id) => {
+        const p = r.players[id], s = (r.scores || {})[id] || {};
+        const tot = Object.values(s).reduce((a, b) => a + b, 0);
+        const tp = Object.entries(s).reduce((a, [hi, v]) => a + v - defs[+hi].par, 0);
+        return { name: p.name, color: p.color, scores: s, tot, tp };
+      });
+    },
+    showFinal(r) {
+      const rows = this.scorecardRows().sort((a, b) => a.tp - b.tp);
+      const tp = (v) => (v === 0 ? "E" : v > 0 ? "+" + v : v);
+      const c = COURSES[r.setup.ci];
+      Golf.UI.modal(`<h2>Final — ${esc(c.name)}</h2>
+        <div class="plist">${rows.map((x, i) => `<div class="pl big"><span class="pos">${i + 1}</span><i style="background:${x.color}"></i>${esc(x.name)}<b>${x.tot}</b><small>${tp(x.tp)}</small></div>`).join("")}</div>
+        <div class="btns"><button class="btn" id="fnHome">Main menu</button></div>`);
+      $("fnHome").onclick = () => this.leave();
+      const me = rows.find((x) => x.name === Golf.Net.user.name);
+      const G = Golf.Game.state;
+      if (me) Online.saveRound({ courseId: c.id, course: c.name, holesKey: r.setup.holes || "all", holesLabel: (G.order || []).length + " holes", total: me.tot, toPar: me.tp, mp: true, players: rows.length });
+    },
+  };
+
+  Golf.Online = Online;
+  Golf.Multi = Multi;
+})();

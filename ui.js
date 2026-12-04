@@ -431,7 +431,7 @@
       this.modal(`<h2>Choose a course</h2><div class="courses">${cards}</div>
         <div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, true);
       document.querySelectorAll(".ccard").forEach((el) => (el.onclick = () => this.showSetup(+el.dataset.i, canResume)));
-      $("mBackHome").onclick = () => this.showHome();
+      $("mBackHome").onclick = () => (this._mpSetup ? Golf.Multi.showMenu() : this.showHome());
     },
 
     // ---------------------------------------------------------------- main menu
@@ -439,12 +439,23 @@
       this.modal(`<div class="home"><div class="logo">BACK<span>NINE</span></div>
         <div class="homeBtns">
           <button class="hbtn" id="hPlay">Play</button>
+          <button class="hbtn" id="hMulti">Multiplayer</button>
           <button class="hbtn" id="hPractice">Practice</button>
           <button class="hbtn" id="hSettings">Settings</button>
         </div></div>`, true);
-      $("hPlay").onclick = () => this.showCourses();
+      $("hPlay").onclick = () => { this._mpSetup = false; this.showCourses(); };
+      $("hMulti").onclick = () => Golf.Multi.showMenu();
+      this.accountChip();
       $("hPractice").onclick = () => this.showPractice();
       $("hSettings").onclick = () => this.showSettingsHub(false);
+    },
+    /** Small "signed in as" line on the home screen. */
+    accountChip() {
+      const host = document.querySelector(".home"); if (!host) return;
+      let el = $("acctChip"); if (!el) { el = document.createElement("div"); el.id = "acctChip"; host.appendChild(el); }
+      const N = Golf.Net;
+      el.innerHTML = N.online ? `Signed in as <b>${N.user.name.replace(/</g, "&lt;")}</b> · <a href="#" id="acctLink">Account</a>` : `Offline · <a href="#" id="acctLink">Sign in</a>`;
+      $("acctLink").onclick = (e) => { e.preventDefault(); N.online ? Golf.Online.showAccount(false) : Golf.Online.showSignIn(); };
     },
     /** In-round pause menu (the course stays behind it; Quit goes to the home screen). */
     showPause() {
@@ -453,7 +464,7 @@
           <button class="hbtn" id="pResume">Resume</button>
           ${practice ? "" : '<button class="hbtn" id="pCard">Scorecard</button>'}
           <button class="hbtn" id="pSettings">Settings</button>
-          <button class="hbtn danger" id="pQuit">${practice ? "Leave practice" : "Quit round"}</button>
+          <button class="hbtn danger" id="pQuit">${practice ? "Leave practice" : G.mode === "mp" ? "Leave game" : "Quit round"}</button>
         </div>`);
       $("pResume").onclick = () => this.close();
       if (!practice) $("pCard").onclick = () => { this.close(); this.showScorecard(); };
@@ -479,6 +490,7 @@
           <button class="hbtn" id="sControls">Controls</button>
           <button class="hbtn" id="sCustom">Customize</button>
           <button class="hbtn" id="sGame">Gameplay</button>
+          <button class="hbtn" id="sAcct">Account &amp; stats</button>
           <button class="hbtn" id="sTut">Replay tutorial</button>
         </div>
         <div class="setupRow"><div class="lbl">GRAPHICS</div><div class="opts"><button class="opt" data-q="standard">Standard</button><button class="opt" data-q="high">High</button></div></div>
@@ -489,6 +501,7 @@
       $("sControls").onclick = () => this.showHelp(true, false, () => this.showSettingsHub(inRound), !inRound);
       $("sCustom").onclick = () => this.showCustomize(inRound);
       $("sGame").onclick = () => this.showSettings(true, false, () => this.showSettingsHub(inRound), !inRound);
+      $("sAcct").onclick = () => Golf.Online.showAccount(inRound);
       $("sTut").onclick = () => { this.g.savePrefs({ tutorialDone: false }); this.toast("The tutorial will run when you next tee off", 2200); };
       $("mBackHome").onclick = back;
     },
@@ -616,7 +629,7 @@
         <div class="setupRow"><div class="lbl">WIND</div><div class="opts">${windBtns}</div></div>
         ${n > 9 ? `<div class="setupRow"><div class="lbl">HOLES</div><div class="opts"><button class="opt" data-set="18">18 holes</button><button class="opt" data-set="front">Front 9</button><button class="opt" data-set="back">Back 9</button></div></div>` : ""}
         <div class="lbl">STARTING HOLE</div><div class="holePicks">${holeCards}</div>
-        <div class="btns"><button class="btn" id="mTeeOff">Tee off</button><button class="btn alt" id="mBack">Back</button></div>`, true);
+        <div class="btns"><button class="btn" id="mTeeOff">${this._mpSetup ? "Create game" : "Tee off"}</button><button class="btn alt" id="mBack">Back</button></div>`, true);
       const base = Golf.Course.baseHoles(c);
       document.querySelectorAll(".holePick canvas").forEach((cv, i) => this.drawHoleThumb(cv, base[i], c));
       const paint = () => {
@@ -634,7 +647,7 @@
       document.querySelectorAll("[data-wind]").forEach((b) => (b.onclick = () => { st.wind = b.dataset.wind; paint(); }));
       document.querySelectorAll(".holePick").forEach((b) => (b.onclick = () => { if (!b.classList.contains("na")) { st.start = +b.dataset.h; paint(); } }));
       document.querySelectorAll("[data-set]").forEach((b) => (b.onclick = () => { st.holes = b.dataset.set; paint(); }));
-      $("mTeeOff").onclick = () => this.g.startRound(ci, st);
+      $("mTeeOff").onclick = () => (this._mpSetup ? Golf.Multi.create({ ci, ...st }).catch((e) => this.toast(String(e.message || e), 2500)) : this.g.startRound(ci, st));
       $("mBack").onclick = () => this.showCourses();
       paint();
     },
@@ -671,14 +684,19 @@
         let h = `<table class="sc"><tr><th>HOLE</th>`; for (const i of idx) h += `<th>${i + 1}</th>`; h += `<th>${label}</th></tr>`;
         h += `<tr><td class="rl">${F.unit()}</td>`; let ty = 0; for (const i of idx) { h += `<td>${F.distShort(yd(i))}</td>`; ty += yd(i); } h += `<td>${F.distShort(ty)}</td></tr>`;
         h += `<tr><td class="rl">PAR</td>`; let tp = 0; for (const i of idx) { h += `<td>${defs[i].par}</td>`; tp += defs[i].par; } h += `<td>${tp}</td></tr>`;
-        h += `<tr><td class="rl">${G.player.toUpperCase()}</td>`; let ts = 0;
-        for (const i of idx) {
-          const s = G.scores[i]; let cls = i === cur ? "cur " : "";
-          if (G.order && !G.order.includes(i)) cls += "na ";
-          if (s != null) { ts += s; const d = s - defs[i].par; cls += d <= -2 ? "s-eagle" : d === -1 ? "s-birdie" : d === 1 ? "s-bogey" : d >= 2 ? "s-double" : ""; }
-          h += `<td class="${cls}"><span>${s ?? ""}</span></td>`;
+        const people = G.mode === "mp" && Golf.Multi.room ? Golf.Multi.scorecardRows().map((x) => ({ name: x.name, color: x.color, get: (i) => x.scores[i] }))
+          : [{ name: G.player, get: (i) => G.scores[i] }];
+        for (const P of people) {
+          h += `<tr><td class="rl"${P.color ? ` style="color:${P.color}"` : ""}>${String(P.name).toUpperCase().replace(/</g, "&lt;")}</td>`; let ts = 0;
+          for (const i of idx) {
+            const s = P.get(i); let cls = i === cur ? "cur " : "";
+            if (G.order && !G.order.includes(i)) cls += "na ";
+            if (s != null) { ts += s; const d = s - defs[i].par; cls += d <= -2 ? "s-eagle" : d === -1 ? "s-birdie" : d === 1 ? "s-bogey" : d >= 2 ? "s-double" : ""; }
+            h += `<td class="${cls}"><span>${s ?? ""}</span></td>`;
+          }
+          h += `<td>${ts || ""}</td></tr>`;
         }
-        return h + `<td>${ts || ""}</td></tr></table>`;
+        return h + `</table>`;
       };
       let h = nine(0, n > 9 ? "OUT" : "TOT");
       if (n > 9) h += `<div style="height:8px"></div>` + nine(9, "IN");

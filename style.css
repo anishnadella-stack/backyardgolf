@@ -312,3 +312,29 @@ body.atHome #game > *:not(#overlay) { visibility: hidden; }
 .hbtn { font-size: 18px; font-weight: 800; text-align: center; align-items: center; justify-content: center; min-height: 64px; }
 .hbtn.danger { border-color: rgba(229,83,74,.6); color: #ff9a92; }
 .home .homeBtns { max-width: 340px; margin: 26px auto 0; grid-template-columns: 1fr; }
+
+/* sign-in / account / multiplayer */
+.signin { max-width: 340px; margin: 22px auto 0; display: flex; flex-direction: column; gap: 9px; }
+.signin input, .joinRow input, .row2 input { background: #0b1310; border: 1px solid var(--line); color: inherit; border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+.signin .row2, .row2 { display: flex; gap: 8px; } .row2 > * { flex: 1; }
+.orline { color: var(--mut); font-size: 12px; text-align: center; }
+.hbtn.small { min-height: 46px; font-size: 15px; }
+.linkbtn { background: none; border: none; color: var(--mut); text-decoration: underline; cursor: pointer; font-size: 12px; }
+.err { color: #ff9a92; font-size: 12px; min-height: 16px; text-align: center; }
+#acctChip { margin-top: 16px; font-size: 12px; color: var(--mut); } #acctChip a { color: var(--acc); }
+.joinRow { display: flex; gap: 8px; } .joinRow input { flex: 1; text-transform: uppercase; letter-spacing: 6px; font-weight: 800; text-align: center; font-size: 20px; }
+.codeBig { font-size: 52px; font-weight: 900; letter-spacing: 12px; text-align: center; color: var(--acc); margin: 6px 0 2px; }
+.plist { display: flex; flex-direction: column; gap: 6px; max-width: 380px; margin: 14px auto; }
+.pl { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.06); border-radius: 8px; padding: 8px 12px; font-weight: 700; }
+.pl i { width: 12px; height: 12px; border-radius: 50%; } .pl small { color: var(--mut); font-weight: 600; }
+.pl.big { font-size: 17px; } .pl.big b { margin-left: auto; } .pl .pos { color: var(--mut); width: 18px; }
+.stats3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; } .stats3 div { background: rgba(255,255,255,.06); border-radius: 8px; padding: 10px; text-align: center; }
+.stats3 b { display: block; font-size: 22px; } .stats3 small { color: var(--mut); }
+.sc.small td { font-size: 12px; padding: 4px 8px; }
+.btn.danger { color: #ff9a92; }
+#mpHud { right: 18px; top: 330px; width: 200px; background: var(--glass); border-radius: 10px; padding: 8px 10px; font-size: 12px; }
+.mpTurn { font-weight: 800; letter-spacing: .5px; margin-bottom: 2px; } .mpTurn.you { color: var(--acc); }
+.mpCode { color: var(--mut); font-size: 10px; margin-bottom: 6px; }
+.mpRow { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 6px; } .mpRow.turn { background: rgba(69,212,131,.15); }
+.mpRow.off { opacity: .45; } .mpRow i { width: 9px; height: 9px; border-radius: 50%; } .mpRow span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mpRow small { color: var(--mut); width: 18px; text-align: right; } .mpRow b { width: 26px; text-align: right; }

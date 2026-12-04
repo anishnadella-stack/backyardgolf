@@ -253,3 +253,11 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - Divots: full iron and wedge shots over 80 yds take a divot that flies out ahead and leaves a scar.
 - ☰ Menu in a round opens a pause menu (Resume, Scorecard, Settings, Quit). Quit goes to a separate home screen; nothing runs behind it.
 - Fans crowding a ball in the gallery form a horseshoe that leaves a clear lane to the hole.
+
+
+## Accounts & multiplayer (Firebase)
+
+- `js/net.js` talks to Firebase (Auth + Realtime Database) through Google's CDN — no build step. Open the game with `?local=1` to use a local stand-in backend (two tabs of one browser) for testing without Firebase.
+- Sign in with Google, email/password, or as a guest (Firebase anonymous sign-in), or play offline. Your look, swing, bag and settings sync to your account; finished rounds go into your history with best scores per course (Settings → Account & stats).
+- Multiplayer: Home → Multiplayer → Create game (pick course/tees/wind/holes) → share the 4-letter code → friends Join → host presses Start. 2–4 players, stroke play. Everyone gets the same pins, wind and temperature. Honor on the tee, then furthest from the hole plays. Each shot is replayed on everyone's screen (ghost ball + tracer); the shooter's final ball position counts. Disconnected players are skipped and can rejoin with the code; if the host leaves, the next player takes over.
+- Database rules: paste `database.rules.json` into Firebase → Realtime Database → Rules.

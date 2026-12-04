@@ -1,0 +1,17 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid"
+      }
+    },
+    "rooms": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() || data.child('players/' + auth.uid).exists() || newData.child('players/' + auth.uid).exists())",
+        ".validate": "$code.matches(/^[A-Z]{4}$/)"
+      }
+    }
+  }
+}
