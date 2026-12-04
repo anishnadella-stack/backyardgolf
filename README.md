@@ -279,3 +279,17 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - Clubs: new `js/render/clubmodels.js`. Clubs look like Titleist's: GT-style dark driver and woods with a flat lofted face, score lines and a sole weight port; T-series chrome cavity-back irons with a dark badge; Vokey-style teardrop wedges with a wide sole; a Newport-style milled blade putter with a plumber's neck and sight line. There are also graphite or stepped-steel shafts, a ferrule and cord grips. Brands are only for looks: add one to `ClubModels.BRANDS` and pick it with `Golf.Golfer.setBrand(key)` (saved as `prefs.brand`). Performance never changes.
 - TPC Sawgrass: each hole now has a real tournament-tee yardage (`yds`, totalling 7,352). The builder bends and stretches each hole so its centreline measures exactly that yardage. Water and sand were re-traced from a satellite plan.
 - Driver and woods roll out less: fairway and tee turf bounces less and grips more. A drive is now about 282 carry and 302 total, and a 3-wood about 18 yds of roll. Stinger rollout is still 30–40 yds.
+
+## Golfer & presentation overhaul
+
+- **Skeletal golfer** (`js/render/golfer.js`): one skinned mesh on a 19-bone skeleton. Two-bone IK keeps both hands on the grip (if an arm can't reach, the club moves with the lead hand, so the two never separate) and plants the feet (feet stay locked; heels roll up on the toes). The head watches the ball until impact, then follows the flight. Impact happens on the same frame the ball launches.
+- **Players** each have their own look, build, pre-shot routine, swing signature and reaction. The swing traits come from published swing-sequence analysis:
+  - Scott: one-piece takeaway, holds the top, tall finish.
+  - Tiger: big coil over quiet hips, a squat into the downswing, whip release, club twirl.
+  - Phil (lefty): long loose swing, lead heel up, late set, soft hands.
+  - Bubba (lefty): late set, vertical hands, heel slam, shuffle-through.
+  - Happy Gilmore: run-up slap shot.
+- **Shot set-ups** change stance, ball position, posture and swing size for: driver, woods, long/mid/short irons, wedges, chip, pitch, flop, bunker splash, punch/stinger and putt (shoulder-rocking pendulum). Swing size follows power.
+- **Replays** start with the swing. Camera 5 is a face-on swing view.
+- **Graphics**: Low / Medium / High / Ultra, with separate shadows, grass, resolution and anti-aliasing settings, plus five times of day (early morning to sunset). Filmic tone mapping and sky/treeline reflections. Water has moving ripples. Mowing stripes follow each hole, bunkers are raked, and oaks, maples and birches are added.
+- **TPC Sawgrass** is traced from a routing map (`sawgrass-trace.js`, scaled to the real yardages). It's an approximation from images, not survey data.

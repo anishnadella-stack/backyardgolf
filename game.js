@@ -36,10 +36,9 @@
       const canvas = $("c");
       Golf.Scene.init(canvas);
       Golf.Golfer.create(Golf.Scene.scene);
-      if (P.look) Golf.Golfer.setLook(P.look);
-      Golf.Golfer.setStyle(P.style || "scott");
+      Golf.Golfer.setStyle(P.style || "scott", (P.looks || {})[P.style || "scott"]);
       Golf.Golfer.setBrand(P.brand || "titleist");
-      Golf.Scene.setQuality && Golf.Scene.setQuality(P.quality || "standard");
+      Golf.Scene.setGraphics({ quality: P.quality || "standard", ...(P.gfx || {}) });
       Golf.Camera.init(Golf.Scene.camera);
       Golf.UI.init(this);
       const resize = () => Golf.Scene.resize(window.innerWidth, window.innerHeight);
@@ -84,7 +83,7 @@
 
     loadHole(i) {
       const def = G.course.holes[i];
-      const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? (this.prefs.quality || "standard") : null });
+      const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? ((q) => (q === "ultra" ? "high" : q))(this.prefs.quality || "standard") : null });
       Golf.Course.setPin(H);
       G.holes[i] = H; G.hole = H; G.hi = i;
       Golf.Scene.clearDivots && Golf.Scene.clearDivots();
@@ -218,10 +217,11 @@
     },
     cycleClub(d) { if (G.state === "address") this.setClub(G.clubIdx + d, true); },
     // (setClub with user=true re-projects the distance for the new club)
-    setType(k) { if (Golf.Clubs.shotTypesFor(this.club(), G.lie).includes(k)) { G.type = k; Golf.Swing.difficulty = this.swingDifficulty(); if (G.planPower != null) G.retarget = true; this.markPred(); Golf.UI.refresh(); } },
+    setType(k) { if (Golf.Clubs.shotTypesFor(this.club(), G.lie).includes(k)) { G.type = k; Golf.Golfer.setShot(k, G.lie); Golf.Golfer.place(G.ball, G.aim); Golf.Swing.difficulty = this.swingDifficulty(); if (G.planPower != null) G.retarget = true; this.markPred(); Golf.UI.refresh(); } },
     setShape(key, v) { G.shape[key] = Math.round(U.clamp(v, -1, 1) * 100) / 100; this.clampShape(); if (G.planPower != null && !this.club().putter) G.retarget = true; this.markPred(); Golf.UI.refresh(); },
 
     configureGolfer() {
+      Golf.Golfer.setShot(G.type, G.lie);
       Golf.Golfer.configure(this.club());
       Golf.Golfer.place(G.ball, G.aim);
       Golf.Swing.putting = !!this.club().putter;
@@ -306,7 +306,7 @@
       const sim = Golf.Physics.simulate(launch, H, mpSeed != null ? { rng: U.mulberry32(mpSeed) } : {});
       if (mpSeed != null) Golf.Multi.recordShot(launch, mpSeed, G.ball);
       G.lastShot = { sim, frames: sim.frames, launch, factors, clubName: club.name, clubId: club.id, putt: !!club.putter, type: G.type, sw,
-        expectedCarry: G.pred ? G.pred.carry : null, start: { ...G.ball, lie: G.lie }, fired: new Set(), landSide: Math.random() < 0.5 ? -1 : 1 };
+        expectedCarry: G.pred ? G.pred.carry : null, start: { ...G.ball, lie: G.lie }, fired: new Set(), landSide: Math.random() < 0.5 ? -1 : 1, aim: G.aim, clubIdx: G.clubIdx };
       G.state = "flight"; G.playT = 0; G.fast = false;
       // first moment the ball's path comes within 10 ft (horizontally) of the cup, if ever
       {
@@ -328,6 +328,17 @@
 
     playback(dt, shot, isReplay) {
       const frames = shot.frames, sim = shot.sim;
+      if (isReplay && G.playT < 0) {   // swing pre-roll: takeaway to the top, then down to impact as playT reaches 0
+        const t = G.playT + 1.7, pw = Math.min(1, (shot.sw && shot.sw.power) || 1), Gf = Golf.Golfer;
+        if (t < 1.0) Gf.drive(pw * U.smooth(0.05, 0.95, t / 1.0), 0, "back");
+        else Gf.drive(pw, U.clamp((t - 1.0) / 0.7, 0, 1), "forward");
+        G.playT += dt * (G.fast ? 4 : 1);
+        if (G.playT >= 0) { Gf.startFollow(pw); G.playT = 0; }
+        Golf.Scene.setBall(shot.start, shot.start.lie === "tee"); Golf.Scene.ball.visible = true;
+        Golf.Camera.setMode("replay");
+        this._camCtx = { ball: shot.start, replay: { start: shot.start, carryPoint: sim.carryPoint || sim.rest, apex: sim.apex }, replayAngle: G.replayAngle ?? 3, pin: G.hole.pin, golferSide: Gf.lefty ? -1 : 1 };
+        return false;
+      }
       // slow motion around a spin-back so you can watch it skip and zip back
       const sb = sim.events.find((e) => e.type === "spinback");
       const firstB = sim.events.find((e) => e.type === "bounce");
@@ -348,6 +359,7 @@
             if (e.type === "water") { Golf.Audio.splash(); Golf.UI.toast("Splash!"); }
             if (e.type === "holed") { Golf.Audio.cup(); Golf.Audio.cheer(); }
             if (e.type === "lip") Golf.UI.toast("Lipped out!");
+            if (e.type === "lipin") Golf.UI.toast("Lipped in!");
             if (e.type === "tree") Golf.UI.toast(e.trunk ? "Off the trunk!" : e.bush ? "Into the bushes" : "Through the trees");
             if (e.type === "crowd") { Golf.UI.toast(e.stand ? "Off the grandstand!" : "Off a spectator!", 1600); Golf.Audio.thud(2); }
           }
@@ -364,8 +376,9 @@
       const landD = sim.carryPoint ? Math.hypot(sim.carryPoint.x - pin.x, sim.carryPoint.y - pin.y) : 999;
       // heartbeat: a shot from 50+ yds whose path passes within 10 ft of the hole at any point
       // (flying over it, rolling through, holing out or stopping close) — fires just before it gets there
-      if (!isReplay && !shot.putt && startD > 50 && !shot.hb && shot.hbT != null && G.playT >= shot.hbT - 0.5) {
-        shot.hb = true; Golf.Audio.heartbeat(4); Golf.UI.pulse(true);
+      // the sim already knows, so it starts the moment the ball is struck and beats until the ball gets there
+      if (!isReplay && !shot.putt && startD > 50 && !shot.hb && shot.hbT != null) {
+        shot.hb = true; Golf.Audio.heartbeat(Math.min(16, Math.ceil(shot.hbT / 0.62) + 2)); Golf.UI.pulse(true);
       }
       // a few situational cameras (same situation -> same camera, not something new every shot)
       const par3Tee = G.hole.par === 3 && shot.start.lie === "tee";
@@ -373,7 +386,7 @@
       if (isReplay) cam.setMode("replay");
       else if (shot.putt) cam.setMode(G.playT < 0.6 ? "putt" : "follow");
       // shots over 40 yds: stay behind the golfer a moment so you see the strike, the divot and the ball climbing away
-      else if (G.playT < (!shot.putt && (sim.carry || 0) > 40 ? 1.6 : 0.5)) cam.setMode("address");
+      else if (G.playT < (!shot.putt && (sim.carry || 0) > 40 ? 1.8 : 0.5)) cam.setMode("hold", { at: { ...shot.start, z: shot.start.z ?? G.hole.heightAt(shot.start.x, shot.start.y) } });
       else if (sb && firstB && G.playT > firstB.t - 0.35) cam.setMode("spincam", { side: shot.landSide });
       else if (par3Tee && landT && G.playT > landT - 1.3) cam.setMode("flagView");
       else if (approach && landT && G.playT > landT - 1.1) cam.setMode("greenBird");
@@ -381,12 +394,18 @@
       else if (sim.carry > 40) cam.setMode("landing", { side: shot.landSide });
       else cam.setMode("follow");
       this._camCtx = { ball: { x: f.x, y: f.y, z: f.z }, flightDir: fd, shotDir: { x: Math.sin(shot.launch.dir), y: -Math.cos(shot.launch.dir) }, landingPoint: sim.carryPoint || f,
-        replay: { start: shot.start, carryPoint: sim.carryPoint || sim.rest, apex: sim.apex }, replayAngle: G.replayAngle ?? 3, pin };
+        replay: { start: shot.start, carryPoint: sim.carryPoint || sim.rest, apex: sim.apex }, replayAngle: G.replayAngle ?? 3, pin, golferSide: Golf.Golfer.lefty ? -1 : 1, playT: G.playT };
       return G.playT >= frames[frames.length - 1].t + 0.05;
     },
 
     onRest() {
       const shot = G.lastShot, sim = shot.sim, H = G.hole;
+      if (G.mode !== "range" && G.mode !== "putting") {   // the golfer reacts to how it finished
+        const dPin = Math.hypot(sim.rest.x - H.pin.x, sim.rest.y - H.pin.y), startD = Math.hypot(shot.start.x - H.pin.x, shot.start.y - H.pin.y);
+        if (sim.result === "holed" && startD > 3) Golf.Golfer.react("great");
+        else if (sim.result === "water" || sim.result === "oob") Golf.Golfer.react("bad");
+        else if (!shot.putt && startD > 40 && dPin < 4) Golf.Golfer.react("good");
+      }
       if (shot.hb) setTimeout(() => Golf.UI.pulse(false), 900);
       if (G.mode === "range" || G.mode === "putting") { this.practiceRest(shot); return; }
       if (sim.result === "holed") {
@@ -517,6 +536,7 @@
     },
 
     toAddress() {
+      if (G.hole && G.ball) Golf.Scene.grassNear(G.ball, G.hole);
       G.lie = G.hole.surfaceAt(G.ball.x, G.ball.y);
       if (G.lie === "water" || G.lie === "oob") G.lie = "rough";
       if (G.mode === "mp") setTimeout(() => Golf.Multi.afterMyShot(), 0);   // my shot resolved -> publish & pass the turn
@@ -542,7 +562,11 @@
 
     replay() {
       if (!G.lastShot || (G.state !== "address" && G.state !== "rest")) return;
-      G.prevState = G.state; G.state = "replay"; G.playT = 0;
+      G.prevState = G.state; G.state = "replay";
+      // the replay starts with the swing itself (golfer back over the ball, same club and shot)
+      const ls = G.lastShot, club = Golf.Clubs.clubs[ls.clubIdx] || this.club();
+      G.playT = ls.putt ? 0 : -1.7;
+      if (!ls.putt) { Golf.Golfer.setShot(ls.type, ls.start.lie); Golf.Golfer.configure(club); Golf.Golfer.place(ls.start, ls.aim); Golf.Golfer.resetAddress(); Golf.Golfer.routine = null; }
       Golf.UI.replayBar(true);
       Golf.Scene.clearTracer(); Golf.Scene.showAim({ visible: false });
       Golf.UI.toast("Replay", 1500);
@@ -553,6 +577,7 @@
       G.state = G.prevState === "rest" ? "rest" : "address"; G.restT = 2;
       Golf.Scene.setBall(G.ball, G.lie === "tee");
       if (!G.lastShot.putt) Golf.Scene.updateTracer(G.lastShot.frames, G.lastShot.sim.flightTime || 0);
+      if (!G.lastShot.putt) { Golf.Golfer.resetAddress(); this.configureGolfer(); }
       if (G.state === "address") { this.addressCamera(false); this.markPred(); }
     },
 
@@ -784,7 +809,7 @@
         if (G.state === "penalty") { if (/^[1-4]$/.test(k)) this.previewRelief(+k - 1); return; }
         if (G.state === "penaltyPreview") { if (k === "Enter") this.takeRelief(G.previewIdx); else if (k === "Escape" || k === "Backspace") this.backToRelief(); return; }
         if (k === "Tab") { e.preventDefault(); Golf.UI.showScorecard(); return; }
-        if ((G.state === "holeReplay" || G.state === "replay") && /^[1-4]$/.test(k)) { this.setReplayAngle(+k - 1); return; }
+        if ((G.state === "holeReplay" || G.state === "replay") && /^[1-5]$/.test(k)) { this.setReplayAngle(+k - 1); return; }
         if (G.state === "holeReplay") { if (k === "Enter" || k === "Escape") this.exitHoleReplay(); return; }
         if (k === "Enter") { if (G.view === "target") this.toggleTargetView(); else this.nextHole(); return; }
         if (k === "`") { G.debug = !G.debug; if (G.debug) this.showDebug(); else { Golf.UI.debug(null); Golf.Scene.showDebug(null); } return; }

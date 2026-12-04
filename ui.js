@@ -179,6 +179,18 @@
     // per-frame power / distance meter
     swingFrame() {
       const S = Golf.Swing, G = this.g.state, club = this.g.club();
+      // ball in the air / rolling: the meter makes way for a running distance
+      const shot = G.lastShot, flying = (G.state === "flight" || G.state === "rest") && shot && shot.start;
+      $("hudSwing").classList.toggle("inFlight", !!flying);
+      if (flying) {
+        const b = Golf.Scene.ball.position, d = Math.hypot(b.x - shot.start.x, b.z - shot.start.y);
+        const shortD = shot.putt || d < 30;
+        $("liveNum").textContent = shortD ? (Golf.CONFIG.units === "metric" ? (d * Golf.YD).toFixed(1) : Math.round(d * 3)) : F.distShort(d);
+        $("liveUnit").textContent = shortD ? (Golf.CONFIG.units === "metric" ? "M" : "FT") : F.unit();
+        $("liveDist").classList.remove("hidden");
+        return;
+      }
+      $("liveDist").classList.add("hidden");
       const swinging = S.phase !== "idle";
       const pw = swinging ? S.back : (G.lastSwing && G.state !== "address" ? G.lastSwing.power : 0);
       const pct = (p) => (Math.min(p, 1.08) / 1.08) * 100;
@@ -483,6 +495,30 @@
       $("mBackHome").onclick = () => this.showHome();
     },
     /** inRound: opened from the pause menu (course behind) vs from the home screen. */
+    showGraphics(inRound) {
+      const g = this.g, cur = () => ({ quality: g.prefs.quality || "standard", ...(g.prefs.gfx || {}) });
+      const row = (label, key, opts) => `<div class="setupRow"><div class="lbl">${label}</div><div class="opts">${opts.map(([v, t]) => `<button class="opt" data-gk="${key}" data-gv="${v}">${t}</button>`).join("")}</div></div>`;
+      this.modal(`<h2>Graphics</h2>
+        ${row("QUALITY", "quality", [["low", "Low"], ["standard", "Medium"], ["high", "High"], ["ultra", "Ultra"]])}
+        ${row("TIME OF DAY", "tod", [["morning", "Early morning"], ["midmorning", "Mid-morning"], ["afternoon", "Afternoon"], ["late", "Late afternoon"], ["sunset", "Sunset"]])}
+        ${row("SHADOWS", "shadows", [["auto", "Auto"], ["off", "Off"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"]])}
+        ${row("GRASS DETAIL", "grass", [["auto", "Auto"], ["off", "Off"], ["normal", "Normal"], ["dense", "Dense"]])}
+        ${row("RESOLUTION", "res", [["auto", "Auto"], ["0.75", "75%"], ["1", "100%"], ["1.5", "150%"]])}
+        ${row("ANTI-ALIASING", "aa", [["on", "On"], ["off", "Off"]])}
+        <div class="msub">Anti-aliasing changes apply the next time the game loads.</div>
+        <div class="btns"><button class="btn alt" id="gBack">Back</button></div>`, !inRound);
+      const paint = () => { const c = cur(); document.querySelectorAll("[data-gk]").forEach((b) => b.classList.toggle("on", String(c[b.dataset.gk] ?? (b.dataset.gk === "aa" ? "on" : b.dataset.gk === "tod" ? "afternoon" : "auto")) === b.dataset.gv)); };
+      document.querySelectorAll("[data-gk]").forEach((b) => (b.onclick = () => {
+        const k = b.dataset.gk, val = b.dataset.gv;
+        if (k === "quality") g.savePrefs({ quality: val }); else g.savePrefs({ gfx: { ...(g.prefs.gfx || {}), [k]: val } });
+        Golf.Scene.setGraphics(k === "quality" ? { quality: val } : { [k]: val });
+        if ((k === "grass" || k === "quality") && g.state.hole && g.state.ball) Golf.Scene.grassNear(g.state.ball, g.state.hole);
+        paint();
+      }));
+      paint();
+      $("gBack").onclick = () => this.showSettingsHub(inRound);
+    },
+
     showSettingsHub(inRound) {
       const back = () => (inRound ? this.showPause() : this.showHome());
       const sub = (fn) => (inRound ? fn : fn);
@@ -494,11 +530,10 @@
           <button class="hbtn" id="sAcct">Account &amp; stats</button>
           <button class="hbtn" id="sTut">Replay tutorial</button>
         </div>
-        <div class="setupRow"><div class="lbl">GRAPHICS</div><div class="opts"><button class="opt" data-q="standard">Standard</button><button class="opt" data-q="high">High</button></div></div>
+        <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button></div>
         <div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, !inRound);
-      const paintQ = () => document.querySelectorAll("[data-q]").forEach((b) => b.classList.toggle("on", b.dataset.q === (this.g.prefs.quality || "standard")));
-      document.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => { this.g.savePrefs({ quality: b.dataset.q }); Golf.Scene.setQuality(b.dataset.q); paintQ(); }));
-      paintQ(); void sub;
+      void sub;
+      $("sGfx").onclick = () => this.showGraphics(inRound);
       $("sControls").onclick = () => this.showHelp(true, false, () => this.showSettingsHub(inRound), !inRound);
       $("sCustom").onclick = () => this.showCustomize(inRound);
       $("sGame").onclick = () => this.showSettings(true, false, () => this.showSettingsHub(inRound), !inRound);
@@ -516,7 +551,6 @@
       if (tab === "player") {
         const col = (id, label, v) => `<div><label>${label}</label><input type="color" id="${id}" value="${v}"></div>`;
         body = `<div class="settings">
-          <div><label>Body</label><div class="opts"><button class="opt" data-g="m">Male</button><button class="opt" data-g="f">Female</button></div></div>
           <div><label>Skin tone</label><div class="opts">${skins.map((s) => `<button class="sw" data-skin="${s}" style="background:${s}"></button>`).join("")}</div></div>
           ${col("cShirt", "Shirt", L.shirt)}${col("cPants", "Trousers / skirt", L.pants)}
           <div><label>Headwear</label><div class="opts"><button class="opt" data-hat="cap">Cap</button><button class="opt" data-hat="visor">Visor</button><button class="opt" data-hat="none">None</button></div></div>
@@ -533,7 +567,7 @@
       }
       this.modal(`<h2>Customize</h2>${tabs}<div class="custBody">${body}</div><div class="btns"><button class="btn" id="cDone">Done</button></div>`, !canResume);
       document.querySelectorAll("[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.onclick = () => this.showCustomize(canResume, b.dataset.tab); });
-      const saveLook = (patch) => { Gf.setLook(patch); g.savePrefs({ look: Gf.look }); paint(); };
+      const saveLook = (patch) => { Gf.setLook(patch); const st0 = g.prefs.style || "scott", looks = { ...(g.prefs.looks || {}) }; looks[st0] = { ...(looks[st0] || {}), ...patch }; g.savePrefs({ looks }); paint(); };
       const paint = () => {
         document.querySelectorAll("[data-g]").forEach((b) => b.classList.toggle("on", b.dataset.g === Gf.look.gender));
         document.querySelectorAll("[data-hat]").forEach((b) => b.classList.toggle("on", b.dataset.hat === Gf.look.hat));
@@ -546,7 +580,7 @@
       document.querySelectorAll("[data-hat]").forEach((b) => (b.onclick = () => saveLook({ hat: b.dataset.hat })));
       document.querySelectorAll("[data-skin]").forEach((b) => (b.onclick = () => saveLook({ skin: b.dataset.skin })));
       for (const [id, key] of [["cShirt", "shirt"], ["cPants", "pants"], ["cHat", "hatColor"], ["cShoes", "shoes"], ["cHair", "hair"]]) if ($(id)) $(id).oninput = (e) => saveLook({ [key]: e.target.value });
-      const setStyle = (k) => { g.savePrefs({ style: k }); Gf.setStyle(k); if (g.state.hole && g.state.state === "address") { g.configureGolfer(); g.markPred(); } };
+      const setStyle = (k) => { g.savePrefs({ style: k }); Gf.setStyle(k, (g.prefs.looks || {})[k]); if (g.state.hole && g.state.state === "address") { g.configureGolfer(); g.markPred(); } };
       document.querySelectorAll("[data-style]").forEach((b) => (b.onclick = () => { setStyle(b.dataset.style); paint(); }));
       document.querySelectorAll("[data-hand]").forEach((b) => (b.onclick = () => { setStyle(b.dataset.hand === "L" ? "phil" : "scott"); this.showCustomize(canResume, "swing"); }));
       const bagCount = () => { const ids = [...document.querySelectorAll("[data-club]")].filter((x) => x.checked).map((x) => x.dataset.club); if ($("bagN")) $("bagN").textContent = `${ids.length} / 14`; return ids; };
@@ -572,7 +606,7 @@
       let el = $("replayBar");
       if (!el) { el = document.createElement("div"); el.id = "replayBar"; el.className = "hud"; document.getElementById("game").appendChild(el); }
       if (!on) { el.classList.add("hidden"); return; }
-      const cur = this.g.state.replayAngle ?? 3, names = ["Shot", "Follow", "Flagstick", "Broadcast"];
+      const cur = this.g.state.replayAngle ?? 3, names = ["Shot", "Follow", "Flagstick", "Broadcast", "Swing"];
       el.classList.remove("hidden");
       el.innerHTML = `<span>REPLAY CAMERA</span>${names.map((n, i) => `<button class="opt mini ${i === cur ? "on" : ""}" data-ra="${i}">${i + 1} · ${n}</button>`).join("")}`;
       el.querySelectorAll("[data-ra]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); this.g.setReplayAngle(+b.dataset.ra); }));
@@ -666,12 +700,13 @@
       const path = (pts, w, col) => { c.strokeStyle = col; c.lineWidth = Math.max(1, w * s); c.lineCap = "round"; c.lineJoin = "round"; c.beginPath(); pts.forEach((p, i) => { const [x, y] = P(p); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); };
       path(H.pts, H.w + 2 * H.roughW, th.rough);
       if (H.fwPts) path(H.fwPts, H.w, th.fairway);
+      for (const fp of H.fwPoly || []) { c.fillStyle = th.fairway; c.beginPath(); fp.forEach((p, i) => { const [x, y] = P(p); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath(); c.fill(); }
       const ell = (e, col) => { const pts = Golf.Course.outline(e, 28); c.fillStyle = col; c.beginPath(); pts.forEach((p, i) => { const [x, y] = P(p); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.closePath(); c.fill(); };
       for (const w of H.water) ell(w, th.water);
       for (const b of H.bunkers) ell(b, th.bunker);
-      const [gx, gy] = P(H.green); c.fillStyle = th.fringe; c.beginPath(); c.arc(gx, gy, (H.green.r + 2.5) * s, 0, 7); c.fill();
-      c.fillStyle = th.green; c.beginPath(); c.arc(gx, gy, H.green.r * s, 0, 7); c.fill();
-      c.fillStyle = "#e53935"; c.beginPath(); c.arc(gx, gy, 2, 0, 7); c.fill();
+      const gPoly = (grow, col) => { c.fillStyle = col; c.beginPath(); for (let i = 0; i < 48; i++) { const a = (i / 48) * Math.PI * 2, rr = H.greenRAt(H.green.x + Math.cos(a), H.green.y + Math.sin(a)) + grow; const [x, y] = P({ x: H.green.x + Math.cos(a) * rr, y: H.green.y + Math.sin(a) * rr }); i ? c.lineTo(x, y) : c.moveTo(x, y); } c.closePath(); c.fill(); };
+      gPoly(2.5, th.fringe); gPoly(0, th.green);
+      { const [gx, gy] = P(H.green); c.fillStyle = "#e53935"; c.beginPath(); c.arc(gx, gy, 2, 0, 7); c.fill(); }
       const [tx, ty] = P({ x: 0, y: 0 }); c.fillStyle = th.tee || th.fairway; c.fillRect(tx - 3, ty - 3, 6, 6); c.strokeStyle = "#fff"; c.lineWidth = 1; c.strokeRect(tx - 3, ty - 3, 6, 6);
     },
 

@@ -353,6 +353,28 @@
         // cup
         if (pin && cupCool <= 0) {
           const dc = Math.hypot(q2.x - pin.x, q2.y - pin.y) * YD; // m
+          // lip-in: ride the rim part of the way round, then fall in
+          const lipIn = (sp0, sweep) => {
+            const cx = pin.x, cy = -pin.y, ring = cupR * 0.86;
+            let th = Math.atan2(p.y - cy, p.x - cx);
+            const sg = Math.sign((p.x - cx) * v.y - (p.y - cy) * v.x) || 1;
+            let om = Math.max(2.5, sp0 / (ring * YD)), left = sweep;
+            events.push({ type: "lipin", t, x: q2.x, y: q2.y });
+            while (left > 0) {
+              const st = Math.min(left, om * dt); th += sg * st; left -= st;
+              om = Math.max(2.5, om * (1 - 1.6 * dt));
+              const k = 1 - left / sweep;
+              p = v3(cx + Math.cos(th) * ring * (1 - 0.25 * k), cy + Math.sin(th) * ring * (1 - 0.25 * k), pin.z + rYd - 0.012 * k);
+              t += dt; record();
+            }
+            events.push({ type: "holed", t, x: pin.x, y: pin.y });
+            p = v3(pin.x, -pin.y, pin.z - 0.05); result = "holed"; record(true);
+          };
+          if (dc >= C.cupRadius && dc < C.cupRadius + 0.009) {   // dying ball hanging on the edge catches the lip
+            const sp0 = Math.hypot(v.x, v.y), rx0 = (pin.x - q2.x) * YD, ry0 = -(pin.y - q2.y) * YD;
+            const off0 = sp0 > 1e-4 ? Math.abs(rx0 * v.y - ry0 * v.x) / sp0 : 0;
+            if (sp0 < 0.3 && off0 > C.cupRadius * 0.95 && rng() < 0.4) { lipIn(sp0, 0.9 + rng() * 1.3); break; }
+          }
           if (dc < C.cupRadius) {
             const s = Math.hypot(v.x, v.y);
             // closest-approach offset of the ball's line from the cup center (m)
@@ -367,6 +389,9 @@
               // too firm, dead center: hops the back edge and keeps going (slower)
               v = v3(v.x * 0.8, v.y * 0.8, 0);
               events.push({ type: "lip", t, x: q2.x, y: q2.y, over: true });
+            } else if (s < vcap * 1.7 && rng() < Math.min(0.9, (1.7 - s / vcap) / 0.7) * (1.15 - 0.5 * off / C.cupRadius)) {
+              // a touch too firm on the edge: spins round the lip and drops
+              lipIn(s, 1.3 + (s / vcap - 1) * 4 + rng() * 1.2); break;
             } else {
               // glancing: lips out, deflected around the rim
               const side = Math.sign(rx * v.y - ry * v.x) || 1;

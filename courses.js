@@ -37,6 +37,9 @@
 const LENGTH_SCALE = 1.12;
 
 
+// traced plans (sawgrass-trace.js), when loaded
+function SG_TRACE(n) { return typeof SAWGRASS_TRACE !== "undefined" ? SAWGRASS_TRACE[n] || null : null; }
+
 // hazard shorthands for the course tables below
 function B(at, off, a, b) { return ["bunker", at, off, a, b]; }
 function W(at, off, a, b) { return ["water", at, off, a, b]; }
@@ -62,7 +65,7 @@ const COURSES = [
       oob: "#24391f", deep: "#355c2b", rough: "#3f7f2e", fairway: "#5aa83a", fairway2: "#73b752",
       fringe: "#79c057", green: "#8ad066", bunker: "#f3efe4", bunkerEdge: "#d8cfb8",
       water: "#1f4f86", waterEdge: "#5b9bd5", tee: "#78bd57", tree: "#1d4a28", treeHi: "#2f6a38",
-      trees: ["pine", "pine", "round"], treeEvery: 10, deepLabel: "Heavy Rough",
+      trees: ["pine", "pine", "oak", "maple", "birch", "pine"], treeEvery: 10, deepLabel: "Heavy Rough",
       shrub: "#2f5a2c", shrubEvery: 9,
     },
     holes: [
@@ -160,58 +163,58 @@ const COURSES = [
     holes: [
       // Holes traced from a satellite plan of the Stadium Course; `yds` = the real tournament-tee yardage.
       // 1 — slight dogleg right, sand left in the landing zone, sand both sides of the green
-      { par: 4, yds: 424, dog: 20, end: 12, fw: [190, -24, 30], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.1] },
+      { trace: SG_TRACE("1"), par: 4, yds: 424, dog: 20, end: 12, fw: [190, -24, 30], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.1] },
         haz: [B(255, -22, 8, 22), B(-5, -17, 5, 9), B(-12, 16, 5, 5), T(150, 32, 12, 6)] },
       // 2 — par 5 bending left along water, bunkers right of the layup, a tight green
-      { par: 5, yds: 555, dog: -40, end: -24, fw: [185, -30, 32], elev: { tee: 4, mid: 3, green: 6, greenLift: 5 }, green: { r: 11, slope: [-0.15, 0.2] },
+      { trace: SG_TRACE("2"), par: 5, yds: 555, dog: -40, end: -24, fw: [185, -30, 32], elev: { tee: 4, mid: 3, green: 6, greenLift: 5 }, green: { r: 11, slope: [-0.15, 0.2] },
         haz: [W(150, -36, 12, 60), B(330, 24, 7, 18), B(-14, 13, 5, 5), B(-3, -16, 4, 7), T(250, 36, 14, 9)] },
       // 3 — raised par 3, sand left and short
-      { par: 3, yds: 182, dog: 0, end: -4, fw: null, elev: { tee: 4, mid: 2, green: 9, greenLift: 6 }, green: { r: 12, slope: [0.2, 0.15] },
+      { trace: SG_TRACE("3"), par: 3, yds: 182, dog: 0, end: -4, fw: null, elev: { tee: 4, mid: 2, green: 9, greenLift: 6 }, green: { r: 12, slope: [0.2, 0.15] },
         haz: [B(-12, -15, 5, 6), B(-2, 16, 4, 6), S(80, -24, 14, 8)] },
       // 4 — short par 4, water short-left of the green, waste bunker right
-      { par: 4, yds: 387, dog: -14, end: -10, fw: [175, -24, 30], elev: { tee: 4, mid: 2, green: 2, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0] },
+      { trace: SG_TRACE("4"), par: 4, yds: 387, dog: -14, end: -10, fw: [175, -24, 30], elev: { tee: 4, mid: 2, green: 2, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0] },
         haz: [W(-34, -27, 13, 36), B(245, 21, 6, 16), B(-3, 15, 4, 7)] },
       // 5 — long, nearly straight; long bunker right, sand both sides of the green
-      { par: 4, yds: 469, dog: 6, end: 4, fw: [200, -22, 32], elev: { tee: 6, mid: 4, green: 6, greenLift: 4 }, green: { r: 13, slope: [0.1, -0.25] },
+      { trace: SG_TRACE("5"), par: 4, yds: 469, dog: 6, end: 4, fw: [200, -22, 32], elev: { tee: 6, mid: 4, green: 6, greenLift: 4 }, green: { r: 13, slope: [0.1, -0.25] },
         haz: [B(285, 23, 8, 20), B(-4, -17, 5, 8), B(-4, 17, 5, 8), T(300, -34, 14, 7)] },
       // 6 — dogleg right over a pond off the tee, bunker left of the landing zone
-      { par: 4, yds: 413, dog: 26, end: 16, fw: [180, -22, 30], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [0.25, 0.1] },
+      { trace: SG_TRACE("6"), par: 4, yds: 413, dog: 26, end: 16, fw: [180, -22, 30], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [0.25, 0.1] },
         haz: [W(110, 30, 14, 34), B(255, -22, 7, 12), B(-3, -15, 4, 7), T(250, 34, 14, 7)] },
       // 7 — water all down the left, long waste bunker right
-      { par: 4, yds: 450, dog: -12, end: -14, fw: [190, -24, 30], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.2, -0.15] },
+      { trace: SG_TRACE("7"), par: 4, yds: 450, dog: -12, end: -14, fw: [190, -24, 30], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.2, -0.15] },
         haz: [W(-110, -33, 13, 90), B(260, 22, 7, 45), B(-2, 16, 4, 7)] },
       // 8 — long par 3, water short-left, sand left and right
-      { par: 3, yds: 236, dog: 0, end: 5, fw: [180, -18, 26], elev: { tee: 8, mid: 3, green: 4, greenLift: 3 }, green: { r: 14, slope: [-0.15, 0.15] },
+      { trace: SG_TRACE("8"), par: 3, yds: 236, dog: 0, end: 5, fw: [180, -18, 26], elev: { tee: 8, mid: 3, green: 4, greenLift: 3 }, green: { r: 14, slope: [-0.15, 0.15] },
         haz: [W(120, -26, 12, 34), B(-5, -18, 5, 9), B(-18, 14, 6, 5), S(110, 26, 14, 8)] },
       // 9 — par 5 back to the clubhouse: water left of the drive, creek across the layup
-      { par: 5, yds: 601, dog: 34, end: 22, fw: [200, -24, 32], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [-0.2, 0.15] },
+      { trace: SG_TRACE("9"), par: 5, yds: 601, dog: 34, end: 22, fw: [200, -24, 32], elev: { tee: 6, mid: 3, green: 3, greenLift: 3 }, green: { r: 12, slope: [-0.2, 0.15] },
         haz: [W(330, -34, 12, 50), W(-110, 0, 34, 4), B(300, -22, 8, 14), B(-3, -16, 4, 7), B(-14, 14, 5, 5), T(260, 34, 14, 8)] },
       // 10 — mirror of 1: dogleg left, pond left by the tee, waste bunker down the left
-      { par: 4, yds: 419, dog: -18, end: -14, fw: [185, -22, 30], elev: { tee: 5, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [0.15, -0.2] },
+      { trace: SG_TRACE("10"), par: 4, yds: 419, dog: -18, end: -14, fw: [185, -22, 30], elev: { tee: 5, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [0.15, -0.2] },
         haz: [W(70, -30, 12, 26), B(245, -25, 7, 50), B(-3, 16, 4, 7), B(-16, -12, 5, 5)] },
       // 11 — par 5 doglegging left, water down the left by the green, waste bunker right of the layup
-      { par: 5, yds: 573, dog: -48, end: -30, fw: [190, -26, 32], elev: { tee: 4, mid: 3, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0.15] },
+      { trace: SG_TRACE("11"), par: 5, yds: 573, dog: -48, end: -30, fw: [190, -26, 32], elev: { tee: 4, mid: 3, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.2, 0.15] },
         haz: [W(-62, -34, 15, 75), B(320, 25, 8, 40), B(-3, 16, 4, 7), T(200, 36, 14, 7)] },
       // 12 — short, drivable par 4: water left of the green
-      { par: 4, yds: 365, dog: -22, end: -18, fw: [160, -40, 30], elev: { tee: 5, mid: 4, green: 3, greenLift: 3 }, green: { r: 11, slope: [0.25, 0.1] },
+      { trace: SG_TRACE("12"), par: 4, yds: 365, dog: -22, end: -18, fw: [160, -40, 30], elev: { tee: 5, mid: 4, green: 3, greenLift: 3 }, green: { r: 11, slope: [0.25, 0.1] },
         haz: [W(-16, -28, 11, 30), B(205, 18, 6, 12), B(-24, 10, 6, 5)] },
       // 13 — par 3 with water all along the left
-      { par: 3, yds: 183, dog: 0, end: -4, fw: null, elev: { tee: 6, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.25, 0.1] },
+      { trace: SG_TRACE("13"), par: 3, yds: 183, dog: 0, end: -4, fw: null, elev: { tee: 6, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.25, 0.1] },
         haz: [W(-10, -27, 11, 28), B(-3, 16, 4, 7), B(-16, 8, 5, 4)] },
       // 14 — long par 4, waste bunker the length of the left side
-      { par: 4, yds: 485, dog: -26, end: -20, fw: [195, -22, 30], elev: { tee: 7, mid: 3, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
+      { trace: SG_TRACE("14"), par: 4, yds: 485, dog: -26, end: -20, fw: [195, -22, 30], elev: { tee: 7, mid: 3, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
         haz: [B(270, -25, 8, 70), B(-3, 16, 4, 8), T(250, 34, 14, 7)] },
       // 15 — dogleg right, bunker right of the landing zone, sand round the green
-      { par: 4, yds: 470, dog: 16, end: 12, fw: [195, -22, 30], elev: { tee: 6, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [-0.15, -0.2] },
+      { trace: SG_TRACE("15"), par: 4, yds: 470, dog: 16, end: 12, fw: [195, -22, 30], elev: { tee: 6, mid: 3, green: 4, greenLift: 3 }, green: { r: 12, slope: [-0.15, -0.2] },
         haz: [B(270, 22, 8, 16), B(-3, -16, 4, 7), B(-14, 14, 5, 5), T(200, -34, 14, 7)] },
       // 16 — reachable par 5, water right all the way round the green, big tree left
-            { marks: [["mound", -30, 40, 10, 45, 3], ["mound", 250, -38, 10, 40, 2.5]], par: 5, yds: 537, dog: -30, end: -8, fw: [190, -20, 32], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.25, 0.1] },
+      { trace: SG_TRACE("16"), marks: [["mound", -30, 40, 10, 45, 3], ["mound", 250, -38, 10, 40, 2.5]], par: 5, yds: 537, dog: -30, end: -8, fw: [190, -20, 32], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.25, 0.1] },
         haz: [W(-40, 31, 14, 60), T(300, 18, 3, 1), B(260, -24, 8, 14), B(-3, -16, 4, 7)] },
       // 17 — the island green
-            { marks: [["bulkhead", 0, 0], ["mound", "g+48", 0, 34, 9, 4], ["mound", -10, -46, 9, 26, 3.5], ["mound", -10, 44, 9, 26, 3.5]], par: 3, yds: 141, dog: 0, end: 0, fw: null, elev: { tee: 8, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.15, 0.15], shape: 0.4 },
+      { trace: SG_TRACE("17"), marks: [["bulkhead", 0, 0], ["mound", "g+48", 0, 34, 9, 4], ["mound", -10, -46, 9, 26, 3.5], ["mound", -10, 44, 9, 26, 3.5]], par: 3, yds: 141, dog: 0, end: 0, fw: null, elev: { tee: 8, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.15, 0.15], shape: 0.4 },
         haz: [["island", 1.5, 0, 34, 30], W(70, 0, 38, 30), B(-2, 13, 2.5, 3.5), S(20, -30, 12, 10)] },
       // 18 — water all down the left to the clubhouse
-            { marks: [["clubhouse", "g+70", 22, 64, 20, 11, "med"], ["mound", -60, 40, 10, 60, 3.5], ["mound", 200, 40, 10, 50, 2.5]], par: 4, yds: 462, dog: -42, end: -26, fw: [195, -22, 32], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
+      { trace: SG_TRACE("18"), marks: [["clubhouse", "g+70", 22, 64, 20, 11, "med"], ["mound", -60, 40, 10, 60, 3.5], ["mound", 200, 40, 10, 50, 2.5]], par: 4, yds: 462, dog: -42, end: -26, fw: [195, -22, 32], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },
         haz: [W(260, -38, 20, 185), B(275, 24, 8, 14), B(-2, 17, 5, 9), T(200, 36, 14, 7)] },
     ],
   },
@@ -425,7 +428,7 @@ const COURSES = [
       oob: "#2f4628", deep: "#6f8a3d", rough: "#3f7d2c", fairway: "#59a73c", fairway2: "#6fb551",
       fringe: "#78bb57", green: "#8fcf6b", bunker: "#e9dcc0", bunkerEdge: "#b8a27a",
       water: "#355f73", waterEdge: "#6e97a7", tee: "#6fb551", tree: "#2c4f2b", treeHi: "#416b3c",
-      trees: "round", treeEvery: 40, deepLabel: "Thick rough",
+      trees: ["oak", "maple", "oak", "round"], treeEvery: 40, deepLabel: "Thick rough",
       tufts: { color: "#3b6d26", color2: "#557f30", density: 1.4 },
       shrub: "#3b6230", shrubEvery: 10,
     },

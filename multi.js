@@ -69,12 +69,11 @@
       try {
         const prof = await N.get(`users/${u.uid}/profile`);
         if (prof) {
-          const keep = ["look", "style", "bag", "settings", "quality", "tutorialDone"];
+          const keep = ["looks", "style", "bag", "settings", "quality", "tutorialDone"];
           const patch = {}; for (const k of keep) if (prof[k] != null) patch[k] = prof[k];
           Object.assign(game.prefs, patch);
           try { localStorage.setItem("backnine.prefs", JSON.stringify(game.prefs)); } catch (e) { /* ignore */ }
-          if (patch.look) Golf.Golfer.setLook(patch.look);
-          if (patch.style) Golf.Golfer.setStyle(patch.style);
+          if (patch.style || patch.looks) Golf.Golfer.setStyle(game.prefs.style || "scott", (game.prefs.looks || {})[game.prefs.style || "scott"]);
           if (patch.bag) Golf.Clubs.setBag(patch.bag);
           if (patch.quality) Golf.Scene.setQuality(patch.quality);
           if (patch.settings) game.applySettings(patch.settings, true);
@@ -85,7 +84,7 @@
     saveProfile(now) {
       const N = Golf.Net; if (!N.online) return;
       clearTimeout(this.profileTimer);
-      const go = () => { const p = Golf.Game.prefs; N.set(`users/${N.user.uid}/profile`, { look: p.look || Golf.Golfer.look, style: p.style || "scott", bag: p.bag || null, settings: p.settings || null, quality: p.quality || "standard", tutorialDone: !!p.tutorialDone }).catch((e) => console.warn(e)); };
+      const go = () => { const p = Golf.Game.prefs; N.set(`users/${N.user.uid}/profile`, { looks: p.looks || null, style: p.style || "scott", bag: p.bag || null, settings: p.settings || null, quality: p.quality || "standard", tutorialDone: !!p.tutorialDone }).catch((e) => console.warn(e)); };
       if (now) go(); else this.profileTimer = setTimeout(go, 1500);
     },
 

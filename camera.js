@@ -53,6 +53,14 @@
           const lx = b.x + dir.x * lookD, ly = b.y + dir.y * lookD;
           return { pos: orbit(7.2, 2.35, 0.55), look: V(lx, ly, Math.min(hAt(lx, ly), b.z + 3) + 0.6) };
         }
+        case "hold": {     // just after the strike: stay on the golfer while the ball climbs away
+          const o = this.opts.at || b, c = Math.cos(yaw), sn = Math.sin(yaw);
+          const bx = -dir.x * 6.4, by = -dir.y * 6.4, rx = bx * c - by * sn, ry = bx * sn + by * c;
+          const side = 0.55, px = { x: -dir.y, y: dir.x };
+          const rise = Math.min(14, Math.max(0, b.z - o.z) * 0.35);
+          const lx = o.x + dir.x * 45, ly = o.y + dir.y * 45;
+          return { pos: V(o.x + rx + px.x * side, o.y + ry + px.y * side, o.z + 2.2), look: V(lx, ly, Math.min(hAt(lx, ly), o.z + 3) + 1.2 + rise) };
+        }
         case "putt": {
           const d = ctx.pinDist || 5;
           const lookD = Math.min(d, 9);
@@ -109,6 +117,12 @@
             const f2 = ctx.flightDir || u;
             return { pos: V(b.x - f2.x * 10, b.y - f2.y * 10, b.z + 3.5), look: V(b.x + f2.x * 4, b.y + f2.y * 4, b.z) };
           }
+          if (ang === 4) {   // swing camera: face-on to the golfer, framed head to toe
+            const gs = ctx.golferSide || 1, st = S.start, gx = st.x - side.x * 0.75 * gs, gy = st.y - side.y * 0.75 * gs;
+            const cx = st.x + side.x * 4.2 * gs, cy = st.y + side.y * 4.2 * gs, z0 = hAt(st.x, st.y);
+            const kf = U.smooth(0.6, 2.2, ctx.playT || 0);   // after the strike, swing round to pick up the flight
+            return { pos: V(cx - u.x * 1.5 * kf, cy - u.y * 1.5 * kf, z0 + 1.0 + kf * 0.8), look: V(U.lerp(gx, b.x, kf), U.lerp(gy, b.y, kf), U.lerp(z0 + 0.95, b.z, kf)) };
+          }
           if (ang === 2) {   // flagstick view
             const P = ctx.pin || H.pin, px = P.x + u.x * 14, py = P.y + u.y * 14;
             return { pos: V(px, py, Math.max(hAt(px, py), hAt(P.x, P.y)) + 2.8), look: V(b.x, b.y, b.z + 0.3) };
@@ -127,7 +141,7 @@
       const d = this.desired(ctx);
       if (this.snapNext || d.snap) { this.pos.copy(d.pos); this.look.copy(d.look); this.snapNext = false; }
       else {
-        const rates = { address: 3.2, putt: 3.2, overhead: 2.5, flight: 2.2, landing: 1.6, follow: 2.6, replay: 2.6, spincam: 3.5, greenBird: 2.2, flagView: 2.4 };
+        const rates = { hold: 4, address: 3.2, putt: 3.2, overhead: 2.5, flight: 2.2, landing: 1.6, follow: 2.6, replay: 2.6, spincam: 3.5, greenBird: 2.2, flagView: 2.4 };
         const kp = 1 - Math.exp(-dt * (rates[this.mode] || 3));
         const kl = 1 - Math.exp(-dt * (this.mode === "flight" || this.mode === "landing" || this.mode === "replay" || this.mode === "spincam" || this.mode === "flagView" || this.mode === "greenBird" ? 9 : 4));
         this.pos.lerp(d.pos, kp); this.look.lerp(d.look, kl);

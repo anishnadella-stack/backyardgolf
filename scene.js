@@ -13,10 +13,12 @@
 
   const Scene = {
     init(canvas) {
-      const r = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+      let aa = true; try { aa = ((JSON.parse(localStorage.getItem("backnine.prefs") || "{}").gfx) || {}).aa !== "off"; } catch (e) { /* default on */ }
+      const r = new T.WebGLRenderer({ canvas, antialias: aa, powerPreference: "high-performance" });
       r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       r.shadowMap.enabled = true;
       r.shadowMap.type = T.PCFSoftShadowMap;
+      r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
       this.renderer = r;
       this.scene = new T.Scene();
       this.camera = new T.PerspectiveCamera(50, 1, 0.05, 5000);
@@ -124,14 +126,32 @@
       // ---- bold mowing stripes (rough and fairway), painted through masks
       const holeAng = Math.atan2(H.green.y, H.green.x);
       const ctr = { x: (g.minX + g.maxX) / 2, y: (g.minY + g.maxY) / 2 }, ext = Math.hypot(tw, thh);
-      const striped = (drawMask, base, light, width, ang, alpha) => {
+      // mowing that follows the hole: bands across the line of play (and lengthwise passes for a checkerboard)
+      const crossBands = (mx, width, E) => {
+        for (let s0 = -40; s0 < H.total + 40; s0 += width * 2) {
+          mx.beginPath();
+          for (let k = 0; k <= 3; k++) { const s1 = s0 + (width * k) / 3, c0 = H.at(s1), n0 = H.nrm(Math.max(0, Math.min(H.total, s1))); const p = { x: c0.x + n0.x * E, y: c0.y + n0.y * E }; k ? mx.lineTo(p.x, p.y) : mx.moveTo(p.x, p.y); }
+          for (let k = 3; k >= 0; k--) { const s1 = s0 + (width * k) / 3, c0 = H.at(s1), n0 = H.nrm(Math.max(0, Math.min(H.total, s1))); mx.lineTo(c0.x - n0.x * E, c0.y - n0.y * E); }
+          mx.closePath(); mx.fill();
+        }
+      };
+      const lengthBands = (mx, width, E) => {
+        for (let o = -E; o < E; o += width * 2) {
+          mx.beginPath();
+          for (let s1 = -40; s1 <= H.total + 40; s1 += 6) { const c0 = H.at(s1), n0 = H.nrm(Math.max(0, Math.min(H.total, s1))); s1 === -40 ? mx.moveTo(c0.x + n0.x * o, c0.y + n0.y * o) : mx.lineTo(c0.x + n0.x * o, c0.y + n0.y * o); }
+          for (let s1 = H.total + 40; s1 >= -40; s1 -= 6) { const c0 = H.at(s1), n0 = H.nrm(Math.max(0, Math.min(H.total, s1))); mx.lineTo(c0.x + n0.x * (o + width), c0.y + n0.y * (o + width)); }
+          mx.closePath(); mx.fill();
+        }
+      };
+      const striped = (drawMask, base, light, width, ang, alpha, follow) => {
         const m = document.createElement("canvas"); m.width = cv.width; m.height = cv.height;
         const mx = m.getContext("2d");
         mx.setTransform(ppy, 0, 0, ppy, -g.minX * ppy, -g.minY * ppy); mx.lineCap = "round"; mx.lineJoin = "round";
         drawMask(mx, base);
         mx.globalCompositeOperation = "source-atop";
-        mx.save(); mx.translate(ctr.x, ctr.y); mx.rotate(ang); mx.globalAlpha = alpha; mx.fillStyle = light;
-        for (let k = -ext; k < ext; k += width * 2) mx.fillRect(k, -ext, width, ext * 2);
+        mx.save(); mx.globalAlpha = alpha; mx.fillStyle = light;
+        if (follow) { crossBands(mx, width, 120); mx.globalAlpha = alpha * 0.4; lengthBands(mx, width * 1.3, 60); }
+        else { mx.translate(ctr.x, ctr.y); mx.rotate(ang); for (let k = -ext; k < ext; k += width * 2) mx.fillRect(k, -ext, width, ext * 2); }
         mx.restore();
         c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(m, 0, 0); c.restore();
       };
@@ -161,9 +181,14 @@
         c.fillStyle = mr() < 0.5 ? "rgba(0,0,0,0.07)" : "rgba(255,255,210,0.05)";
         c.beginPath(); c.ellipse(c0.x + n0.x * off, c0.y + n0.y * off, 3 + mr() * 9, 2 + mr() * 6, mr() * 3, 0, 7); c.fill();
       }
+      if (H.fwPoly && H.fwPoly.length) {     // traced fairways: first cut ring, then the striped fairway
+        const fillPolys = (ctx2, grow, col) => { ctx2.fillStyle = col; for (const fp of H.fwPoly) { const pl = grow ? Golf.Course.offsetPoly(fp, grow) : fp; ctx2.beginPath(); pl.forEach((p, i) => (i ? ctx2.lineTo(p.x, p.y) : ctx2.moveTo(p.x, p.y))); ctx2.closePath(); ctx2.fill(); } };
+        fillPolys(c, H.cutW, shade(th.rough, 1.22));
+        striped((mx, col) => fillPolys(mx, 0, col), th.fairway, shade(th.fairway, 1.18), 6, holeAng - 0.75, 0.7, true);
+      }
       if (H.fwPts) {
         band(c, H.fwPts, H.w / 2 + H.cutW, 0.22 * (H.w / 2) / (H.w / 2 + H.cutW), shade(th.rough, 1.22));   // crisp first cut
-        striped((mx, col) => band(mx, H.fwPts, H.w / 2, 0.22, col), th.fairway, shade(th.fairway, 1.2), 5.5, holeAng - 0.75, 0.75);
+        striped((mx, col) => band(mx, H.fwPts, H.w / 2, 0.22, col), th.fairway, shade(th.fairway, 1.18), 6, holeAng - 0.75, 0.7, true);
       }
       const OL = Golf.Course.outline;
       const polyPath = (ctx2, pts) => { ctx2.beginPath(); ctx2.moveTo(pts[0].x, pts[0].y); for (const p of pts) ctx2.lineTo(p.x, p.y); ctx2.closePath(); };
@@ -171,20 +196,35 @@
       for (const w of H.water) { ell(w, 1.8, shade(th.rough, 0.9)); ell(w, 0.5, "#2e4532"); ell(w, 0, "#18283f"); }
       for (const w of H.water) { // red / yellow penalty-area margin lines
         c.strokeStyle = w.color === "red" ? "rgba(214,48,40,0.95)" : "rgba(240,200,40,0.95)"; c.lineWidth = 0.35;
-        polyPath(c, OL({ ...w, rx: w.rx * 1.12, ry: w.ry * 1.12 }, 56)); c.stroke();
+        polyPath(c, OL(w.poly ? { ...w, rx: w.rx0 + 0.6 } : { ...w, rx: w.rx * 1.12, ry: w.ry * 1.12 }, 56)); c.stroke();
       }
       if (H.dropZone) {
         const dz = H.dropZone; c.strokeStyle = "rgba(255,255,255,0.95)"; c.lineWidth = 0.25; c.setLineDash([0.8, 0.6]);
         c.beginPath(); c.arc(dz.x, dz.y, dz.r, 0, 7); c.stroke(); c.setLineDash([]);
         c.fillStyle = "rgba(255,255,255,0.9)"; c.font = "bold 2px sans-serif"; c.textAlign = "center"; c.fillText("DZ", dz.x, dz.y + 0.7);
       }
+      for (const lp of H.landPolys || []) {   // traced islands & causeways
+        c.fillStyle = "#3c4e3a"; polyPath(c, Golf.Course.offsetPoly(lp, 0.6)); c.fill();
+        c.fillStyle = th.rough; polyPath(c, lp); c.fill();
+      }
       for (const w of H.water) if (w.island) {
         c.fillStyle = "#3c4e3a"; c.beginPath(); c.arc(H.green.x, H.green.y, w.inner + 0.6, 0, 7); c.fill();
         c.fillStyle = th.rough; c.beginPath(); c.arc(H.green.x, H.green.y, w.inner, 0, 7); c.fill();
       }
       for (const b of H.bunkers) { ell(b, 0.9, shade(th.rough, 0.92)); ell(b, 0.25, th.bunkerEdge); ell(b, 0, th.bunker); }
+      {   // raked sand: grain speckle and soft rake lines inside each bunker
+        const sr = U.mulberry32(H.index * 7 + 1);
+        for (const bk of H.bunkers) {
+          c.save(); polyPath(c, OL(bk, 40)); c.clip();
+          const R = Math.max(bk.rx, bk.ry) * 1.3 + 2;
+          for (let k = 0; k < R * R * 6; k++) { c.fillStyle = sr() < 0.5 ? "rgba(120,100,70,0.10)" : "rgba(255,255,255,0.16)"; c.fillRect(bk.x + (sr() - 0.5) * 2 * R, bk.y + (sr() - 0.5) * 2 * R, 0.12, 0.12); }
+          c.strokeStyle = "rgba(150,130,95,0.12)"; c.lineWidth = 0.18; const ang = sr() * 3;
+          for (let o = -R; o < R; o += 0.6) { c.beginPath(); c.moveTo(bk.x + Math.cos(ang) * -R - Math.sin(ang) * o, bk.y + Math.sin(ang) * -R + Math.cos(ang) * o); c.lineTo(bk.x + Math.cos(ang) * R - Math.sin(ang) * o, bk.y + Math.sin(ang) * R + Math.cos(ang) * o); c.stroke(); }
+          c.restore();
+        }
+      }
       const gr = H.green;
-      const greenPoly = (grow) => { const pts = []; for (let i = 0; i < 72; i++) { const a = (i / 72) * Math.PI * 2, rr = gr.r * Golf.Course.wobble(gr.wob, a) + grow; pts.push({ x: gr.x + Math.cos(a) * rr, y: gr.y + Math.sin(a) * rr }); } return pts; };
+      const greenPoly = (grow) => { const pts = []; for (let i = 0; i < 96; i++) { const a = (i / 96) * Math.PI * 2, rr = H.greenRAt(gr.x + Math.cos(a), gr.y + Math.sin(a)) + grow; pts.push({ x: gr.x + Math.cos(a) * rr, y: gr.y + Math.sin(a) * rr }); } return pts; };
       c.fillStyle = shade(th.rough, 1.08); polyPath(c, greenPoly(4)); c.fill();
       c.fillStyle = th.fringe; polyPath(c, greenPoly(2.5)); c.fill();
       c.fillStyle = th.green; polyPath(c, greenPoly(0)); c.fill();
@@ -266,7 +306,7 @@
       geo.setAttribute("uv", new T.BufferAttribute(uv, 2));
       geo.setIndex(new T.BufferAttribute(idx, 1));
       geo.computeVertexNormals();
-      const terrain = new T.Mesh(geo, new T.MeshLambertMaterial({ map }));
+      const terrain = new T.Mesh(geo, this.turfMat(new T.MeshLambertMaterial({ map })));
       terrain.receiveShadow = true;
       grp.add(terrain);
       this.terrain = terrain;
@@ -291,11 +331,34 @@
       }
 
       // --- water
-      const waterMat = new T.MeshPhongMaterial({ color: th.water, specular: 0x9fc9ff, shininess: 90, transparent: true, opacity: 0.88 });
+      // water: dark, slightly see-through, with drifting ripples and sky/treeline reflections (scene.environment)
+      if (!this.rippleTex) {
+        const N = 256, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"), img = g.createImageData(N, N), r = U.mulberry32(9);
+        const waves = []; for (let k = 0; k < 14; k++) waves.push({ fx: Math.round((r() - 0.5) * 12), fy: Math.round((r() - 0.5) * 12), a: 0.4 + r(), ph: r() * 6.28 });
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+          let dx = 0, dy = 0; for (const w of waves) { const t = (2 * Math.PI * (w.fx * x + w.fy * y)) / N + w.ph, c2 = Math.cos(t) * w.a; dx += c2 * w.fx; dy += c2 * w.fy; }
+          const o = (y * N + x) * 4; img.data[o] = 128 + dx * 2.2; img.data[o + 1] = 128 + dy * 2.2; img.data[o + 2] = 255; img.data[o + 3] = 255;
+        }
+        g.putImageData(img, 0, 0);
+        this.rippleTex = new T.CanvasTexture(c); this.rippleTex.wrapS = this.rippleTex.wrapT = T.RepeatWrapping; this.rippleTex.repeat.set(0.08, 0.08);
+      }
+      const waterMat = new T.MeshStandardMaterial({ color: new T.Color(th.water).multiplyScalar(0.72), roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.9,
+        normalMap: this.rippleTex, normalScale: new T.Vector2(0.35, 0.35), envMapIntensity: 1.25 });
+      waterMat.onBeforeCompile = (sh) => {   // UVs in world space so ripples line up across ponds; a little depth-colour near the banks
+        sh.vertexShader = "varying vec3 vWPw;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vWPw = (modelMatrix * vec4(transformed,1.0)).xyz;");
+        sh.fragmentShader = "varying vec3 vWPw;\n" + sh.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n diffuseColor.rgb *= 0.92 + 0.16 * sin(vWPw.x * 0.05) * sin(vWPw.z * 0.043);");
+      };
       this.waterMats = [waterMat];
       for (const w of H.water) {
+        if (w.poly) {        // traced water: shape straight from the outline (islands are terrain poking through)
+          const ol = Golf.Course.outline({ ...w, rx: w.rx0 + 0.5 }), sh = new T.Shape();
+          ol.forEach((p, i) => (i ? sh.lineTo(p.x, -p.y) : sh.moveTo(p.x, -p.y)));
+          const gq = new T.ShapeGeometry(sh, 1); gq.rotateX(-Math.PI / 2);
+          const m = new T.Mesh(gq, waterMat); m.position.set(0, w.level, 0); m.receiveShadow = true; grp.add(m);
+          continue;
+        }
         const shape = new T.Shape();
-        for (let i = 0; i <= 64; i++) { const a = (i / 64) * Math.PI * 2, f = Golf.Course.wobble(w.wob, a); const px = Math.cos(a) * w.rx * 1.08 * f, py = Math.sin(a) * w.ry * 1.08 * f; i ? shape.lineTo(px, py) : shape.moveTo(px, py); }
+        for (let i = 0; i <= 64; i++) { const a = (i / 64) * Math.PI * 2, f = Golf.Course.wobble(w.wob, a); const vv = Math.sin(a) * f, px = (Math.cos(a) * f + (w.bend || 0) * vv * vv) * w.rx * 1.08, py = vv * w.ry * 1.08; i ? shape.lineTo(px, py) : shape.moveTo(px, py); }
         if (w.island) { const hole = new T.Path(); hole.absarc(0, 0, w.inner - 1.0, 0, Math.PI * 2, true); shape.holes.push(hole); }
         const m = new T.Mesh(new T.ShapeGeometry(shape, 48), waterMat);
         m.rotation.order = "YXZ";
@@ -346,7 +409,7 @@
     },
 
     addTrees(grp, trees, th) {
-      const kinds = { pine: [], round: [], cactus: [], palm: [], magnolia: [] };
+      const kinds = { pine: [], round: [], cactus: [], palm: [], magnolia: [], oak: [], maple: [], birch: [] };
       for (const t of trees) (kinds[t.kind] || kinds.round).push(t);
       const dummy = new T.Object3D();
       const trunkMat = new T.MeshLambertMaterial({ color: 0x5a4330 });
@@ -398,6 +461,27 @@
       const leaf = lumpy(2, 0.38, 7);
       const lobes = [[0, 0.62, 0, 0.95, 0.4], [0.42, 0.72, 0.2, 0.62, 0.3], [-0.38, 0.7, -0.22, 0.6, 0.3], [0.05, 0.85, -0.05, 0.55, 0.26]];
       lobes.forEach(([ox, y, oz, w, hh], k) => makeV(leaf, crownMat, kinds.round, (t, d) => { d.position.set(t.x + ox * t.r, t.base + t.h * y, t.y + oz * t.r); d.scale.set(t.r * w, t.h * hh, t.r * w); d.rotation.set(t.v * k, t.v * 5 + k, 0); }, k));
+      // oak: thick short trunk, wide spreading crown of six clumps
+      make(new T.CylinderGeometry(0.16, 0.32, 1, 8), trunkMat, kinds.oak, (t, d) => { d.position.set(t.x, t.base + t.h * 0.2, t.y); d.scale.set(t.r * 0.55, t.h * 0.42, t.r * 0.55); d.rotation.set(0, 0, (t.v - 0.5) * 0.08); });
+      const oakLobes = [[0, 0.6, 0, 1.0, 0.34], [0.62, 0.56, 0.25, 0.7, 0.26], [-0.6, 0.55, -0.2, 0.7, 0.26], [0.2, 0.58, -0.62, 0.66, 0.25], [-0.25, 0.6, 0.6, 0.66, 0.25], [0, 0.78, 0, 0.7, 0.24]];
+      const oakLeaf = lumpy(2, 0.45, 11);
+      oakLobes.forEach(([ox, y, oz, w, hh], k) => makeV(oakLeaf, crownMat, kinds.oak, (t, d) => { d.position.set(t.x + ox * t.r * 1.2, t.base + t.h * y, t.y + oz * t.r * 1.2); d.scale.set(t.r * w * 1.15, t.h * hh, t.r * w * 1.15); d.rotation.set(t.v * k, t.v * 7 + k, 0); }, k * 0.6));
+      // maple: rounded dense crown; the odd tree already turning
+      make(new T.CylinderGeometry(0.12, 0.22, 1, 7), trunkMat, kinds.maple, (t, d) => { d.position.set(t.x, t.base + t.h * 0.22, t.y); d.scale.set(t.r * 0.45, t.h * 0.44, t.r * 0.45); });
+      if (kinds.maple.length) {
+        const ml = lumpy(2, 0.3, 17), im = new T.InstancedMesh(ml, crownMat, kinds.maple.length * 2);
+        const mc = [0x3f6a2c, 0x4a7631, 0x365e27, 0x56802f, 0x8a5a24, 0xa8472a];
+        kinds.maple.forEach((t, i) => { for (let k = 0; k < 2; k++) { dummy.position.set(t.x + (k ? 0.3 : -0.15) * t.r, t.base + t.h * (k ? 0.74 : 0.6), t.y + (k ? -0.2 : 0.15) * t.r); dummy.scale.set(t.r * (k ? 0.75 : 1), t.h * (k ? 0.3 : 0.38), t.r * (k ? 0.75 : 1)); dummy.rotation.set(0, t.v * 9 + k, 0); dummy.updateMatrix(); im.setMatrixAt(i * 2 + k, dummy.matrix); im.setColorAt(i * 2 + k, new T.Color(mc[Math.floor(t.v * 37) % (t.v > 0.85 ? 6 : 4)]).lerp(new T.Color(th.treeHi), k * 0.15)); } });
+        im.castShadow = true; grp.add(im);
+      }
+      // birch: slender white trunk, airy light crown
+      if (kinds.birch.length) {
+        const bt = new T.InstancedMesh(new T.CylinderGeometry(0.06, 0.1, 1, 6), new T.MeshLambertMaterial({ color: 0xe9e6dc }), kinds.birch.length);
+        kinds.birch.forEach((t, i) => { dummy.position.set(t.x, t.base + t.h * 0.42, t.y); dummy.scale.set(t.r * 0.4, t.h * 0.84, t.r * 0.4); dummy.rotation.set(0, 0, (t.v - 0.5) * 0.18); dummy.updateMatrix(); bt.setMatrixAt(i, dummy.matrix); });
+        bt.castShadow = true; grp.add(bt);
+        const bl = lumpy(1, 0.5, 23);
+        [[0, 0.72, 0, 0.7, 0.3], [0.25, 0.86, 0.1, 0.5, 0.2], [-0.2, 0.62, -0.1, 0.55, 0.22]].forEach(([ox, y, oz, w, hh], k) => makeV(bl, crownMat, kinds.birch, (t, d) => { d.position.set(t.x + ox * t.r, t.base + t.h * y, t.y + oz * t.r); d.scale.set(t.r * w, t.h * hh, t.r * w); d.rotation.set(0, t.v * 4 + k, 0); }, 1.5 + k * 0.3));
+      }
       // palm: tall leaning trunk + fronds (7 per tree)
       const palmTrunk = new T.MeshLambertMaterial({ color: 0x8a7458 });
       make(new T.CylinderGeometry(0.16, 0.28, 1, 7), palmTrunk, kinds.palm, (t, d) => { d.position.set(t.x, t.base + t.h * 0.47, t.y); d.scale.set(1, t.h * 0.95, 1); d.rotation.set(0, 0, (t.v - 0.5) * 0.12); });
@@ -451,7 +535,60 @@
       return mat;
     },
 
-    setQuality(q) { this.quality = q === "high" ? "high" : "standard"; },
+    gfx: { quality: "standard", shadows: "auto", grass: "auto", res: "auto", tod: "afternoon" },
+    hiQ() { return this.quality === "high" || this.quality === "ultra"; },
+    /** Graphics preset (Low / Medium / High / Ultra) plus individual overrides. */
+    setQuality(q) { this.setGraphics({ quality: ["low", "standard", "high", "ultra"].includes(q) ? q : "standard" }); },
+    setGraphics(o) {
+      Object.assign(this.gfx, o || {});
+      const G = this.gfx, q = (this.quality = G.quality), r = this.renderer;
+      const shadow = G.shadows !== "auto" ? G.shadows : { low: "off", standard: "medium", high: "high", ultra: "ultra" }[q];
+      r.shadowMap.enabled = shadow !== "off";
+      const ms = { medium: 1024, high: 2048, ultra: 4096 }[shadow] || 1024;
+      if (this.sun.shadow.mapSize.x !== ms) { this.sun.shadow.mapSize.set(ms, ms); if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; } }
+      const sc = this.sun.shadow.camera, ext = shadow === "ultra" ? 55 : 40; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix();
+      const res = G.res !== "auto" ? +G.res : { low: 0.75, standard: 1, high: 1, ultra: 1.5 }[q];
+      r.setPixelRatio(Math.min(2, (window.devicePixelRatio || 1) * res));
+      this.grassDensity = G.grass !== "auto" ? { off: 0, normal: 1, dense: 1.8 }[G.grass] : { low: 0, standard: 1, high: 1.4, ultra: 2 }[q];
+      this.scene.traverse((m) => { if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((mm) => (mm.needsUpdate = true)); });
+      this.setTimeOfDay(G.tod);
+    },
+    /** Sun, sky and haze for the time of day. */
+    setTimeOfDay(key) {
+      const P = {
+        morning:     { el: 11, az: 110, sun: 0xffcf9c, si: 0.78, top: 0x6f9fd6, hor: 0xf1d9bd, fog: 0xe9dccc, hs: 0xd6e1ee, hg: 0x485c3c, hi: 0.5, exp: 1.02 },
+        midmorning:  { el: 32, az: 125, sun: 0xffeccc, si: 0.9,  top: 0x5a94d8, hor: 0xd6e6f2, fog: 0xd3e3ef, hs: 0xdfeaf5, hg: 0x4a5f40, hi: 0.6, exp: 0.97 },
+        afternoon:   { el: 55, az: 150, sun: 0xfff0d8, si: 0.92, top: 0x4f8fd6, hor: 0xcfe3f2, fog: 0xcfe3f2, hs: 0xdfeaf5, hg: 0x4a5f40, hi: 0.64, exp: 0.97 },
+        late:        { el: 22, az: 235, sun: 0xffd6a2, si: 0.86, top: 0x5c8fcf, hor: 0xeedcc4, fog: 0xe6dcc8, hs: 0xe2e3e6, hg: 0x4e5a3a, hi: 0.55, exp: 1.03 },
+        sunset:      { el: 7,  az: 250, sun: 0xffa060, si: 0.9,  top: 0x46679f, hor: 0xf3a56e, fog: 0xe8b28e, hs: 0xe0c2ae, hg: 0x4a4e34, hi: 0.6, exp: 1.18 },
+      }[key] || null;
+      if (!P) return;
+      this.gfx.tod = key;
+      const el = (P.el * Math.PI) / 180, az = (P.az * Math.PI) / 180;
+      this.sunOffset = new T.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).multiplyScalar(150);
+      this.sun.color.set(P.sun); this.sun.intensity = P.si;
+      this.hemi.color.set(P.hs); this.hemi.groundColor.set(P.hg); this.hemi.intensity = P.hi;
+      const u = this.sky.material.uniforms; u.top.value.set(P.top); u.horizon.value.set(P.hor);
+      this.scene.fog.color.set(P.fog); this.fogBase = P.fog;
+      this.renderer.toneMappingExposure = P.exp;
+      if (this.waterMats) for (const m of this.waterMats) if (m.userData.sky) m.userData.sky.copy(new T.Color(P.top).lerp(new T.Color(P.hor), 0.4));
+      this.buildEnv(P);
+    },
+    /** Image-based reflections (water, clubs, ball) from a sky + treeline panorama matching the time of day. */
+    buildEnv(P) {
+      const c = document.createElement("canvas"); c.width = 256; c.height = 128;
+      const g = c.getContext("2d"), gr = g.createLinearGradient(0, 0, 0, 128);
+      const hex = (n) => "#" + new T.Color(n).getHexString();
+      gr.addColorStop(0, hex(P.top)); gr.addColorStop(0.47, hex(P.hor)); gr.addColorStop(0.5, "#3b5233"); gr.addColorStop(1, "#2f4a2a");
+      g.fillStyle = gr; g.fillRect(0, 0, 256, 128);
+      const r = U.mulberry32(5); g.fillStyle = "#24381f";
+      for (let x = 0; x < 256; x += 3) { const h = 6 + r() * 10; g.fillRect(x, 64 - h, 4, h); }     // tree line
+      const t = new T.CanvasTexture(c); t.mapping = T.EquirectangularReflectionMapping;
+      if (!this.pmrem) this.pmrem = new T.PMREMGenerator(this.renderer);
+      const rt = this.pmrem.fromEquirectangular(t); t.dispose();
+      if (this.envRT) this.envRT.dispose();
+      this.envRT = rt; this.scene.environment = rt.texture;
+    },
 
     /** Gallery behind ropes: bodies + heads (instanced), rope line, grandstand blocks. */
     addCrowd(grp, H) {
@@ -549,7 +686,7 @@
 
     /** Fescue (3-4 ft wispy grass) and brush in the native areas past the rough, on every course. */
     addFescue(grp, H, th) {
-      const r = U.mulberry32((H.index || 0) * 29 + 3), hi = this.quality === "high";
+      const r = U.mulberry32((H.index || 0) * 29 + 3), hi = this.hiQ();
       const fes = th.fescue || { color: "#a9a86a", color2: "#6f8a45" };
       const pts = [], brush = [];
       const n = Math.round((hi ? 7000 : 3200) * (fes.density ?? 1)), inner = H.w / 2 + H.roughW + 2, outer = inner + H.deepW + 22;
@@ -588,10 +725,89 @@
     },
 
     /** Long grass you can see: thick rough (Oakmont) / wispy fescue (links). theme.tufts = { color, density }. */
+    /** Grass detail: a fine blade texture tiled in world space (strong close up, fading with distance)
+     *  plus a broad patchy variation, multiplied over the painted course map. */
+    turfMat(mat) {
+      if (!this.detailTex) {
+        const N = 256, c = document.createElement("canvas"); c.width = c.height = N;
+        const g = c.getContext("2d"); g.fillStyle = "rgb(128,128,128)"; g.fillRect(0, 0, N, N);
+        const r = U.mulberry32(77);
+        for (let k = 0; k < 9000; k++) {          // short blades, mostly upright-ish strokes, light and dark
+          const x = r() * N, y = r() * N, l = 2 + r() * 5, a = -Math.PI / 2 + (r() - 0.5) * 1.2, v = r();
+          const col = v < 0.5 ? 70 + r() * 50 : 150 + r() * 70;
+          g.strokeStyle = `rgba(${col},${col + 10},${col},${0.35 + r() * 0.4})`; g.lineWidth = 0.6 + r() * 0.8;
+          for (const ox of [0, -N, N]) for (const oy of [0, -N, N]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.lineTo(x + ox + Math.cos(a) * l, y + oy + Math.sin(a) * l); g.stroke(); }
+        }
+        const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = this.maxAniso || 4;
+        this.detailTex = t;
+        const c2 = document.createElement("canvas"); c2.width = c2.height = 128;      // soft blotches (clover, wear, moisture)
+        const g2 = c2.getContext("2d"); g2.fillStyle = "rgb(128,128,128)"; g2.fillRect(0, 0, 128, 128);
+        for (let k = 0; k < 140; k++) {
+          const x = r() * 128, y = r() * 128, rr = 4 + r() * 14, col = r() < 0.5 ? 108 : 146;
+          const gr = g2.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, `rgba(${col},${col},${col},0.5)`); gr.addColorStop(1, `rgba(${col},${col},${col},0)`);
+          g2.fillStyle = gr;
+          for (const ox of [0, -128, 128]) for (const oy of [0, -128, 128]) { g2.beginPath(); g2.arc(x + ox, y + oy, rr, 0, 7); g2.fill(); }
+        }
+        const t2 = new T.CanvasTexture(c2); t2.wrapS = t2.wrapT = T.RepeatWrapping; this.patchTex = t2;
+      }
+      const D = this.detailTex, P = this.patchTex;
+      mat.onBeforeCompile = (sh) => {
+        sh.uniforms.uDetail = { value: D }; sh.uniforms.uPatch = { value: P };
+        sh.vertexShader = "varying vec3 vWP;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+        sh.fragmentShader = "uniform sampler2D uDetail; uniform sampler2D uPatch; varying vec3 vWP;\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+          float dd = length(vWP - cameraPosition);
+          float near = 1.0 - smoothstep(30.0, 220.0, dd);
+          vec3 d1 = texture2D(uDetail, vWP.xz * 0.38).rgb * 2.0;
+          vec3 d2 = texture2D(uDetail, vWP.xz.yx * 0.11 + 0.21).rgb * 2.0;
+          vec3 d0 = texture2D(uDetail, vWP.xz * 2.2 + 0.37).rgb * 2.0;
+          float pt = texture2D(uPatch, vWP.xz * 0.035).r * 2.0;
+          d1 *= mix(vec3(1.0), d2, 0.6);
+          float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          float isGrass = smoothstep(0.02, 0.08, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));   // sand / water / paths keep their look
+          vec3 det = mix(vec3(1.0), d1 * mix(vec3(1.0), d0, 1.0 - smoothstep(4.0, 14.0, dd)), 0.8 * near);
+          diffuseColor.rgb *= mix(vec3(1.0), det * mix(1.0, pt, 0.45), isGrass);`);
+      };
+      return mat;
+    },
+
+    /** Real blades of grass round the ball: short on fairways and greens, longer and wispier in the rough. */
+    grassNear(ball, H) {
+      if (this.bladeMesh) { this.bladeMesh.parent && this.bladeMesh.parent.remove(this.bladeMesh); this.bladeMesh.geometry.dispose(); this.bladeMesh = null; }
+      if (!H || !H.texture || this.quality === "low" || this.gfx.grass === "off") return;
+      const R = 9, tex = H.texture, g = H.grid, ppy = tex.ppy;
+      const px0 = Math.floor((ball.x - R - g.minX) * ppy), py0 = Math.floor((ball.y - R - g.minY) * ppy), W = Math.ceil(2 * R * ppy);
+      let img; try { img = tex.canvas.getContext("2d").getImageData(px0, py0, W, W); } catch (e) { return; }
+      const H0 = { fairway: 0.022, tee: 0.02, fringe: 0.03, green: 0.012, firstCut: 0.045, rough: 0.085, deep: 0.16 };
+      const r = U.mulberry32(Math.floor(ball.x * 13 + ball.y * 7)), pts = [];
+      const n = Math.round(7000 * (this.grassDensity ?? 1));
+      for (let k = 0; k < n; k++) {
+        const rr = Math.sqrt(r()) * R * (r() < 0.6 ? 0.35 : 1), a = r() * 6.283;   // denser right round the ball
+        const x = ball.x + Math.cos(a) * rr, y = ball.y + Math.sin(a) * rr;
+        const sf = H.surfaceAt(x, y), h0 = H0[sf]; if (!h0) continue;
+        const ix = Math.floor((x - g.minX) * ppy) - px0, iy = Math.floor((y - g.minY) * ppy) - py0;
+        if (ix < 0 || iy < 0 || ix >= W || iy >= W) continue;
+        const o = (iy * W + ix) * 4, f = 0.75 + r() * 0.5;
+        pts.push({ x, y, z: this.holeHeight(x, y), h: h0 * (0.6 + r() * 0.8), c: [img.data[o] / 255 * f, img.data[o + 1] / 255 * f, img.data[o + 2] / 255 * f], v: r() });
+      }
+      if (!pts.length) return;
+      const geo = new T.BufferGeometry();
+      geo.setAttribute("position", new T.Float32BufferAttribute([-0.006, 0, 0, 0.006, 0, 0, 0.001, 1, 0], 3));
+      geo.setAttribute("normal", new T.Float32BufferAttribute([0, 1, 0.15, 0, 1, 0.15, 0, 1, 0.15], 3));   // lit like the turf it grows from
+      const m = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide })), pts.length);
+      const d = new T.Object3D(), col = new T.Color();
+      pts.forEach((p, i) => {
+        d.position.set(p.x, p.z - 0.004, p.y); d.rotation.set((p.v - 0.5) * 0.7, p.v * 31, (r() - 0.5) * 0.5);
+        const w = p.h > 0.06 ? 1.6 : 1; d.scale.set(w, p.h, 1); d.updateMatrix(); m.setMatrixAt(i, d.matrix);
+        col.setRGB(Math.min(1, p.c[0]), Math.min(1, p.c[1]), Math.min(1, p.c[2])); m.setColorAt(i, col);
+      });
+      m.frustumCulled = false;
+      this.bladeMesh = m; (this.holeGroup || this.scene).add(m);
+    },
+
     addTufts(grp, H, th) {
       const tf = th.tufts; if (!tf) return;
       const r = U.mulberry32((H.index || 0) * 13 + 5), pts = [];
-      const n = Math.round((this.quality === "high" ? 9000 : 4000) * (tf.density || 1));
+      const n = Math.round((this.hiQ() ? 9000 : 4000) * (tf.density || 1));
       const lim = H.w / 2 + H.roughW + H.deepW;
       for (let k = 0; k < n * 3 && pts.length < n; k++) {
         const s2 = r() * H.total, c0 = H.at(s2), n0 = H.nrm(s2), off = (r() * 2 - 1) * lim;
@@ -986,10 +1202,11 @@
         p.needsUpdate = true;
         this.flag.rotation.y = Math.PI / 2 - W.dir;
       }
+      if (this.rippleTex) { this.rippleTex.offset.x = this.time * 0.006; this.rippleTex.offset.y = this.time * 0.004; }
       this.updateDivots(dt);
       if (this.swayU) {
         this.swayU.uTime.value = this.time;
-        this.swayU.uSway.value = Math.max(0, mph - 5) * (this.quality === "high" ? 0.022 : 0.012);
+        this.swayU.uSway.value = Math.max(0, mph - 5) * (this.hiQ() ? 0.022 : 0.012);
         this.swayU.uDir.value.set(Math.sin(W.dir), -Math.cos(W.dir));
       }
       if (this.gridDots && this.gridSamples) {

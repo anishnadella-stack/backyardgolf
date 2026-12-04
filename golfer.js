@@ -1,264 +1,501 @@
 /* ============================================================================
- * Golfer — procedural low-poly golfer with a swing-plane rig.
- * Local frame: +X = toward the ball, +Y = up, -Z = toward the target
- * (right-handed golfer; a left-hander is the same rig mirrored left-right,
- * standing on the other side of the ball). Arms + club rotate about the swing-plane normal through the
- * chest; the wrists hinge the club about the same axis; shoulders and hips
- * turn about the spine; knees flex, the lead knee kicks in on the way back,
- * the lead leg posts and the trail heel releases through impact.
+ * Golfer — a skinned, skeletal golfer with IK, and a swing built per player and per shot.
  *
- * Swing styles change the shape and rhythm of the motion:
- *   smooth   — long, flowing, on-plane; full balanced finish
- *   power    — deep coil, hips held back, a "squat" into the downswing, short held finish
- *   bowed    — shut (bowed-wrist) club face at the top, huge hip clearance, high finish
- *   runup    — takes a run at the ball (hockey-style), extra speed, much harder to time
- *   leftyFeel / leftyFree — left-handed: long loose swing / big lift and lively footwork
+ * Rig: one SkinnedMesh (body, clothes, head, hands) bound to a skeleton of 20 bones
+ *   hips > spine > chest > neck > head, chest > clav > upper arm > forearm > hand (x2),
+ *   hips > thigh > shin > foot (x2).
+ * Every frame the swing model gives a set of body parameters (pelvis turn/shift/drop, chest turn
+ * and side bend, posture, knee flex, heel lifts, head) plus the club's position in the swing plane.
+ * The bones are posed from those parameters, then:
+ *   - two-bone IK puts both hands on the grip (the club is moved to the lead hand if it cannot reach,
+ *     so club and hands never separate),
+ *   - two-bone IK plants the feet (feet stay locked to the ground; the pelvis drops if a leg would stretch),
+ *   - the head aims at the ball until impact, then turns to follow the shot.
+ * The strike happens when the downswing input reaches 1, which is exactly the impact pose, so the
+ * clubhead meets the ball on the frame the ball launches.
+ *
+ * Local frame: +X toward the ball, +Y up, -Z toward the target (right-handed). A left-hander is the
+ * same rig mirrored in X — stance, grip (left hand low), club and every motion mirror together.
+ *
+ * Swing signatures come from published swing-sequence analysis (see STYLES). They are cosmetic only.
  * ==========================================================================*/
 (function () {
   const T = THREE;
   const U = Golf.util;
   const v = (x, y, z) => new T.Vector3(x, y, z);
+  const sm = U.smooth, cl = U.clamp, lerp = U.lerp;
 
-  const MAT = {
-    shirt: new T.MeshStandardMaterial({ color: 0xeef1f4, roughness: 0.8 }),
-    pants: new T.MeshStandardMaterial({ color: 0x27303f, roughness: 0.85 }),
-    skin: new T.MeshStandardMaterial({ color: 0xc4916c, roughness: 0.7 }),
-    hair: new T.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.9 }),
-    cap: new T.MeshStandardMaterial({ color: 0x23402f, roughness: 0.7 }),
-    shoe: new T.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.5 }),
-    glove: new T.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.6 }),
-    belt: new T.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.5 }),
-    shaft: new T.MeshStandardMaterial({ color: 0xbfc6cc, metalness: 0.8, roughness: 0.3 }),
-    head: new T.MeshStandardMaterial({ color: 0x2b2f33, metalness: 0.6, roughness: 0.35 }),
-    iron: new T.MeshStandardMaterial({ color: 0xc9ced3, metalness: 0.9, roughness: 0.25 }),
-  };
-
-  // style table: top = arm swing angle at the top (rad), hinge = wrist set, coil = shoulder turn per arm swing,
-  // hips = hip turn per arm swing, drop = downswing squat (yd), roll = club-face roll at the top (bowed = shut),
-  // finA/finT = finish arm/turn, hold = seconds the finish is held, run = run-up distance (yd), feet = footwork
-  // Signature traits (all cosmetic — no style changes the ball):
-  //  top/hinge = how far the arms swing and the wrists set; coil/hips = shoulder & hip turn;
-  //  drop = downswing squat; roll = face roll at the top (negative = shut / bowed wrist);
-  //  leadHeel = lead heel lifts going back; finA/finT = finish arms/turn; hold = seconds the finish is held;
-  //  twirl = club twirl in the finish; run = run-up distance (yds); feet = footwork; walk = steps through after impact
+  // ---------------------------------------------------------------------------
+  // Players. Swing keys (all cosmetic):
+  //  top/hinge   arm swing at the top (rad) & wrist set     coil/hips  shoulder & hip turn per arm swing
+  //  setLate     how late the wrists set (0 early .. 1 very late)       lag   how long the hinge is held down
+  //  drop        downswing squat (yd)                       bend   side bend at the top (lead shoulder down)
+  //  leadHeel    lead heel lifts going back                  feet   general footwork
+  //  holdTop     pause/hold at the top before the downswing starts (s of input-independent blending)
+  //  finA/finT   finish arm/turn; stand = how tall the finish is; hold = how long it is held
+  //  twirl walk run  club twirl, steps through after impact, run-up distance
+  //  routine     pre-shot waggles / looks;  react = celebration style
   const STYLES = {
-    // Adam Scott (from the reference sequence): one-piece takeaway, hands high at the top with the club just short of
-    // parallel, lots of lag into a shallow delivery, hips well open at impact, tall balanced finish facing the target
-    // with the club wrapped behind the neck and the trail foot straight up on its toe.
-    scott:   { name: "Adam Scott",     hand: 1,  top: 2.35, hinge: 1.65, coil: 0.53, hips: 0.18, drop: 0.0,  roll: 0.0,   leadHeel: 0,    finA: 3.05, finT: 1.8,  hold: 1.4, twirl: 0, run: 0,   feet: 0.6, walk: 0,   tempo: 0.92, postHip: 0.85, lag: 3.2, stand: 0.85 },
-    tiger:   { name: "Tiger Woods",    hand: 1,  top: 2.25, hinge: 1.7,  coil: 0.56, hips: 0.13, drop: 0.08, roll: 0.0,   leadHeel: 0,    finA: 2.3,  finT: 1.35, hold: 0.9, twirl: 1, run: 0,   feet: 0.8, walk: 0,   tempo: 1.15, postHip: 0.75 },
-    dj:      { name: "Dustin Johnson", hand: 1,  top: 2.2,  hinge: 1.35, coil: 0.5,  hips: 0.26, drop: 0.03, roll: -0.8,  leadHeel: 0,    finA: 2.85, finT: 1.65, hold: 1.0, twirl: 0, run: 0,   feet: 0.7, walk: 0,   tempo: 1.05, postHip: 0.95 },
-    gilmore: { name: "Happy Gilmore",  hand: 1,  top: 2.75, hinge: 1.6,  coil: 0.52, hips: 0.3,  drop: 0.0,  roll: 0.0,   leadHeel: 0.2,  finA: 2.9,  finT: 1.8,  hold: 0.5, twirl: 0, run: 4.5, feet: 1.0, walk: 0.6, tempo: 1.25, postHip: 0.9 },
-    phil:    { name: "Phil Mickelson", hand: -1, top: 2.85, hinge: 1.7,  coil: 0.47, hips: 0.24, drop: 0.0,  roll: 0.1,   leadHeel: 0.35, finA: 2.7,  finT: 1.5,  hold: 0.8, twirl: 0, run: 0,   feet: 0.8, walk: 0,   tempo: 0.95, postHip: 0.75 },
-    bubba:   { name: "Bubba Watson",   hand: -1, top: 3.0,  hinge: 1.8,  coil: 0.52, hips: 0.32, drop: 0.0,  roll: 0.25,  leadHeel: 0.55, finA: 2.95, finT: 1.85, hold: 0.6, twirl: 0, run: 0,   feet: 1.4, walk: 0.35, tempo: 1.05, postHip: 1.0 },
+    // Adam Scott — one-piece takeaway with the triangle intact and no early set; wide, upright arm plane
+    // with hands high; holds the top into the downswing, re-flexes the knees and adds forward bend in
+    // transition, level belt line into the ball, hips open at impact and the lead side extends ("jump");
+    // a free, tall finish with the chest pointing high and left.
+    scott: { name: "Adam Scott", hand: 1, top: 2.35, hinge: 1.95, coil: 0.55, hips: 0.2, setLate: 0.65, lag: 3.2, drop: 0.03, bend: 0.12,
+      leadHeel: 0, feet: 0.6, finA: 3.05, finT: 1.85, stand: 0.9, hold: 1.4, twirl: 0, walk: 0, run: 0, tempo: 0.92, postHip: 0.9, roll: 0.05, holdTop: 0.12,
+      routine: { waggles: 1, looks: 2 }, react: "nod",
+      build: { h: 1.04, sh: 1.0, girth: 0.96 },
+      look: { skin: "#d9a882", shirt: "#8ec5e8", pants: "#f2f2ef", hat: "cap", hatColor: "#1d2430", shoes: "#f6f6f6", hair: "#4a3523", hairStyle: "short" } },
+    // Tiger Woods — athletic, compact setup; shaft about parallel and on line at the top, flat lead wrist,
+    // stable lower body, very big shoulder coil over a restricted hip turn; in transition the arms drop with
+    // the chest still closed while he moves into his lead side and squats; violent hip rotation and a whip-like
+    // release through the ball; balanced, held finish (and the club twirl).
+    tiger: { name: "Tiger Woods", hand: 1, top: 2.3, hinge: 2.05, coil: 0.6, hips: 0.13, setLate: 0.35, lag: 3.6, drop: 0.09, bend: 0.1,
+      leadHeel: 0, feet: 0.8, finA: 2.45, finT: 1.5, stand: 0.7, hold: 0.9, twirl: 1, walk: 0, run: 0, tempo: 1.12, postHip: 1.05, roll: 0, holdTop: 0.04,
+      routine: { waggles: 2, looks: 1 }, react: "fist",
+      build: { h: 1.02, sh: 1.08, girth: 1.04 },
+      look: { skin: "#7a5136", shirt: "#c4202c", pants: "#17181b", hat: "cap", hatColor: "#17181b", shoes: "#17181b", hair: "#120d0a", hairStyle: "buzz" } },
+    // Happy Gilmore — backs away from the ball with the club already up, shuffles a run at it hockey-style,
+    // and slap-shots it at the end of the run; big exaggerated follow-through and a cocky held pose.
+    gilmore: { name: "Happy Gilmore", hand: 1, top: 2.8, hinge: 2.0, coil: 0.5, hips: 0.32, setLate: 0.2, lag: 2.2, drop: 0.0, bend: 0.05,
+      leadHeel: 0.2, feet: 1.0, finA: 3.1, finT: 2.0, stand: 0.8, hold: 0.7, twirl: 0, walk: 0.6, run: 4.5, tempo: 1.25, postHip: 1.0, roll: 0, holdTop: 0,
+      routine: { waggles: 0, looks: 1, bounce: 1 }, react: "celebrate",
+      build: { h: 1.0, sh: 1.0, girth: 1.0 },
+      look: { skin: "#e6b896", shirt: "#7a1f1f", pants: "#8a7d5c", hat: "none", hatColor: "#111111", shoes: "#2d2d2d", hair: "#2b1d12", hairStyle: "shaggy" } },
+    // Phil Mickelson (left-handed) — very good posture with the hands under the chin; long, loose,
+    // "old school" backswing: the lead heel comes up early, extra flex in the trail knee, late wrist set with
+    // the driver and the club past parallel and a touch across the line; huge lag ("pulling on a rope"),
+    // great extension through the ball and a free, flowing finish. Lovely soft hands round the greens.
+    phil: { name: "Phil Mickelson", hand: -1, top: 2.8, hinge: 2.15, coil: 0.48, hips: 0.25, setLate: 0.8, lag: 3.4, drop: 0.02, bend: 0.14,
+      leadHeel: 0.45, feet: 0.85, finA: 2.8, finT: 1.6, stand: 0.75, hold: 0.9, twirl: 0, walk: 0, run: 0, tempo: 0.95, postHip: 0.8, roll: 0.1, holdTop: 0.1, flair: 1,
+      routine: { waggles: 2, looks: 2 }, react: "thumbs",
+      build: { h: 1.04, sh: 1.06, girth: 1.12 },
+      look: { skin: "#e0b08c", shirt: "#f4f4f4", pants: "#5b5e63", hat: "cap", hatColor: "#f2f2f2", shoes: "#151515", hair: "#5a4632", hairStyle: "short" } },
+    // Bubba Watson (left-handed) — self-taught. Wide takeaway with almost no wrist set until very late, hands
+    // reaching to the sky so the lead arm is nearly vertical, lead heel high and a massive hip turn (belt buckle
+    // facing away); he slams the heel down to start down while the arms are still going back; violent hip
+    // clearance, then the trail foot comes off the ground and he shuffles round to face the target.
+    bubba: { name: "Bubba Watson", hand: -1, top: 2.95, hinge: 2.0, coil: 0.52, hips: 0.34, setLate: 0.95, lag: 2.8, drop: 0.0, bend: 0.08,
+      leadHeel: 0.6, feet: 1.4, finA: 3.0, finT: 1.95, stand: 0.85, hold: 0.6, twirl: 0, walk: 0.35, run: 0, tempo: 1.05, postHip: 1.15, roll: 0.25, holdTop: 0.06,
+      routine: { waggles: 1, looks: 2 }, react: "point",
+      build: { h: 1.08, sh: 1.0, girth: 0.94 },
+      look: { skin: "#e3b48f", shirt: "#f7f7f7", pants: "#16171a", hat: "visor", hatColor: "#f7f7f7", shoes: "#f2f2f2", hair: "#2d2018", hairStyle: "curly" } },
   };
-  STYLES.smooth = STYLES.scott; STYLES.power = STYLES.tiger; STYLES.bowed = STYLES.dj; STYLES.runup = STYLES.gilmore;   // old saved keys
-  STYLES.leftyFeel = STYLES.phil; STYLES.leftyFree = STYLES.bubba;
-  const STYLE_KEYS = ["scott", "tiger", "dj", "gilmore", "phil", "bubba"];
+  STYLES.smooth = STYLES.scott; STYLES.power = STYLES.tiger; STYLES.runup = STYLES.gilmore; STYLES.dj = STYLES.tiger;   // old saved keys
+  STYLES.bowed = STYLES.tiger; STYLES.leftyFeel = STYLES.phil; STYLES.leftyFree = STYLES.bubba;
+  const STYLE_KEYS = ["scott", "tiger", "gilmore", "phil", "bubba"];
 
-  function limb(a, b, r1, r2, mat) {
-    const dir = b.clone().sub(a), L = dir.length();
-    const m = new T.Mesh(new T.CylinderGeometry(r2, r1, L, 10), mat);
-    m.position.copy(a).addScaledVector(dir, 0.5);
-    m.quaternion.setFromUnitVectors(v(0, 1, 0), dir.normalize());
-    m.castShadow = true;
-    return m;
+  // ---------------------------------------------------------------------------
+  // Shot set-ups: stance width, ball position, how big the swing can get, finish size, face, posture.
+  function setupFor(club, type, lie, S) {
+    const t = club.type, id = club.id;
+    const base = { stance: 0.21, ballZ: 0, maxTop: 1, maxHinge: 1, fin: 1, open: 0, roll: 0, tilt: 0.64, flex: 0.22, press: 0, punch: 0, putt: false, chip: false, dig: 0, wideArc: 1 };
+    if (t === "putter") return { ...base, putt: true, stance: 0.15, tilt: 0.82, flex: 0.18, fin: 0.5 };
+    if (id === "D") Object.assign(base, { stance: 0.27, ballZ: -0.16, tilt: 0.56, flex: 0.2 });
+    else if (t === "wood" || t === "hybrid") Object.assign(base, { stance: 0.25, ballZ: -0.1, tilt: 0.6 });
+    else if (t === "iron") { const k = cl((club.loft - 18) / 28, 0, 1); Object.assign(base, { stance: lerp(0.24, 0.19, k), ballZ: lerp(-0.07, 0, k), tilt: lerp(0.62, 0.7, k) }); }
+    else if (t === "wedge") Object.assign(base, { stance: 0.18, ballZ: 0.02, tilt: 0.72, flex: 0.24 });
+    if (type === "chip") Object.assign(base, { stance: 0.1, ballZ: 0.06, maxTop: 0.32, maxHinge: 0.25, fin: 0.28, tilt: 0.74, press: 0.35, chip: true, open: 0.15 });
+    else if (type === "pitch") Object.assign(base, { stance: 0.14, maxTop: 0.62, maxHinge: 0.75, fin: 0.55, tilt: 0.72, press: 0.15, open: 0.12 });
+    else if (type === "flop") Object.assign(base, { stance: 0.22, ballZ: -0.04, maxTop: 0.85, maxHinge: 1.05, fin: 0.85, tilt: 0.6, open: 0.35, roll: 0.65 * (S.flair ? 1.15 : 1), tilt: 0.7, flex: 0.3 });
+    else if (type === "punch" || type === "stinger") Object.assign(base, { ballZ: base.ballZ + 0.07, maxTop: 0.68, maxHinge: 0.8, fin: 0.42, press: 0.25, punch: 1 });
+    else if (type === "splash" || lie === "bunker") Object.assign(base, { stance: Math.max(base.stance, 0.23), open: 0.3, roll: 0.45, dig: 0.035, fin: 0.85, flex: 0.3 });
+    return base;
   }
-  function ball(p, r, mat, sx = 1, sy = 1, sz = 1) {
-    const m = new T.Mesh(new T.SphereGeometry(r, 14, 10), mat);
-    m.position.copy(p); m.scale.set(sx, sy, sz); m.castShadow = true; return m;
+
+  // ---------------------------------------------------------------------------
+  // Skeleton + skinned body
+  const BONES = ["hips", "spine", "chest", "neck", "head", "clavL", "uArmL", "fArmL", "handL", "clavR", "uArmR", "fArmR", "handR", "thighL", "shinL", "footL", "thighR", "shinR", "footR"];
+  // rest (bind) layout, absolute, standing tall facing +X. L = lead (target, -Z) side.
+  function restLayout(b) {
+    const g = b.girth, sh = b.sh;
+    const P = {
+      hips: v(0, 0.97, 0), spine: v(0, 1.09, 0), chest: v(0, 1.33, 0), neck: v(0.0, 1.55, 0), head: v(0.01, 1.64, 0),
+      clavL: v(0, 1.5, -0.04 * sh), uArmL: v(0, 1.5, -0.205 * sh), fArmL: v(0, 1.19, -0.215 * sh), handL: v(0, 0.92, -0.22 * sh),
+      clavR: v(0, 1.5, 0.04 * sh), uArmR: v(0, 1.5, 0.205 * sh), fArmR: v(0, 1.19, 0.215 * sh), handR: v(0, 0.92, 0.22 * sh),
+      thighL: v(0, 0.93, -0.1 * g), shinL: v(0.01, 0.5, -0.105 * g), footL: v(0, 0.075, -0.11 * g),
+      thighR: v(0, 0.93, 0.1 * g), shinR: v(0.01, 0.5, 0.105 * g), footR: v(0, 0.075, 0.11 * g),
+    };
+    const parent = { spine: "hips", chest: "spine", neck: "chest", head: "neck", clavL: "chest", uArmL: "clavL", fArmL: "uArmL", handL: "fArmL",
+      clavR: "chest", uArmR: "clavR", fArmR: "uArmR", handR: "fArmR", thighL: "hips", shinL: "thighL", footL: "shinL", thighR: "hips", shinR: "thighR", footR: "shinR" };
+    return { P, parent };
   }
 
-  const HIP = v(-0.12, 0.96, 0);
-  const TILT = 0.5;
-  const SPINE = v(Math.sin(TILT), Math.cos(TILT), 0);
-  const CHEST = HIP.clone().addScaledVector(SPINE, 0.46);
+  // A tiny geometry builder that records which bone(s) each vertex follows.
+  function Builder() {
+    const pos = [], nor = [], si = [], sw = [], idx = [], groups = []; let mat = 0, gStart = 0;
+    return {
+      setMat(m) { if (idx.length > gStart) groups.push({ start: gStart, count: idx.length - gStart, mat }); gStart = idx.length; mat = m; },
+      add(geo, weightFn) {   // geo: non-indexed or indexed BufferGeometry already in rest space
+        const g = geo.index ? geo : geo; const p = g.attributes.position, n = g.attributes.normal, base = pos.length / 3;
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i); pos.push(x, y, z); nor.push(n.getX(i), n.getY(i), n.getZ(i));
+          const w = weightFn(x, y, z); si.push(w[0], w[2] ?? 0, 0, 0); sw.push(1 - (w[3] || 0), w[3] || 0, 0, 0);
+        }
+        if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
+        else for (let i = 0; i < p.count; i++) idx.push(base + i);
+        geo.dispose();
+      },
+      build() {
+        this.setMat(-1);
+        const G = new T.BufferGeometry();
+        G.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
+        G.setAttribute("normal", new T.Float32BufferAttribute(nor, 3));
+        G.setAttribute("skinIndex", new T.Uint16BufferAttribute(si, 4));
+        G.setAttribute("skinWeight", new T.Float32BufferAttribute(sw, 4));
+        G.setIndex(idx);
+        for (const gr of groups) if (gr.mat >= 0) G.addGroup(gr.start, gr.count, gr.mat);
+        return G;
+      },
+    };
+  }
+  // geometry helpers in rest space
+  const segGeo = (a, b, r0, r1, seg = 12, ex = 1) => {      // tapered capsule-ish tube from a to b (ex = elliptical depth)
+    const d = b.clone().sub(a), L = d.length();
+    const g = new T.CylinderGeometry(r1, r0, L, seg, 4, false);
+    const pos = g.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, pos.getZ(i) * ex);
+    g.computeVertexNormals();
+    const q = new T.Quaternion().setFromUnitVectors(v(0, 1, 0), d.clone().normalize());
+    g.applyQuaternion(q); g.translate(a.x + d.x / 2, a.y + d.y / 2, a.z + d.z / 2);
+    return g;
+  };
+  const sphGeo = (c, r, sx = 1, sy = 1, sz = 1, ws = 14, hs = 10) => { const g = new T.SphereGeometry(r, ws, hs); g.scale(sx, sy, sz); g.translate(c.x, c.y, c.z); return g; };
+  const boxGeo = (c, w, h, d) => { const g = new T.BoxGeometry(w, h, d, 2, 2, 2); g.translate(c.x, c.y, c.z); return g; };
+  // weight along a segment: follows bone A, blending into bone B near B's end
+  const along = (a, b, iA, iB, start = 0.72) => {
+    const d = b.clone().sub(a), L2 = d.lengthSq();
+    return (x, y, z) => { const t = ((x - a.x) * d.x + (y - a.y) * d.y + (z - a.z) * d.z) / L2; const w = 0.5 * sm(start, 1.05, t); return [iA, 0, iB, w]; };
+  };
+  const rigid = (i) => () => [i, 0, i, 0];
 
+  const MATS = () => ({
+    skin: new T.MeshStandardMaterial({ color: 0xc4916c, roughness: 0.62, side: T.DoubleSide }),
+    shirt: new T.MeshStandardMaterial({ color: 0xeef1f4, roughness: 0.82, side: T.DoubleSide }),
+    pants: new T.MeshStandardMaterial({ color: 0x27303f, roughness: 0.86, side: T.DoubleSide }),
+    shoe: new T.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.42, side: T.DoubleSide }),
+    sole: new T.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.7, side: T.DoubleSide }),
+    glove: new T.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.55, side: T.DoubleSide }),
+    belt: new T.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.4, side: T.DoubleSide }),
+    hair: new T.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.95, side: T.DoubleSide }),
+    hat: new T.MeshStandardMaterial({ color: 0x23402f, roughness: 0.7, side: T.DoubleSide }),
+    eye: new T.MeshStandardMaterial({ color: 0x151515, roughness: 0.25, side: T.DoubleSide }),
+    lip: new T.MeshStandardMaterial({ color: 0x9a5a4a, roughness: 0.6, side: T.DoubleSide }),
+  });
+  const MAT_ORDER = ["skin", "shirt", "pants", "shoe", "sole", "glove", "belt", "hair", "hat", "eye", "lip"];
+
+  function buildBody(build, look) {
+    const { P, parent } = restLayout(build);
+    const I = {}; BONES.forEach((n, i) => (I[n] = i));
+    const B = Builder(), M = (n) => B.setMat(MAT_ORDER.indexOf(n));
+    const g = build.girth, sh = build.sh;
+    // --- torso: shirt from belt to shoulders, elliptical, blended hips -> spine -> chest
+    M("shirt");
+    const torsoW = (x, y) => (y < 1.09 ? [I.hips, 0, I.spine, 0.5 * sm(0.99, 1.12, y)] : y < 1.33 ? [I.spine, 0, I.chest, 0.5 * sm(1.22, 1.4, y)] : [I.chest, 0, I.neck, 0.4 * sm(1.52, 1.6, y)]);
+    {
+      const prof = [[1.0, 0.152], [1.06, 0.15], [1.13, 0.155], [1.22, 0.168], [1.3, 0.182], [1.4, 0.19], [1.47, 0.188], [1.52, 0.16], [1.56, 0.07]].map(([y, r]) => new T.Vector2(r * g * (y > 1.25 ? sh : 1), y));
+      const lg = new T.LatheGeometry(prof, 20); const p = lg.attributes.position;
+      for (let i = 0; i < p.count; i++) { p.setX(i, p.getX(i) * 0.66); }   // chest depth vs width (lathe: x/z radial)
+      lg.computeVertexNormals(); B.add(lg, torsoW);
+      // shoulders: rounded deltoids under the sleeves
+      B.add(sphGeo(P.uArmL.clone().add(v(0, 0.0, 0.015)), 0.066 * sh, 1, 0.95, 1.05), rigid(I.uArmL));
+      B.add(sphGeo(P.uArmR.clone().add(v(0, 0.0, -0.015)), 0.066 * sh, 1, 0.95, 1.05), rigid(I.uArmR));
+      // short polo sleeves
+      for (const s of ["L", "R"]) { const a = P["uArm" + s], b = P["fArm" + s]; B.add(segGeo(a, a.clone().lerp(b, 0.45), 0.064, 0.058, 12), along(a, b, I["uArm" + s], I["fArm" + s])); }
+      // collar
+      const col = new T.TorusGeometry(0.068, 0.014, 6, 16); col.rotateX(Math.PI / 2); col.scale(0.85, 1, 1.1); col.translate(0.0, 1.555, 0); B.add(col, rigid(I.chest));
+    }
+    // --- belt & trousers
+    M("belt"); { const bt = new T.CylinderGeometry(0.157 * g, 0.157 * g, 0.045, 20, 1, true); bt.scale(0.68, 1, 1); bt.translate(0, 0.995, 0); bt.computeVertexNormals(); B.add(bt, rigid(I.hips)); }
+    M("pants");
+    {
+      const prof = [[0.83, 0.12], [0.88, 0.165], [0.93, 0.168], [0.98, 0.158], [1.0, 0.155]].map(([y, r]) => new T.Vector2(r * g, y));
+      const lg = new T.LatheGeometry(prof, 20); const p = lg.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * 0.7); lg.computeVertexNormals();
+      B.add(lg, (x, y, z) => { const side = z < 0 ? "L" : "R", w = 0.6 * sm(0.93, 0.83, y) * sm(0.02, 0.09, Math.abs(z)); return [I.hips, 0, I["thigh" + side], w]; });
+      for (const s of ["L", "R"]) {
+        const a = P["thigh" + s].clone().add(v(0, 0.02, 0)), k = P["shin" + s], f = P["foot" + s];
+        B.add(segGeo(a, k, 0.092 * g, 0.064 * g, 14, 0.95), along(a, k, I["thigh" + s], I["shin" + s]));
+        B.add(sphGeo(k, 0.064 * g, 1, 1, 1, 12, 8), (x, y) => [I["thigh" + s], 0, I["shin" + s], 0.5]);
+        B.add(segGeo(k, f.clone().add(v(0, 0.035, 0)), 0.062 * g, 0.054, 14, 0.95), along(k, f, I["shin" + s], I["foot" + s], 0.85));
+      }
+    }
+    // --- skin: neck, arms
+    M("skin");
+    B.add(segGeo(P.neck.clone().add(v(0, -0.04, 0)), P.head.clone().add(v(0, 0.02, 0)), 0.05, 0.047, 12), (x, y) => [I.neck, 0, I.head, 0.5 * sm(1.6, 1.68, y)]);
+    for (const s of ["L", "R"]) {
+      const a = P["uArm" + s], e = P["fArm" + s], h = P["hand" + s];
+      B.add(segGeo(a.clone().lerp(e, 0.35), e, 0.05, 0.044, 12), along(a, e, I["uArm" + s], I["fArm" + s]));
+      B.add(sphGeo(e, 0.044, 1, 1, 1, 10, 8), () => [I["uArm" + s], 0, I["fArm" + s], 0.5]);
+      B.add(segGeo(e, h.clone().add(v(0, 0.01, 0)), 0.043, 0.03, 12), along(e, h, I["fArm" + s], I["hand" + s], 0.8));
+    }
+    // --- hands (lead hand gloved): palm, wrapped fingers, thumb — in a gripping shape
+    for (const s of ["L", "R"]) {
+      M(s === "L" ? "glove" : "skin");
+      const h = P["hand" + s], zs = s === "L" ? -1 : 1;
+      B.add(boxGeo(h.clone().add(v(0, -0.045, 0)), 0.03, 0.08, 0.072), rigid(I["hand" + s]));
+      const fing = new T.TorusGeometry(0.026, 0.0135, 6, 10, Math.PI * 1.25); fing.rotateY(Math.PI / 2); fing.rotateX(-0.2); fing.scale(1, 1.25, 1);
+      fing.translate(h.x + 0.018, h.y - 0.085, h.z); B.add(fing, rigid(I["hand" + s]));
+      B.add(segGeo(h.clone().add(v(0.012, -0.02, -zs * 0.03)), h.clone().add(v(0.03, -0.07, -zs * 0.018)), 0.012, 0.01, 8), rigid(I["hand" + s]));
+    }
+    // --- shoes
+    for (const s of ["L", "R"]) {
+      const f = P["foot" + s];
+      M("shoe"); const shoe = new T.SphereGeometry(1, 16, 10); shoe.scale(0.155, 0.055, 0.058); shoe.translate(f.x + 0.07, f.y - 0.03, f.z);
+      const sp = shoe.attributes.position; for (let i = 0; i < sp.count; i++) if (sp.getY(i) < f.y - 0.045) sp.setY(i, f.y - 0.045); shoe.computeVertexNormals();
+      B.add(shoe, rigid(I["foot" + s]));
+      M("sole"); B.add(boxGeo(v(f.x + 0.07, f.y - 0.067, f.z), 0.29, 0.016, 0.1), rigid(I["foot" + s]));
+    }
+    // --- head: skull, jaw, nose, ears, eyes, lips
+    const hc = P.head.clone().add(v(0.0, 0.1, 0));
+    M("skin");
+    B.add(sphGeo(hc, 0.098, 0.98, 1.1, 0.88, 18, 14), rigid(I.head));
+    B.add(sphGeo(hc.clone().add(v(0.035, -0.07, 0)), 0.062, 0.95, 0.75, 0.95), rigid(I.head));    // jaw
+    { const n = new T.ConeGeometry(0.016, 0.04, 8); n.rotateZ(-Math.PI / 2 - 0.35); n.translate(hc.x + 0.105, hc.y - 0.015, hc.z); B.add(n, rigid(I.head)); }
+    for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(-0.005, -0.005, zs * 0.088)), 0.022, 0.6, 1.2, 0.5), rigid(I.head));
+    M("eye"); for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.085, 0.015, zs * 0.034)), 0.011, 0.7, 0.8, 1), rigid(I.head));
+    M("lip"); B.add(sphGeo(hc.clone().add(v(0.088, -0.055, 0)), 0.018, 0.5, 0.35, 1.4), rigid(I.head));
+    // hair
+    M("hair");
+    const hs = look.hairStyle || "short";
+    if (hs !== "bald") {
+      const cap = new T.SphereGeometry(0.104, 18, 12, 0, Math.PI * 2, 0, hs === "buzz" ? 1.25 : 1.45); cap.scale(1, 1.08, 0.92);
+      cap.rotateZ(0.2); cap.translate(hc.x - 0.01, hc.y + 0.005, hc.z); B.add(cap, rigid(I.head));
+      if (hs === "shaggy" || hs === "curly") for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2; B.add(sphGeo(hc.clone().add(v(-0.03 + Math.cos(a) * 0.075, 0.06 + (hs === "shaggy" ? -0.04 : 0.01), Math.sin(a) * 0.08)), hs === "shaggy" ? 0.04 : 0.034, 1, 0.8, 1, 8, 6), rigid(I.head)); }
+      if (hs === "shaggy") B.add(sphGeo(hc.clone().add(v(-0.07, -0.03, 0)), 0.07, 0.7, 1.1, 1.1), rigid(I.head));   // over the collar
+    }
+    // headwear
+    M("hat");
+    if (look.hat === "cap") {
+      const cap = new T.SphereGeometry(0.108, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2); cap.scale(1.02, 0.9, 0.96); cap.translate(hc.x - 0.005, hc.y + 0.03, hc.z); B.add(cap, rigid(I.head));
+      const brim = new T.CylinderGeometry(0.075, 0.075, 0.01, 18, 1, false, 0, Math.PI); brim.scale(1.15, 1, 1.25); brim.rotateY(Math.PI / 2); brim.rotateZ(-0.12); brim.translate(hc.x + 0.085, hc.y + 0.035, hc.z); B.add(brim, rigid(I.head));
+    } else if (look.hat === "visor") {
+      const band = new T.TorusGeometry(0.1, 0.012, 6, 22); band.rotateX(Math.PI / 2); band.scale(1, 1, 0.92); band.translate(hc.x - 0.005, hc.y + 0.04, hc.z); B.add(band, rigid(I.head));
+      const brim = new T.CylinderGeometry(0.075, 0.075, 0.008, 18, 1, false, 0, Math.PI); brim.scale(1.1, 1, 1.25); brim.rotateY(Math.PI / 2); brim.rotateZ(-0.15); brim.translate(hc.x + 0.085, hc.y + 0.035, hc.z); B.add(brim, rigid(I.head));
+    }
+    const geo = B.build();
+    // bones
+    const bones = {}; const list = BONES.map((n) => (bones[n] = new T.Bone()));
+    BONES.forEach((n) => { bones[n].name = n; const p = parent[n]; if (p) { bones[n].position.copy(P[n].clone().sub(P[p])); bones[p].add(bones[n]); } else bones[n].position.copy(P[n]); });
+    const mats = MATS(); const matArr = MAT_ORDER.map((k) => mats[k]);
+    const mesh = new T.SkinnedMesh(geo, matArr);
+    mesh.add(bones.hips); mesh.bind(new T.Skeleton(list));
+    mesh.castShadow = true; mesh.frustumCulled = false;
+    // rest directions (bone local == rest world, no rotations in the bind pose)
+    const rest = {}; for (const n of BONES) { const kid = bones[n].children.find((c) => c.isBone); rest[n] = kid ? kid.position.clone().normalize() : v(0, 1, 0); }
+    return { mesh, bones, mats, rest, P };
+  }
+
+  // ---------------------------------------------------------------------------
+  // IK & orientation helpers (all in the body group's space)
+  const _m1 = new T.Matrix4(), _m2 = new T.Matrix4(), _q = new T.Quaternion(), _q2 = new T.Quaternion();
+  /** World rotation that maps local axis a0 (with reference r0) onto world axis a1 (with reference r1). */
+  function basisRot(a0, r0, a1, r1, out) {
+    const x0 = a0.clone().normalize(), z0 = x0.clone().cross(r0).normalize(), y0 = z0.clone().cross(x0);
+    const x1 = a1.clone().normalize(); let z1 = x1.clone().cross(r1); if (z1.lengthSq() < 1e-8) z1 = x1.clone().cross(v(0, 0, 1)); z1.normalize(); const y1 = z1.clone().cross(x1);
+    _m1.makeBasis(x0, y0, z0); _m2.makeBasis(x1, y1, z1);
+    return out.setFromRotationMatrix(_m2.multiply(_m1.transpose()));
+  }
+  function setWorldQuat(bone, qWorld) {
+    bone.parent.getWorldQuaternion(_q2);
+    bone.quaternion.copy(_q2.invert().multiply(qWorld));
+    bone.updateMatrixWorld(true);
+  }
+  function wpos(o) { return o.getWorldPosition(new T.Vector3()); }
+  /** Two-bone IK: root bone, its child and grandchild end positions. Returns the reached end point. */
+  function twoBone(rootB, midB, endB, target, pole, refAxis) {
+    const A = wpos(rootB), la = A.distanceTo(wpos(midB)), lb = wpos(midB).distanceTo(wpos(endB));
+    let d = target.clone().sub(A); const dl = Math.min(d.length(), la + lb - 1e-4); d.normalize();
+    const Tt = A.clone().addScaledVector(d, dl);
+    const cosA = cl((la * la + dl * dl - lb * lb) / (2 * la * dl), -1, 1), sinA = Math.sqrt(1 - cosA * cosA);
+    let pv = pole.clone().sub(A); pv.addScaledVector(d, -pv.dot(d)); if (pv.lengthSq() < 1e-8) pv = v(1, 0, 0).addScaledVector(d, -d.x); pv.normalize();
+    const E = A.clone().addScaledVector(d, cosA * la).addScaledVector(pv, sinA * la);
+    const rRoot = rootB.userData.rest, rMid = midB.userData.rest;
+    setWorldQuat(rootB, basisRot(rRoot, refAxis, E.clone().sub(A), pv, new T.Quaternion()));
+    setWorldQuat(midB, basisRot(rMid, refAxis, Tt.clone().sub(E), pv, new T.Quaternion()));
+    return Tt;
+  }
+
+  // ---------------------------------------------------------------------------
   const Golfer = {
     STYLES, STYLE_KEYS,
-    style: STYLES.scott,
-    look: { gender: "m", skin: "#c4916c", shirt: "#eef1f4", pants: "#27303f", hat: "cap", hatColor: "#23402f", shoes: "#f4f4f4", hair: "#2a1d14" },
+    style: STYLES.scott, styleKey: "scott",
+    look: { ...STYLES.scott.look },
+    brand: "titleist",
+    shot: { type: "normal", lie: "tee" },
 
     create(scene) {
-      const root = new T.Group();          // placed at the ball; mirrored for left-handers
-      const body = new T.Group();          // the run-up moves this
+      this.scene = scene;
+      const root = new T.Group();      // at the golfer's stance; mirrored for left-handers
+      const body = new T.Group();      // the run-up moves this
       root.add(body);
-      // legs: hip joint -> thigh -> knee joint -> shin; shoes stay planted on the ground
-      this.legs = [];
-      for (const s of [-1, 1]) {   // s = -1 lead (target) side, +1 trail side
-        const hipJ = new T.Group(); hipJ.position.set(HIP.x, HIP.y - 0.02, s * 0.11); body.add(hipJ);
-        const kneeRel = v(0.15, -0.42, s * 0.06), ankleRel = v(-0.07, -0.44, s * 0.02);
-        hipJ.add(limb(v(0, 0, 0), kneeRel, 0.085, 0.07, MAT.pants), ball(kneeRel, 0.068, MAT.pants));
-        const kneeJ = new T.Group(); kneeJ.position.copy(kneeRel); hipJ.add(kneeJ);
-        kneeJ.add(limb(v(0, 0, 0), ankleRel, 0.065, 0.05, MAT.pants));
-        const shoe = new T.Mesh(new T.BoxGeometry(0.3, 0.08, 0.11), MAT.shoe);
-        shoe.position.set(0.02, 0.04, s * 0.2); shoe.castShadow = true; body.add(shoe);
-        this.legs.push({ s, hipJ, kneeJ, shoe });
-      }
-      // pelvis / upper body (tilted, then twisted about the spine)
-      const pelvis = new T.Group(); pelvis.position.copy(HIP); body.add(pelvis);
-      this.pelvisMesh = ball(v(0, 0, 0), 0.17, MAT.pants, 0.85, 0.7, 1.15); pelvis.add(this.pelvisMesh);
-      const belt = new T.Mesh(new T.CylinderGeometry(0.15, 0.15, 0.05, 16), MAT.belt); belt.scale.set(0.85, 1, 1.15); belt.position.y = 0.08; pelvis.add(belt);
-      const tilt = new T.Group(); tilt.position.copy(HIP); tilt.rotation.z = -TILT; body.add(tilt);
-      const twist = new T.Group(); tilt.add(twist);
-      const torso = new T.Mesh(new T.CapsuleGeometry(0.16, 0.3, 6, 14), MAT.shirt);
-      torso.position.y = 0.27; torso.scale.set(0.82, 1, 1.18); torso.castShadow = true; twist.add(torso);
-      this.torso = torso;
-      // head (kept steady, looking at the ball until after impact)
-      const headG = new T.Group();
-      headG.position.copy(CHEST).addScaledVector(SPINE, 0.14).add(v(0.05, 0.06, 0));
-      headG.add(limb(v(-0.05, -0.12, 0), v(0, 0, 0), 0.05, 0.05, MAT.skin));
-      headG.add(ball(v(0.02, 0.06, 0), 0.105, MAT.skin, 1, 1.12, 0.95));
-      const hair = new T.Mesh(new T.SphereGeometry(0.11, 14, 10, 0, Math.PI * 2, 0, Math.PI / 1.7), MAT.hair);
-      hair.position.set(0.0, 0.075, 0); headG.add(hair);
-      const pony = ball(v(-0.12, 0.05, 0), 0.05, MAT.hair, 1.6, 0.8, 0.8); headG.add(pony);
-      const cap = new T.Mesh(new T.SphereGeometry(0.112, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), MAT.cap);
-      cap.position.set(0.02, 0.09, 0); cap.castShadow = true; headG.add(cap);
-      const brim = new T.Mesh(new T.CylinderGeometry(0.08, 0.08, 0.012, 16, 1, false, -Math.PI / 2, Math.PI), MAT.cap);
-      brim.position.set(0.09, 0.09, 0); brim.scale.set(1.2, 1, 1.4); headG.add(brim);
-      const visor = new T.Mesh(new T.TorusGeometry(0.1, 0.014, 6, 20), MAT.cap); visor.rotation.x = Math.PI / 2; visor.position.set(0.02, 0.1, 0); headG.add(visor);
-      headG.rotation.z = -0.55;
-      body.add(headG);
-      Object.assign(this, { hairMesh: hair, pony, capMesh: cap, brim, visor });
-
-      // arms + club group, pivoting at the chest
-      const arms = new T.Group(); arms.position.copy(CHEST); body.add(arms);
-      const club = new T.Group(); arms.add(club);
-
-      Object.assign(this, { root, body, pelvis, tilt, twist, arms, club, headG, pose: this.zeroPose(), follow: null });
+      const club = new T.Group(); body.add(club);
+      Object.assign(this, { root, body, club, pose: this.zeroPose(), follow: null, routine: null, reaction: null });
       scene.add(root);
-      this.root.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-      this.setLook(this.look);
+      this.rebuildBody();
       return this;
     },
 
-    zeroPose() { return { stand: 0, alpha: 0, hinge: 0, turn: 0, hip: 0, shift: 0, lead: 0, trail: 0, heel: 0, lheel: 0, drop: 0, run: 0, head: 0, roll: 0, hop: 0, stride: 0, twirl: 0, step: 0 }; },
-
-    /** Appearance: gender ("m"/"f"), skin, shirt, pants, hat ("cap"/"visor"/"none"), hatColor, shoes, hair colors. */
-    setLook(look) {
-      this.look = { ...this.look, ...look };
-      const L = this.look;
-      MAT.skin.color.set(L.skin); MAT.shirt.color.set(L.shirt); MAT.pants.color.set(L.pants);
-      MAT.cap.color.set(L.hatColor); MAT.shoe.color.set(L.shoes); MAT.hair.color.set(L.hair);
-      if (!this.root) return;
-      const f = L.gender === "f";
-      this.torso.scale.set(f ? 0.78 : 0.82, f ? 0.95 : 1, f ? 1.05 : 1.18);
-      this.pelvisMesh.scale.set(f ? 0.9 : 0.85, 0.7, f ? 1.22 : 1.15);
-      this.body.scale.setScalar(f ? 0.95 : 1);
-      this.pony.visible = f;
-      this.capMesh.visible = this.brim.visible = L.hat === "cap";
-      this.visor.visible = L.hat === "visor";
-      if (L.hat === "visor") this.brim.visible = true;
-      this.hairMesh.visible = L.hat !== "cap" || f;
+    rebuildBody() {
+      if (this.mesh) { this.body.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.forEach((m) => m.dispose()); }
+      const R = buildBody(this.style.build || { h: 1, sh: 1, girth: 1 }, this.look);
+      this.mesh = R.mesh; this.bones = R.bones; this.mats = R.mats; this.restP = R.P;
+      for (const n of BONES) this.bones[n].userData.rest = R.rest[n];
+      this.body.add(this.mesh);
+      this.mesh.scale.setScalar((this.style.build && this.style.build.h) || 1);
+      this.applyMaterials();
+      this.setMirror();
+      if (this.clubSpec) this.configure(this.clubSpec); else this.applyPose();
     },
 
-    brand: "titleist",
-    /** Club brand: looks only, no performance difference. */
-    setBrand(key) { this.brand = Golf.ClubModels.BRANDS[key] ? key : "titleist"; },
+    zeroPose() { return { alpha: 0, hinge: 0, turn: 0, hip: 0, shift: 0, lead: 0, trail: 0, heel: 0, lheel: 0, drop: 0, run: 0, head: 0, roll: 0, hop: 0, stride: 0, twirl: 0, step: 0, stand: 0, bend: 0, waggle: 0, look: 0, slump: 0, fist: 0, carry: 0 }; },
 
-    setStyle(key) {
-      this.style = STYLES[key] || STYLES.scott;
-      const lefty = this.style.hand < 0;
-      this.root.scale.set(lefty ? -1 : 1, 1, 1);          // mirror: stand on the other side of the ball, same target
-      for (const m of Object.values(MAT)) m.side = lefty ? T.DoubleSide : T.FrontSide;
-      this.applyPose();
+    applyMaterials() {
+      const L = this.look, M = this.mats; if (!M) return;
+      M.skin.color.set(L.skin); M.shirt.color.set(L.shirt); M.pants.color.set(L.pants); M.hat.color.set(L.hatColor || "#222");
+      M.shoe.color.set(L.shoes); M.hair.color.set(L.hair); M.belt.color.set(L.belt || (this.styleKey === "bubba" ? "#c8202a" : "#1a1a1a"));
+      const lipC = new T.Color(L.skin).multiplyScalar(0.78); M.lip.color.copy(lipC);
+    },
+
+    /** Appearance on top of the player's own look (colours, headwear, hair). */
+    setLook(look) {
+      const hatChanged = look && ((look.hat && look.hat !== this.look.hat) || (look.hairStyle && look.hairStyle !== this.look.hairStyle));
+      this.look = { ...this.look, ...(look || {}) };
+      if (hatChanged && this.mesh) this.rebuildBody(); else this.applyMaterials();
+    },
+
+    setStyle(key, lookOverride) {
+      const st = STYLES[key] || STYLES.scott;
+      this.styleKey = STYLE_KEYS.find((k) => STYLES[k] === st) || "scott";
+      this.style = st;
+      this.look = { ...st.look, ...(lookOverride || {}) };
+      if (this.root) this.rebuildBody();
     },
     get lefty() { return this.style.hand < 0; },
+    setMirror() { if (this.root) this.root.scale.set(this.style.hand < 0 ? -1 : 1, 1, 1); },
 
-    /** Rebuild arms and club for a club (length/head shape change the address). */
+    setBrand(key) { this.brand = Golf.ClubModels.BRANDS[key] ? key : "titleist"; },
+
+    /** What kind of shot is being played (changes the set-up and the motion, not the ball). */
+    setShot(type, lie) {
+      const ch = type !== this.shot.type || lie !== this.shot.lie;
+      this.shot = { type: type || "normal", lie: lie || "fairway" };
+      if (ch && this.clubSpec) this.configure(this.clubSpec);
+    },
+
+    /** Set up to a club: stance, posture and club length change the address. */
     configure(clubSpec) {
-      const arms = this.arms, club = this.club;
-      [...arms.children].forEach((c) => { if (c !== club) { arms.remove(c); c.geometry && c.geometry.dispose(); } });
+      this.clubSpec = clubSpec;
+      const club = this.club;
       [...club.children].forEach((c) => { club.remove(c); c.traverse((o) => o.geometry && o.geometry.dispose()); });
       const type = clubSpec.type, putter = type === "putter";
-      const L = { wood: clubSpec.id === "D" ? 1.18 : 1.1, hybrid: 1.04, iron: 1.0 - (clubSpec.loft - 21) * 0.0016, wedge: 0.95, putter: 0.93 }[type];
-      const H = putter ? v(0.12, -0.66, 0) : v(0.17, -0.58, 0);
-      const handsAbs = CHEST.clone().add(H);
+      const SU = (this.setup = setupFor(clubSpec, this.shot.type, this.shot.lie, this.style));
+      const L = { wood: clubSpec.id === "D" ? 1.18 : 1.1, hybrid: 1.04, iron: 1.0 - (clubSpec.loft - 21) * 0.0016, wedge: 0.95, putter: 0.93 }[type] * (SU.chip ? 0.97 : 1);
+      // address, measured on the real skeleton: posture from the set-up, the lead arm hanging nearly straight
+      this.tilt0 = SU.tilt;
+      const sc = (this.style.build && this.style.build.h) || 1;
+      this.hipBase = v(-0.07, 0.95 * sc, 0);
+      const saved = this.pose; this.pose = this.zeroPose();
+      const mir = this.root.scale.x; this.root.scale.x = 1; this.poseTrunk();
+      const toBody = (o) => this.body.worldToLocal(wpos(o));
+      const shL = toBody(this.bones.uArmL), shR = toBody(this.bones.uArmR), mid = shL.clone().lerp(shR, 0.5);
+      const armLen = wpos(this.bones.uArmL).distanceTo(wpos(this.bones.fArmL)) + wpos(this.bones.fArmL).distanceTo(wpos(this.bones.handL));
+      this.root.scale.x = mir; this.root.updateMatrixWorld(true); this.pose = saved;
+      const reach = armLen * (putter ? 0.93 : 0.975);
+      const hx = mid.x + (putter ? 0.08 : 0.13) * sc - (SU.press || 0) * 0.02, hz = -0.03 - (SU.press || 0) * 0.08 - (putter ? 0 : 0.02);
+      const dx = hx - shL.x, dz = hz - shL.z, hy = shL.y - Math.sqrt(Math.max(0.01, reach * reach - dx * dx - dz * dz));
+      const handsAbs = v(hx, hy, hz).addScaledVector(v(0, 0, 0), 0);
+      const chest = mid.clone(), H = handsAbs.clone().sub(chest);
+      this.addrMid = mid.clone();
       const drop = handsAbs.y - 0.025;
       const horiz = Math.sqrt(Math.max(0.01, L * L - drop * drop));
-      const ballLocal = v(handsAbs.x + horiz, 0.025, 0);
+      const ballLocal = v(handsAbs.x + horiz, 0.025, handsAbs.z + (SU.press ? 0.06 : 0.03));
       const s = ballLocal.clone().sub(handsAbs).normalize();
       const n = s.clone().cross(v(0, 0, 1)).normalize();
-      this.n = n; this.s = s; this.ballLocal = ballLocal; this.putter = putter; this.clubType = type;
-
-      // arms (shoulders -> hands); the lead arm stays straight, the trail arm folds a little
-      const Ls = v(-0.02, 0.03, -0.19), Rs = v(-0.02, 0.03, 0.19);
-      arms.add(ball(Ls, 0.075, MAT.shirt), ball(Rs, 0.075, MAT.shirt));
-      arms.add(limb(Ls, Rs, 0.07, 0.07, MAT.shirt));
-      const hand = H.clone();
-      const elbowL = Ls.clone().lerp(hand, 0.5).add(v(0.0, 0, -0.02)), elbowR = Rs.clone().lerp(hand, 0.5).add(v(0.02, -0.02, 0.03));
-      arms.add(limb(Ls, elbowL, 0.055, 0.05, MAT.shirt), limb(elbowL, hand, 0.045, 0.035, MAT.skin));
-      arms.add(limb(Rs, elbowR, 0.055, 0.05, MAT.shirt), limb(elbowR, hand.clone().add(v(0.02, -0.03, 0)), 0.045, 0.035, MAT.skin));
-      arms.add(ball(hand, 0.05, MAT.glove, 1, 1.3, 1));
-      // club in the hands
-      club.position.copy(hand);
+      Object.assign(this, { n, s, ballLocal, putter, clubType: type, H0: H, chest0: chest, clubLen: L });
+      // feet: stance width, ball position (forward = toward the target), open stance for flops/bunkers
+      const w = SU.stance * sc, bz = SU.ballZ;
+      const fx = 0.05 * sc - (SU.chip ? 0.03 : 0);
+      this.feet = {
+        L: { x: fx - SU.open * 0.08, z: -w - bz, flare: -0.45 - SU.open * 0.5 },
+        R: { x: fx, z: w - bz, flare: -0.15 },
+      };
+      if (SU.dig) this.feet.L.y = this.feet.R.y = -SU.dig;
+      // club
       const tip = s.clone().multiplyScalar(L);
-      Golf.ClubModels.build(club, clubSpec, s, tip, this.brand);   // cosmetic only
-      club.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      Golf.ClubModels.build(club, clubSpec, s, tip, this.brand);
+      club.traverse((o) => { if (o.isMesh) { o.castShadow = true; } });
       this.applyPose();
     },
 
     /** Place the golfer addressing a ball (game coords) toward aim (radians). Left-handers stand on the other side. */
     place(ballG, aim) {
-      const fx = Math.cos(-aim), fz = -Math.sin(-aim);    // local +X in world (three)
+      const fx = Math.cos(-aim), fz = -Math.sin(-aim);
       this.root.rotation.set(0, -aim, 0);
-      const side = this.style.hand < 0 ? -1 : 1;  // a mirrored (left-handed) rig has the ball on its other side
+      const side = this.style.hand < 0 ? -1 : 1;
       this.root.position.set(ballG.x - fx * this.ballLocal.x * side, ballG.z - 0.02, ballG.y - fz * this.ballLocal.x * side);
+      if (!this.follow && !this.routine) this.startRoutine();
     },
 
-    /** Swing input -> pose. back 0..1.08, fwd 0..1 */
+    // -------------------------------------------------------------------------
+    // swing model -> parameters
     drive(back, fwd, phase) {
-      const S = this.style, P = this.pose;
-      if (this.putter) {
-        const a = (0.32 + back * 0.5) * back;
-        if (phase === "back") P.alpha = a; else if (phase === "forward") P.alpha = a * (1 - fwd); else P.alpha *= 0.85;
-        for (const k of ["hinge", "hip", "shift", "lead", "trail", "heel", "lheel", "drop", "run", "head", "roll", "stride", "twirl", "step"]) P[k] = 0;
-        P.turn = P.alpha * 0.15;
+      const S = this.style, P = this.pose, SU = this.setup || {};
+      this.routine = null; this.reaction = null; this._driving = performance.now();
+      if (this.putter) {   // pendulum: shoulders rock, wrists quiet, head still
+        const a = (0.3 + back * 0.5) * back;
+        if (phase === "back") P.alpha = a; else if (phase === "forward") P.alpha = a * (1 - Math.pow(fwd, 1.15)); else P.alpha *= 0.85;
+        for (const k of ["hinge", "hip", "shift", "lead", "trail", "heel", "lheel", "drop", "run", "head", "roll", "stride", "twirl", "step", "stand", "bend", "waggle", "look", "slump", "fist", "carry"]) P[k] = 0;
+        P.turn = P.alpha * 0.32;          // the rock comes from the shoulders
         this.applyPose(); return;
       }
-      const sc = U.clamp(back, 0, 1.08);
-      const aTop = S.top * Math.pow(sc, 0.85);
-      const hTop = S.hinge * U.smooth(0.15, 0.85, sc);
-      const coilTop = aTop * S.coil, hipTop = aTop * S.hips;
-      P.twirl = 0; P.step = 0;
+      const sc = cl(back, 0, 1.08);
+      const topMax = S.top * SU.maxTop, hingeMax = S.hinge * SU.maxHinge;
+      const aTop = topMax * Math.pow(sc, 0.85);
+      // wrist set timing: late-setters (Bubba, Phil, Scott) keep the triangle long before setting
+      const set0 = lerp(0.1, 0.45, S.setLate), set1 = lerp(0.7, 0.98, S.setLate);
+      const hTop = hingeMax * sm(set0, set1, sc);
+      const coilTop = aTop * S.coil * (SU.chip ? 0.6 : 1), hipTop = aTop * S.hips * (SU.chip ? 0.2 : SU.punch ? 0.7 : 1);
+      const foot = S.feet * (SU.chip ? 0.2 : SU.maxTop < 0.7 ? 0.5 : 1);
+      P.twirl = 0; P.step = 0; P.waggle = 0; P.look = 0; P.slump = 0; P.fist = 0; P.carry = 0;
       if (phase === "back") {
-        if (S.run) {
-          // run-up: club goes straight to the top while he backs away from the ball to start his run
-          P.alpha = S.top * U.smooth(0, 0.35, sc); P.hinge = S.hinge * U.smooth(0, 0.35, sc);
+        if (S.run && !SU.chip && SU.maxTop >= 0.9) {
+          P.alpha = S.top * sm(0, 0.35, sc); P.hinge = S.hinge * sm(0, 0.35, sc);
           P.turn = P.alpha * S.coil; P.hip = P.alpha * S.hips * 0.6;
-          P.run = S.run * U.smooth(0.1, 1, sc); P.stride = P.run * 2.2;   // backing up: shuffle steps
-          P.shift = 0; P.lead = 0.15; P.trail = 0; P.heel = 0; P.lheel = 0; P.drop = 0; P.roll = 0; P.head = 0.25; P.hop = 0;
+          P.run = S.run * sm(0.1, 1, sc); P.stride = P.run * 2.2;
+          P.shift = 0; P.lead = 0.15; P.trail = 0; P.heel = 0; P.lheel = 0; P.drop = 0; P.roll = 0; P.head = 0.25; P.hop = 0; P.stand = 0.25; P.bend = 0;
         } else {
           P.alpha = aTop; P.hinge = hTop; P.turn = coilTop; P.hip = hipTop;
-          P.shift = -0.25 * sc;
-          P.lead = 0.35 * sc * S.feet;
-          P.trail = 0.05 * sc;
-          P.lheel = S.leadHeel * U.smooth(0.4, 1, sc);   // Phil / Bubba: lead heel comes off the ground
-          P.heel = 0; P.drop = 0; P.roll = S.roll * U.smooth(0.3, 1, sc);
+          P.shift = -0.25 * sc * (1 - SU.press) + SU.press;   // weight loads the trail side (chips stay forward)
+          P.lead = 0.35 * sc * foot; P.trail = 0.05 * sc;
+          P.lheel = S.leadHeel * sm(0.4, 1, sc) * (SU.maxTop < 0.9 ? 0 : 1);
+          P.heel = 0; P.drop = 0; P.roll = (S.roll + SU.roll) * sm(0.3, 1, sc);
+          P.bend = S.bend * sm(0.3, 1, sc); P.stand = 0;
           P.run = 0; P.stride = 0; P.head = 0; P.hop = 0;
         }
       } else if (phase === "forward") {
-        if (S.run) {
-          // the run: crossover shuffle steps toward the ball with the club up, then the swing at the end
-          const k = U.smooth(0, 0.78, fwd), sw = U.smooth(0.72, 1, fwd);
+        if (S.run && !SU.chip && SU.maxTop >= 0.9) {
+          const k = sm(0, 0.78, fwd), sw = sm(0.72, 1, fwd);
           P.run = S.run * (1 - k); P.stride = S.run * 2.2 + (1 - P.run / S.run) * 9;
           P.hop = 0.12 * Math.abs(Math.sin(P.stride * Math.PI)) * (1 - sw);
           P.alpha = S.top * (1 - sw); P.hinge = S.hinge * (1 - Math.pow(sw, 2.5));
-          P.turn = S.top * S.coil * (1 - sw) - 0.3 * sw; P.hip = S.top * S.hips * 0.6 * (1 - sw) - 0.8 * sw;
-          P.shift = 0.6 * sw; P.lead = -0.1 * sw; P.trail = 0.35 * sw; P.heel = 0; P.lheel = 0; P.drop = 0; P.roll = 0; P.head = 0.25 * (1 - sw);
+          P.turn = S.top * S.coil * (1 - sw) - 0.3 * sw; P.hip = S.top * S.hips * 0.6 * (1 - sw) - 0.85 * sw;
+          P.shift = 0.6 * sw; P.lead = -0.1 * sw; P.trail = 0.35 * sw; P.heel = 0; P.lheel = 0; P.drop = 0; P.roll = 0; P.head = 0.25 * (1 - sw); P.stand = 0.25 * (1 - sw); P.bend = -0.15 * sw;
         } else {
-          const hf = U.smooth(0, 0.55, fwd);
-          P.hip = hipTop * (1 - hf) - S.postHip * U.smooth(0.25, 1, fwd);
-          P.turn = coilTop * (1 - U.smooth(0.1, 0.95, fwd)) - 0.25 * U.smooth(0.7, 1, fwd);
-          P.alpha = aTop * (1 - fwd);
-          P.hinge = hTop * (1 - Math.pow(fwd, S.lag || 2.5));   // holding the lag
-          P.shift = -0.25 * sc * (1 - hf) + 0.6 * U.smooth(0.2, 1, fwd);
-          P.lead = 0.35 * sc * S.feet * (1 - U.smooth(0, 0.5, fwd)) - 0.1 * U.smooth(0.5, 1, fwd);
-          P.trail = 0.35 * U.smooth(0.3, 1, fwd);
-          P.lheel = S.leadHeel * (1 - U.smooth(0, 0.35, fwd));   // heel replants to start the downswing
-          P.heel = 0;
-          P.drop = S.drop * Math.sin(Math.PI * U.clamp(fwd * 1.1, 0, 1));   // Tiger's squat
-          P.roll = S.roll * (1 - U.smooth(0, 0.8, fwd));
+          // transition: hips lead, the arms and the hinge lag behind (holdTop delays the arms)
+          const ht = S.holdTop || 0, af = sm(ht, 1, fwd);
+          const hf = sm(0, 0.5, fwd);
+          P.hip = hipTop * (1 - hf) - S.postHip * (SU.chip ? 0.25 : SU.punch ? 0.7 : 1) * sm(0.2, 1, fwd);
+          P.turn = coilTop * (1 - sm(0.12, 0.95, fwd)) - 0.25 * sm(0.7, 1, fwd) * (SU.chip ? 0.3 : 1);
+          P.alpha = aTop * (1 - af);
+          P.hinge = hTop * (1 - Math.pow(af, S.lag || 2.5));
+          P.shift = lerp(-0.25 * sc * (1 - SU.press) + SU.press, 0.6, sm(0.15, 1, fwd));
+          P.lead = 0.35 * sc * foot * (1 - sm(0, 0.45, fwd)) - 0.12 * sm(0.5, 1, fwd);
+          P.trail = 0.35 * sm(0.3, 1, fwd) * (SU.chip ? 0.4 : 1);
+          P.lheel = S.leadHeel * (1 - sm(0, 0.3, fwd)) * (SU.maxTop < 0.9 ? 0 : 1);   // replant ("slam") the lead heel
+          P.heel = 0.15 * sm(0.7, 1, fwd) * (SU.chip ? 0 : 1);
+          P.drop = (S.drop + SU.dig) * Math.sin(Math.PI * cl(fwd * 1.1, 0, 1)) + SU.dig * sm(0.8, 1, fwd);
+          P.roll = (S.roll + SU.roll) * (1 - sm(0, 0.8, fwd)) + SU.roll * sm(0.8, 1, fwd);   // flops keep the face open
+          P.bend = lerp(S.bend, -0.22 * (SU.chip ? 0.3 : 1), sm(0.2, 1, fwd));          // trail side bend into impact
+          P.stand = -0.06 * Math.sin(Math.PI * fwd);   // increases forward bend in transition (Scott), then rises
           P.run = 0; P.stride = 0; P.hop = 0; P.head = 0;
         }
       } else {
@@ -268,85 +505,177 @@
     },
 
     startFollow(power) {
-      const S = this.style;
-      this.follow = { t: 0, dur: this.putter ? 0.6 : 0.8 / (S.tempo || 1), hold: this.putter ? 0.3 : S.hold, power: this.putter ? U.clamp(power, 0.2, 1) : Math.max(0.4, power) };
+      const S = this.style, SU = this.setup || {};
+      this.routine = null;
+      this.follow = { t: 0, dur: this.putter ? 0.6 : (0.8 / (S.tempo || 1)) * (0.6 + 0.4 * SU.fin), hold: this.putter ? 0.5 : S.hold, power: this.putter ? cl(power, 0.2, 1) : Math.max(0.35, power) };
     },
+
+    /** Celebrations and frustration after the ball stops. kind: "great" | "good" | "bad" */
+    react(kind) { this.reaction = { kind, t: 0 }; },
+
+    startRoutine() { const r = this.style.routine; this.routine = r ? { t: 0, ...r } : null; },
 
     update(dt) {
-      if (!this.follow) return;
-      const f = this.follow, S = this.style, P = this.pose; f.t += dt;
-      const k = U.smooth(0, 1, f.t / f.dur);
-      if (this.putter) { P.alpha = -0.5 * f.power * k; P.hinge = 0; P.turn = -0.1 * k; P.head = 0.4 * U.smooth(0.5, 1, f.t / f.dur); }
-      else {
-        const pw = 0.55 + 0.45 * f.power;
-        P.alpha = -S.finA * k * pw;
-        P.hinge = -1.5 * U.smooth(0.25, 1, f.t / f.dur) * f.power;
-        P.turn = -0.25 - (S.finT - 0.25) * k * pw;
-        P.hip = -0.7 - 0.6 * k * pw;
-        P.shift = 0.6 + 0.4 * k;
-        P.lead = -0.1 - 0.05 * k;
-        P.trail = 0.35 + 0.35 * k;               // trail knee drives into the lead leg
-        P.heel = 0.9 * k * pw;                   // trail heel up, up on the toe
-        P.drop = 0; P.roll = 0; P.run = 0; P.hop = 0; P.stride = 0; P.lheel = 0;
-        P.head = 1.1 * U.smooth(0.15, 0.8, f.t / f.dur); // head comes up to watch the flight
-        P.stand = (S.stand ?? 0.5) * U.smooth(0.3, 1, f.t / f.dur);   // rises out of the posture into a tall finish
-        // signature finishes: Tiger's club twirl, Bubba/Gilmore stepping through
-        if (S.twirl) P.twirl = Math.PI * 4 * U.smooth(f.dur, f.dur + Math.max(0.4, f.hold), f.t);
-        if (S.walk) { P.step = S.walk * U.smooth(f.dur * 0.6, f.dur + 0.3, f.t); P.heel = Math.max(P.heel, 0.9 * P.step / S.walk); }
+      const P = this.pose, S = this.style, SU = this.setup || {};
+      if (this.follow) {
+        const f = this.follow; f.t += dt;
+        const k = sm(0, 1, f.t / f.dur), kk = f.t / f.dur;
+        if (this.putter) { P.alpha = -0.5 * f.power * k; P.hinge = 0; P.turn = -0.16 * f.power * k; P.head = 0.6 * sm(0.6, 1.4, kk); }
+        else {
+          const pw = (0.55 + 0.45 * f.power) * SU.fin;
+          const finA = S.finA * (SU.punch ? 0.45 : 1);
+          P.alpha = -finA * k * pw;
+          P.hinge = -1.5 * sm(0.25, 1, kk) * f.power * (SU.punch ? 0.2 : SU.chip ? 0 : 1) * (SU.roll > 0.4 ? 0.4 : 1);
+          P.turn = -0.25 - (S.finT - 0.25) * k * pw;
+          P.hip = -0.75 - 0.6 * k * pw;
+          P.shift = 0.6 + 0.4 * k * Math.min(1, pw + 0.2);
+          P.lead = -0.12 - 0.05 * k;
+          P.trail = 0.35 + 0.35 * k * pw;
+          P.heel = 0.95 * k * pw;
+          P.drop = SU.dig * (1 - k); P.run = 0; P.hop = 0; P.stride = 0; P.lheel = 0;
+          P.roll = SU.roll * (1 - 0.5 * k);
+          P.bend = lerp(-0.22, 0.05, k) * Math.min(1, pw);
+          P.head = (SU.chip ? 0.5 : 1.1) * sm(0.15, 0.8, kk);
+          P.stand = (S.stand ?? 0.5) * sm(0.3, 1, kk) * Math.min(1, pw + 0.15);
+          if (S.twirl && pw > 0.7) P.twirl = Math.PI * 4 * sm(f.dur, f.dur + Math.max(0.4, f.hold), f.t);
+          if (S.walk && pw > 0.7) { P.step = S.walk * sm(f.dur * 0.6, f.dur + 0.3, f.t); P.heel = Math.max(P.heel, 0.95 * P.step / S.walk); }
+        }
+        if (f.t >= f.dur + (f.hold || 0)) { f.t = f.dur + (f.hold || 0); f.done = true; }
+      }
+      // pre-shot routine: waggles and looks at the target, while the player hasn't started the swing
+      if (this.routine && !this.follow && (!this._driving || performance.now() - this._driving > 400)) {
+        const r = this.routine; r.t += dt;
+        const W = (r.waggles || 0) * 0.55, Lk = (r.looks || 0) * 0.9;
+        P.waggle = r.t < W ? Math.sin((r.t / 0.55) * Math.PI) * (this.putter ? 0.12 : 0.32) : 0;
+        P.look = r.t > W && r.t < W + Lk ? Math.sin(((r.t - W) % 0.9) / 0.9 * Math.PI) : 0;
+        P.hop = r.bounce && r.t < 1.2 ? Math.abs(Math.sin(r.t * 9)) * 0.03 : 0;
+        if (r.t > W + Lk + 0.2) { this.routine = null; P.waggle = P.look = P.hop = 0; }
+      }
+      if (this.reaction) {
+        const R = this.reaction; R.t += dt;
+        const k = sm(0, 0.5, R.t) * (1 - sm(2.2, 3, R.t));
+        if (R.kind === "bad") { P.slump = k; P.head = lerp(P.head, -0.2, k); }
+        else { P.carry = k; P.fist = R.kind === "great" ? k : 0; }
+        if (R.t > 3) this.reaction = null;
       }
       this.applyPose();
-      if (f.t >= f.dur + (f.hold || 0)) this.follow = { ...f, done: true, t: f.dur + (f.hold || 0) };
     },
 
-    resetAddress() { this.follow = null; this.pose = this.zeroPose(); this.applyPose(); },
+    resetAddress() { this.follow = null; this.reaction = null; this.pose = this.zeroPose(); this.applyPose(); },
 
-    /** Lift the heel by angle th, pivoting at the toe (shoe is 0.3 long, 0.08 tall, toe toward +X). */
-    footOnToe(shoe, th, dx) {
-      const toeX = 0.02 + 0.15 + dx, half = 0.15, hh = 0.04, c = Math.cos(th), sn = Math.sin(th);
-      shoe.rotation.z = -th;                                   // negative z rotation lifts the -X (heel) end
-      shoe.position.x = toeX - half * c + hh * sn;             // keep the toe's bottom edge on the ground
-      shoe.position.y = half * sn + hh * c;
+    // -------------------------------------------------------------------------
+    // parameters -> bones
+    /** Pelvis and spine only (also used to measure the address). */
+    poseTrunk() {
+      const p = this.pose, b = this.bones, S = this.style, SU = this.setup || {}, sc = (S.build && S.build.h) || 1;
+      const inv = 1 / sc;
+      for (const n of BONES) b[n].quaternion.identity();
+      const stand = cl(p.stand, -0.2, 1);
+      const tilt = this.tilt0 * (1 - stand * 0.75) * (1 - p.slump * 0.3);
+      const pelvisTilt = tilt * 0.6, spineTilt = tilt * 0.4;
+      const hip0 = this.hipBase;
+      const shiftZ = -p.shift * 0.065 * (1 + (S.feet - 1) * 0.3);
+      const hipY = hip0.y - (SU.flex || 0.22) * 0.12 - p.drop - p.lead * 0.015 + stand * 0.035 + Math.max(0, p.hop);
+      const hipX = hip0.x - 0.02 + stand * 0.05;
+      b.hips.position.set(hipX * inv, hipY * inv, shiftZ * inv);
+      b.hips.quaternion.setFromEuler(new T.Euler(0, -p.hip * 0.95 - (SU.open || 0) * 0.35, -pelvisTilt, "YZX"));
+      const twist = (-p.turn * 0.85 + p.hip * 0.95) * 0.5 - (SU.open || 0) * 0.08 + (this.putter ? 0 : -p.waggle * 0.05);
+      const sb = p.bend;
+      b.spine.quaternion.setFromEuler(new T.Euler(sb * 0.5, twist, -spineTilt * 0.45, "YXZ"));
+      b.chest.quaternion.setFromEuler(new T.Euler(sb * 0.5 + p.slump * 0.1, twist, -spineTilt * 0.55 - p.slump * 0.25, "YXZ"));
+      this.body.position.set(0, 0, p.run);
+      this.root.updateMatrixWorld(true);
     },
 
     applyPose() {
-      if (!this.n) return;
-      const p = this.pose;
-      this.arms.quaternion.setFromAxisAngle(this.n, p.alpha);
-      const q = new T.Quaternion().setFromAxisAngle(this.n, p.hinge);
-      if (p.roll && this.s) q.multiply(new T.Quaternion().setFromAxisAngle(this.s, p.roll));   // club-face roll (bowed / shut)
-      if (p.twirl && this.s) q.multiply(new T.Quaternion().setFromAxisAngle(this.s, p.twirl));  // finish twirl
-      this.club.quaternion.copy(q);
-      this.twist.rotation.y = -p.turn * 0.8;
-      const tt = TILT * (1 - (p.stand || 0) * 0.75);
-      this.tilt.rotation.z = -tt;
-      // chest, arms and head ride on the spine as it straightens up
-      const cx = HIP.x + Math.sin(tt) * 0.46, cy = HIP.y + Math.cos(tt) * 0.46;
-      this.arms.position.set(cx, cy, 0);
-      this.headG.position.x = cx + Math.sin(tt) * 0.14 + 0.05; this.headG.position.y = cy + Math.cos(tt) * 0.14 + 0.06;
-      this.headG.rotation.z = -0.55 * (1 - (p.stand || 0) * 0.6);
-      this.pelvis.rotation.y = -p.hip;
-      this.pelvis.position.z = HIP.z - p.shift * 0.06;
-      this.tilt.position.z = HIP.z - p.shift * 0.05;
-      this.headG.rotation.y = -p.head * 0.9;
-      this.headG.position.z = -p.shift * 0.02;
-      this.body.position.set(0, -p.drop + Math.max(0, p.hop), p.run);
-      for (const L of this.legs) {
-        // shuffle stride (run-up): legs swing alternately along the target line
-        const sw = p.stride ? Math.sin(p.stride * Math.PI) * 0.45 * L.s : 0;
-        if (L.s < 0) {
-          L.hipJ.rotation.x = -p.lead * 0.35 + sw; L.kneeJ.rotation.x = p.lead * 0.35 + Math.abs(sw) * 0.6;
-          L.hipJ.rotation.z = -p.drop * 2;
-          this.footOnToe(L.shoe, p.lheel * 0.55, 0);
-          L.shoe.position.z = L.s * 0.2 + sw * 0.35;
-        } else {
-          L.hipJ.rotation.x = p.trail * 0.4 + sw; L.kneeJ.rotation.x = -p.trail * 0.3 + Math.abs(sw) * 0.6;
-          L.hipJ.rotation.z = -p.drop * 2;
-          // trail foot rolls up onto its toe (vertical at a full finish), pivoting at the toe
-          this.footOnToe(L.shoe, Math.min(1.35, p.heel * 1.3), p.step * 0.12);
-          L.shoe.rotation.x = p.heel * 0.12;
-          L.shoe.position.z = L.s * 0.2 + sw * 0.35 - p.step * 0.55;   // steps through toward the target
-        }
+      if (!this.n || !this.bones) return;
+      const mir = this.root.scale.x; this.root.scale.x = 1;     // solve unmirrored; a lefty is the mirror image of the same pose
+      try { this._solve(); } finally { this.root.scale.x = mir; this.root.updateMatrixWorld(true); }
+    },
+
+    _solve() {
+      const p = this.pose, b = this.bones, S = this.style, SU = this.setup || {};
+      this.poseTrunk();
+      // ---- club in the swing plane, pivoting at the chest
+      const body = this.body;
+      const toBody = (wv) => body.worldToLocal(wv.clone());
+      const shL = toBody(wpos(b.uArmL)), shR = toBody(wpos(b.uArmR));
+      const cMid = shL.clone().lerp(shR, 0.5);
+      // pivot: the address chest point, following the real chest as it turns, rises and shifts
+      const pivot = this.chest0.clone().add(cMid.clone().sub(this.addrMid));
+      const alpha = p.alpha + p.waggle * (this.putter ? 1 : 0.6);
+      const qArm = new T.Quaternion().setFromAxisAngle(this.n, alpha);
+      const hinge = p.hinge + p.waggle * 0.5;
+      const qClub = new T.Quaternion().setFromAxisAngle(this.n, hinge);
+      if (p.roll) qClub.multiply(new T.Quaternion().setFromAxisAngle(this.s, p.roll));
+      if (p.twirl) qClub.multiply(new T.Quaternion().setFromAxisAngle(this.s, p.twirl));
+      let grip = pivot.clone().add(this.H0.clone().applyQuaternion(qArm));
+      let clubQ = qArm.clone().multiply(qClub);
+      // post-shot: carry the club down by the side (and a fist pump with the free trail hand)
+      if (p.carry > 0) {
+        const down = new T.Quaternion().setFromAxisAngle(v(0, 0, 1), -0.25).multiply(new T.Quaternion().setFromAxisAngle(v(1, 0, 0), 0.0));
+        const gC = shL.clone().add(v(0.18, -0.55, 0.02));
+        grip.lerp(gC, p.carry); clubQ.slerp(down, p.carry);
       }
+      // ---- lead arm to the grip (lead hand sits at the top of the grip)
+      const sW = this.s.clone().applyQuaternion(clubQ);              // shaft direction (hands -> head), body space
+      const faceN = v(0, 0, -1).applyQuaternion(clubQ);              // club-face normal (target at address)
+      const hipsW = wpos(b.hips);
+      const pole = (sideZ) => body.localToWorld(toBody(hipsW).add(v(-0.25, -0.35, sideZ)));
+      const gripW = body.localToWorld(grip.clone().addScaledVector(sW, -0.05));     // lead wrist just above the top of the grip
+      const leadReached = twoBone(b.uArmL, b.fArmL, b.handL, gripW, pole(-0.1), v(1, 0, 0));
+      // club follows the lead hand if the arm couldn't reach (hands never leave the grip)
+      const reachedB = toBody(leadReached).addScaledVector(sW, 0.05);
+      const slip = reachedB.clone().sub(grip); grip.add(slip);
+      // hand orientation: fingers wrap the grip; back of the lead hand faces the target, trail palm faces it
+      void faceN;
+      // ---- trail arm: just below the lead hand on the grip (or a fist pump after a great shot)
+      let trailT = body.localToWorld(grip.clone().addScaledVector(sW, 0.035));
+      if (p.fist > 0) trailT.lerp(body.localToWorld(shR.clone().add(v(0.15, 0.1 + 0.08 * Math.sin(performance.now() / 90), 0.05))), p.fist);
+      twoBone(b.uArmR, b.fArmR, b.handR, trailT, pole(0.15), v(1, 0, 0));
+      // ---- club mesh at the grip
+      this.club.position.copy(grip);
+      this.club.quaternion.copy(clubQ);
+      // ---- legs: feet locked to the ground (run-up/step-through move them), knees by IK
+      const F = this.feet, step = p.step, sw = p.stride ? Math.sin(p.stride * Math.PI) : 0;
+      for (const side of ["L", "R"]) {
+        const f = F[side], lead = side === "L";
+        const lift = lead ? p.lheel * 0.6 : Math.min(1.35, p.heel * 1.3);
+        const fz = f.z + (p.stride ? sw * 0.32 * (lead ? 1 : -1) : 0) + (!lead ? -step * 0.55 : 0);
+        const fy = (f.y || 0) + (p.stride ? Math.max(0, (lead ? 1 : -1) * Math.cos(p.stride * Math.PI)) * 0.08 : 0);
+        // toe pivot: ankle sits 0.07 behind and 0.075 above the toe; rotate about the toe by the heel lift
+        const yaw = f.flare * (lead ? 1 : 1) * 0.5 + (!lead ? -p.heel * 0.55 : 0);
+        const toe = v(f.x + 0.14 + (!lead ? step * 0.1 : 0), 0.02, fz);
+        const back = v(-0.14, 0.075, 0).applyAxisAngle(v(0, 0, 1), -lift).applyAxisAngle(v(0, 1, 0), yaw);
+        const ankle = toe.clone().add(back).add(v(0, fy, 0));
+        // knee pole: forward over the toes, lead knee kicks in toward the ball on the way back, trail knee in through impact
+        const kick = lead ? p.lead : -p.trail * 0.6;
+        const hipJ = toBody(wpos(b["thigh" + side]));
+        const kp = hipJ.clone().add(v(1, -0.2, (lead ? 1 : -1) * 0.35 * kick));
+        const reached = twoBone(b["thigh" + side], b["shin" + side], b["foot" + side], body.localToWorld(ankle.clone()), body.localToWorld(kp), v(1, 0, 0));
+        // foot: flat (or rolled up on the toe), pointing toward the ball with its flare
+        const fd = v(1, 0, 0).applyAxisAngle(v(0, 0, 1), -lift).applyAxisAngle(v(0, 1, 0), yaw);
+        const fu = v(0, 1, 0).applyAxisAngle(v(0, 0, 1), -lift).applyAxisAngle(v(0, 1, 0), yaw);
+        const qf = basisRot(v(1, 0, 0), v(0, 1, 0), fd.transformDirection(body.matrixWorld), fu.transformDirection(body.matrixWorld), new T.Quaternion());
+        setWorldQuat(b["foot" + side], qf);
+        void reached;
+      }
+      // ---- head & neck: eyes on the ball until impact, then rotate to watch the flight
+      const ballB = this.ballLocal.clone();
+      const headW = wpos(b.head);
+      const headB = toBody(headW);
+      let look = ballB.clone().sub(headB).normalize();
+      const tgt = v(0.4, 0.15, -1).normalize();
+      look.lerp(tgt, cl(p.head, 0, 1)).normalize();
+      if (p.look) look.lerp(v(0.15, 0.05, -1).normalize(), p.look).normalize();     // pre-shot look down the target line
+      if (p.slump) look.lerp(v(0.6, -0.8, 0.1).normalize(), p.slump * 0.6).normalize();
+      const lw = look.transformDirection(body.matrixWorld);
+      const up = v(0, 1, 0).transformDirection(body.matrixWorld);
+      const qh = basisRot(v(1, 0, 0), v(0, 1, 0), lw, up, new T.Quaternion());
+      // split between neck and head
+      b.neck.parent.getWorldQuaternion(_q);
+      const qn = _q.clone().slerp(qh, 0.4); setWorldQuat(b.neck, qn); setWorldQuat(b.head, qh);
+      // ---- whole body: run-up translation
     },
   };
 

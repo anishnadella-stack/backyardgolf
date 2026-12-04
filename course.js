@@ -46,19 +46,71 @@
   }
   // organic outlines: an ellipse whose radius wobbles with angle (kidney bunkers, irregular ponds)
   function wobble(w, th) { return w ? 1 + w[0] * Math.sin(2 * th + w[1]) + w[2] * Math.sin(3 * th + w[3]) + w[4] * Math.sin(5 * th + w[5]) : 1; }
+  // ---- traced (polygon) shapes ----------------------------------------------
+  function polySD(px, py, poly) {          // signed distance to a closed polygon (negative inside)
+    let best = Infinity, inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[j], b = poly[i];
+      if ((b.y > py) !== (a.y > py) && px < ((a.x - b.x) * (py - b.y)) / (a.y - b.y) + b.x) inside = !inside;
+      const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+      let t = L ? ((px - a.x) * dx + (py - a.y) * dy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = a.x + dx * t - px, qy = a.y + dy * t - py, d2 = qx * qx + qy * qy;
+      if (d2 < best) best = d2;
+    }
+    return inside ? -Math.sqrt(best) : Math.sqrt(best);
+  }
+  function polyArea(poly) { let A = 0; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) A += (poly[j].x * poly[i].y - poly[i].x * poly[j].y); return A / 2; }
+  function offsetPoly(poly, d) {            // push every vertex out along its corner normal by d
+    const sg = polyArea(poly) > 0 ? 1 : -1, n = poly.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const a = poly[(i - 1 + n) % n], b = poly[i], c = poly[(i + 1) % n];
+      let e1x = b.x - a.x, e1y = b.y - a.y, e2x = c.x - b.x, e2y = c.y - b.y;
+      const l1 = Math.hypot(e1x, e1y) || 1, l2 = Math.hypot(e2x, e2y) || 1;
+      let nx = (e1y / l1 + e2y / l2) * sg, ny = (-e1x / l1 - e2x / l2) * sg; const nl = Math.hypot(nx, ny) || 1;
+      out.push({ x: b.x + (nx / nl) * d, y: b.y + (ny / nl) * d });
+    }
+    return out;
+  }
+  function smoothPoly(poly, iters = 2) {     // Chaikin corner cutting: map traces become soft, natural edges
+    let p = poly;
+    for (let k = 0; k < iters; k++) {
+      const q = [];
+      for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; q.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 }, { x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 }); }
+      p = q;
+    }
+    return p;
+  }
+  function polyShape(poly, S, holes) {      // a hazard record for a traced polygon
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of poly) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+    const e = { poly, holes: holes && holes.length ? holes : null, S, bb: [x0, y0, x1, y1], n: { x: 1, y: 0 }, t: { x: 0, y: 1 }, rot: 0 };
+    let best = { d: 0, x: (x0 + x1) / 2, y: (y0 + y1) / 2 };   // deepest interior point (for water levels)
+    const st = Math.max(1, Math.min(x1 - x0, y1 - y0) / 14);
+    for (let y = y0; y <= y1; y += st) for (let x = x0; x <= x1; x += st) { const d = -sdOf(e, x, y); if (d > best.d) best = { d, x, y }; }
+    e.x = best.x; e.y = best.y; e.rx = e.ry = e.rx0 = Math.max(1, best.d * 0.85);
+    return e;
+  }
+  function sdOf(e, x, y) {
+    if (x < e.bb[0] - 30 || x > e.bb[2] + 30 || y < e.bb[1] - 30 || y > e.bb[3] + 30) return 30;
+    let sd = polySD(x, y, e.poly);
+    if (e.holes) for (const h of e.holes) sd = Math.max(sd, -polySD(x, y, h));
+    return sd;
+  }
   function ellipseQ(p, e) {
+    if (e.poly) return Math.max(0, 1 + sdOf(e, p.x, p.y) / e.S);
     const dx = p.x - e.x, dy = p.y - e.y;
-    const u = (dx * e.n.x + dy * e.n.y) / e.rx, v = (dx * e.t.x + dy * e.t.y) / e.ry;
+    const v = (dx * e.t.x + dy * e.t.y) / e.ry, u = (dx * e.n.x + dy * e.n.y) / e.rx - (e.bend || 0) * v * v;   // bend: kidney / banana shapes
     const q = Math.sqrt(u * u + v * v);
     return e.wob ? q / wobble(e.wob, Math.atan2(v, u)) : q;
   }
   function makeWob(rng, k) { return [k * (0.06 + rng() * 0.1), rng() * 6.28, k * (0.04 + rng() * 0.08), rng() * 6.28, k * (0.02 + rng() * 0.04), rng() * 6.28]; }
   /** Outline points of an organic ellipse (for 2D drawing). */
   function outline(e, n = 40) {
+    if (e.poly) { const g = e.rx - e.rx0; return Math.abs(g) < 0.01 ? e.poly : offsetPoly(e.poly, g); }
     const out = [];
     for (let i = 0; i < n; i++) {
       const th = (i / n) * Math.PI * 2, f = wobble(e.wob, th);
-      const u = Math.cos(th) * e.rx * f, v = Math.sin(th) * e.ry * f;
+      const vv = Math.sin(th) * f, u = (Math.cos(th) * f + (e.bend || 0) * vv * vv) * e.rx, v = vv * e.ry;
       out.push({ x: e.x + e.n.x * u + e.t.x * v, y: e.y + e.n.y * u + e.t.y * v });
     }
     return out;
@@ -81,7 +133,7 @@
 
   function buildHole(course, def, index, opts = {}) {
     // real-course holes give a scorecard yardage (`yds`): fit the hole so its centreline measures exactly that
-    if (def.yds && !def._fit) {
+    if (def.yds && !def._fit && !def.trace) {
       let d = { ...def, len: def.len || def.yds * 0.95 };
       for (let it = 0; it < 4; it++) {
         const k = def.yds / curveTotal(d);
@@ -114,7 +166,37 @@
       void b1;
       if (i > 0) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
     }
-    const P2 = P3;
+    // traced holes: the centreline follows the plan's tee -> green path, scaled to the real yardage
+    let TR = null;
+    if (def.trace) {
+      const tp = def.trace.path.map(([x, y]) => ({ x, y }));
+      const sm = [];                       // Catmull-Rom through the plan points
+      for (let i = 0; i < tp.length - 1; i++) {
+        const p0 = tp[Math.max(0, i - 1)], p1 = tp[i], p2 = tp[i + 1], p3 = tp[Math.min(tp.length - 1, i + 2)];
+        for (let k = 0; k < 24; k++) { const t = k / 24, t2 = t * t, t3 = t2 * t;
+          sm.push({ x: 0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+                    y: 0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3) }); }
+      }
+      sm.push(tp[tp.length - 1]);
+      let Lpx = 0; for (let i = 1; i < sm.length; i++) Lpx += Math.hypot(sm[i].x - sm[i - 1].x, sm[i].y - sm[i - 1].y);
+      const k = ((def.yds || def.len) * scale) / Lpx, t0 = tp[0], g0 = tp[tp.length - 1];
+      const dl = Math.hypot(g0.x - t0.x, g0.y - t0.y), dx = (g0.x - t0.x) / dl, dy = (g0.y - t0.y) / dl;
+      const map = (p) => { const ux = p.x - t0.x, uy = p.y - t0.y; return { x: (ux * -dy + uy * dx) * k, y: -(ux * dx + uy * dy) * k }; };
+      const mapPoly = (pl, it) => smoothPoly(pl.map(([x, y]) => map({ x, y })), it ?? 2);
+      // resample the smoothed path evenly
+      const mp = sm.map(map), mc = [0];
+      for (let i = 1; i < mp.length; i++) mc.push(mc[i - 1] + Math.hypot(mp[i].x - mp[i - 1].x, mp[i].y - mp[i - 1].y));
+      pts.length = 0; cum.length = 0;
+      for (let i = 0, j = 0; i <= N; i++) {
+        const s0 = (i / N) * mc[mc.length - 1];
+        while (j < mc.length - 2 && mc[j + 1] < s0) j++;
+        const f = (s0 - mc[j]) / ((mc[j + 1] - mc[j]) || 1);
+        pts.push({ x: U.lerp(mp[j].x, mp[j + 1].x, f), y: U.lerp(mp[j].y, mp[j + 1].y, f) });
+        cum.push(i ? cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y) : 0);
+      }
+      TR = { k, map, mapPoly, raw: def.trace };
+    }
+    const P2 = TR ? pts[N] : P3;
     const total = cum[N];
     const unit = (v) => { const l = Math.hypot(v.x, v.y) || 1; return { x: v.x / l, y: v.y / l }; };
     const at = (s) => {
@@ -132,12 +214,30 @@
     const H = {
       index, def, course, par: def.par, pts, cum, total, at, tan, nrm,
       w: def.fw ? def.fw[2] : 28, roughW: course.roughW, deepW: course.deepW, cutW: 2.5,
-      green: { x: P2.x, y: P2.y, r: def.green.r, wob: makeWob(U.mulberry32(course.seed * 7 + index * 3), def.green.shape ?? 0.7) },
+      green: { x: P2.x, y: P2.y, r: def.green.r, wob: makeWob(U.mulberry32(course.seed * 7 + index * 3), def.green.shape ?? 1.05) },
       water: [], bunkers: [], trees: [], fwPts: null, fwCum: null,
       pin: { x: P2.x, y: P2.y, z: 0 },
     };
 
-    if (def.fw) {
+    if (TR) {
+      const R = TR.raw;
+      H.traced = true;
+      H.fwPoly = (R.fw || []).map((f) => TR.mapPoly(f, 3));
+      if (R.green) {   // map greens include their outline: pull them in a little round their centre
+        const gp = TR.mapPoly(R.green, 3), cx = gp.reduce((a, p) => a + p.x, 0) / gp.length, cy = gp.reduce((a, p) => a + p.y, 0) / gp.length;
+        const sh = R.land ? 1 : 0.82;
+        H.green.poly = gp.map((p) => ({ x: cx + (p.x - cx) * sh, y: cy + (p.y - cy) * sh }));
+        H.green.x = H.pin.x = cx; H.green.y = H.pin.y = cy;
+        H.green.r = H.green.poly.reduce((a, p) => a + Math.hypot(p.x - cx, p.y - cy), 0) / H.green.poly.length;
+      }
+      const land = (R.land || []).map((l) => TR.mapPoly(l, 2));
+      for (const w of R.water || []) { const e = polyShape(TR.mapPoly(w, 2), 8, land); e.traced = true; if (R.land) e.islandLevel = true; H.water.push(e); }
+      for (const b of R.bunkers || []) H.bunkers.push(polyShape(TR.mapPoly(b, 2), 2.5));
+      H.landPolys = land;
+      for (const [x, y, kind] of R.trees || []) { const p = TR.map({ x, y }), v = rng(); H.trees.push({ x: p.x, y: p.y, r: kind === "palm" ? 3.2 : 4 + v * 2.5, h: kind === "palm" ? 12 + v * 4 : 16 + v * 8, kind, v, lo: kind === "palm" ? 0.72 : kind === "pine" ? 0.25 : 0.3 }); }
+      H.traceFlowers = (R.flowers || []).map(([x, y, r]) => { const p = TR.map({ x, y }); return { x: p.x, y: p.y, r: r * TR.k }; });
+    }
+    if (def.fw && !TR) {
       const s0 = res(def.fw[0]), s1 = res(def.fw[1]);
       H.fwPts = [];
       for (let s = s0; s < s1; s += 3) H.fwPts.push(at(s));
@@ -150,7 +250,12 @@
       const v = rng();
       const kind = Array.isArray(style) ? style[Math.floor(rng() * style.length)] : style;
       if (kind === "cactus") return { x, y, r: 1.0 + v * 0.6, h: 3 + v * 2, kind, v, lo: 0 };
-      if (kind === "round") return { x, y, r: 4 + v * 3, h: 13 + v * 8, kind, v, lo: 0.3 };
+      if (kind === "round" || kind === "oak" || kind === "maple") {   // broadleaf: oaks, maples and the classic rounded tree
+        const sub = kind !== "round" ? kind : v < 0.4 ? "oak" : v < 0.7 ? "maple" : "round";
+        const k2 = rng();
+        return sub === "oak" ? { x, y, r: 5 + k2 * 3.5, h: 13 + k2 * 9, kind: "oak", v, lo: 0.25 } : sub === "maple" ? { x, y, r: 3.6 + k2 * 2.4, h: 12 + k2 * 7, kind: "maple", v, lo: 0.3 } : { x, y, r: 4 + k2 * 3, h: 13 + k2 * 8, kind, v, lo: 0.3 };
+      }
+      if (kind === "birch") return { x, y, r: 2.2 + v * 1.2, h: 12 + v * 6, kind, v, lo: 0.45 };
       if (kind === "palm") return { x, y, r: 3 + v * 1.2, h: 10 + v * 6, kind, v, lo: 0.72 };
       if (kind === "magnolia") return { x, y, r: 4.5 + v * 2, h: 9 + v * 4, kind, v, lo: 0.2 };
       return { x, y, r: 3 + v * 2.5, h: 15 + v * 9, kind: "pine", v, lo: 0.25 };
@@ -163,10 +268,18 @@
       return { x, y, r: (big ? 1.4 : 0.8) + v * 1.1, h: (big ? 1.1 : 0.6) + v * 0.7, kind: "shrub", v, color: shrubCols[0],
         flower: flowers ? flowers[Math.floor(rng() * flowers.length)] : null };
     };
+    if (H.traceFlowers) {
+      const fcols = flowers || ["#e0507a", "#f2a2c0", "#ffffff", "#d8406a"];
+      for (const f of H.traceFlowers) for (let q = 0; q < Math.round(f.r * f.r * 0.35); q++) {
+        const a2 = rng() * 6.283, rr = Math.sqrt(rng()) * f.r, sb = makeShrub(f.x + Math.cos(a2) * rr, f.y + Math.sin(a2) * rr, false);
+        sb.flower = fcols[Math.floor(rng() * fcols.length)]; H.shrubs.push(sb);
+      }
+    }
     for (const hz of def.haz || []) {
       const [type, a, off, p3, p4] = hz;
       const s = res(a), c = at(s), n = nrm(s), t = tan(s);
       const pos = { x: c.x + n.x * off, y: c.y + n.y * off };
+      if (type === "island" && TR) continue;
       if (type === "island") {
         // water ring around the green: ["island", landMargin, 0, rx, ry]
         const g = H.green, tt = tan(total), nn = nrm(total);
@@ -184,7 +297,9 @@
           H.trees.push(makeTree(pos.x + Math.cos(ang) * r, pos.y + Math.sin(ang) * r));
         }
       } else {
-        const e = { x: pos.x, y: pos.y, rx: p3, ry: p4, n, t, rot: Math.atan2(n.y, n.x), sAlong: s, wob: makeWob(rng, type === "water" ? 1.3 : 1.1) };
+        const e = { x: pos.x, y: pos.y, rx: p3, ry: p4, n, t, rot: Math.atan2(n.y, n.x), sAlong: s, wob: makeWob(rng, type === "water" ? 1.8 : 1.5), bend: (rng() - 0.5) * (type === "water" ? 0.7 : 0.9) };
+        if (TR && type === "water") continue;                                           // traced holes take their water from the plan
+        if (TR && H.water.some((w) => ellipseQ(pos, w) < 1.3)) continue;               // ...and never put sand in it
         (type === "water" ? H.water : H.bunkers).push(e);
       }
     }
@@ -363,7 +478,7 @@
       }
     }
 
-    for (const w of H.water) if (w.island) w.level = Math.min(w.level, H.elev.greenE + greenLift - 1.2);
+    for (const w of H.water) if (w.island || w.islandLevel) w.level = Math.min(w.level, H.elev.greenE + greenLift - 1.2);
 
     // ---- grids ----------------------------------------------------------------
     const pad = H.w / 2 + H.roughW + H.deepW + 40;
@@ -399,7 +514,8 @@
           }
           const k = j * nx + i;
           hg[k] = h; dc[k] = nc.d;
-          df[k] = H.fwPts ? nearestOnPoly(x, y, H.fwPts, null).d : 1e4;
+          if (H.fwPoly && H.fwPoly.length) { let sd = Infinity; for (const fp of H.fwPoly) sd = Math.min(sd, polySD(x, y, fp)); df[k] = H.w / 2 + sd; }
+          else df[k] = H.fwPts ? nearestOnPoly(x, y, H.fwPts, null).d : 1e4;
         }
       }
       H.hGrid = hg; H.dGrid = dc; H.fGrid = df;
@@ -423,7 +539,20 @@
       return { x: -hx / l, y: -hy / l, z: 1 / l };
     };
     // green edge radius in a given direction (organic green shapes)
-    H.greenRAt = (x, y) => H.green.r * wobble(H.green.wob, Math.atan2(y - H.green.y, x - H.green.x));
+    if (H.green.poly) {        // traced green: radius by direction from a ray-cast table
+      const tb = new Float32Array(180), gp = H.green.poly, gx = H.green.x, gy = H.green.y;
+      for (let i = 0; i < 180; i++) {
+        const a = (i / 180) * Math.PI * 2, ux = Math.cos(a), uy = Math.sin(a); let best = 0;
+        for (let j = 0, k = gp.length - 1; j < gp.length; k = j++) {
+          const p = gp[k], q = gp[j], ex = q.x - p.x, ey = q.y - p.y, den = ux * ey - uy * ex;
+          if (Math.abs(den) < 1e-9) continue;
+          const t = ((p.x - gx) * ey - (p.y - gy) * ex) / den, u = ((p.x - gx) * uy - (p.y - gy) * ux) / den;
+          if (t > 0 && u >= 0 && u <= 1) best = Math.max(best, t);
+        }
+        tb[i] = best || H.green.r;
+      }
+      H.greenRAt = (x, y) => { let a = Math.atan2(y - gy, x - gx); if (a < 0) a += Math.PI * 2; const f = (a / (Math.PI * 2)) * 180, i = Math.floor(f) % 180; return U.lerp(tb[i], tb[(i + 1) % 180], f - Math.floor(f)); };
+    } else H.greenRAt = (x, y) => H.green.r * wobble(H.green.wob, Math.atan2(y - H.green.y, x - H.green.x));
     const edgeN = makeNoise(course.seed * 97 + index * 5);
     H.edgeWave = (x, y) => edgeN(x * 3, y * 3);           // ~-0.6..0.6, wavelength ~5-25 yds
     H.waterAt = (x, y) => {
@@ -442,10 +571,10 @@
       for (const b of H.bunkers) if (ellipseQ({ x, y }, b) < 1) return "bunker";
       const dfw = H.fGrid ? bil(H.fGrid, x, y) : 1e4;
       const wv = H.edgeWave(x, y);                     // natural, wavy mowing lines
-      const fwHalf = H.w / 2 * (1 + 0.22 * wv);
+      const fwHalf = H.w / 2 * (1 + (H.fwPoly ? 0.03 : 0.22) * wv);
       if (dfw <= fwHalf) return "fairway";
       const dc = bil(H.dGrid, x, y);
-      if (dfw <= fwHalf + H.cutW || (!H.fwPts && dc <= H.w / 2 + H.cutW && dc > H.w / 2)) return "firstCut";
+      if (dfw <= fwHalf + H.cutW || (!H.fwPts && !H.fwPoly && dc <= H.w / 2 + H.cutW && dc > H.w / 2)) return "firstCut";
       if (dc <= H.w / 2 + H.roughW * (1 + 0.25 * wv)) return "rough";
       if (dc <= H.w / 2 + H.roughW + H.deepW * (1 + 0.15 * wv)) return "deep";
       return "oob";
@@ -655,5 +784,5 @@
     return { scale, yards: base.map((H) => H.total * scale), total, base };
   }
 
-  Golf.Course = { buildHole, setPin, greenDistances, GRID, FT, TEES, teePlan, baseHoles, outline, wobble };
+  Golf.Course = { polySD, offsetPoly, buildHole, setPin, greenDistances, GRID, FT, TEES, teePlan, baseHoles, outline, wobble };
 })();
