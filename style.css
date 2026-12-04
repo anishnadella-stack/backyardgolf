@@ -338,3 +338,17 @@ body.atHome #game > *:not(#overlay) { visibility: hidden; }
 .mpRow { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 6px; } .mpRow.turn { background: rgba(69,212,131,.15); }
 .mpRow.off { opacity: .45; } .mpRow i { width: 9px; height: 9px; border-radius: 50%; } .mpRow span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mpRow small { color: var(--mut); width: 18px; text-align: right; } .mpRow b { width: 26px; text-align: right; }
+
+/* multiplayer chat */
+#mpChat { position: fixed; left: 18px; top: 140px; width: 290px; z-index: 60; font-size: 13px; pointer-events: none; }
+#mpChat .chLog { max-height: 190px; overflow: hidden; display: flex; flex-direction: column; gap: 3px; transition: opacity .6s; opacity: .35; }
+#mpChat.recent .chLog, #mpChat.focus .chLog { opacity: 1; }
+#mpChat.focus .chLog { overflow-y: auto; pointer-events: auto; }
+.chMsg { background: rgba(8,14,11,.72); border-radius: 7px; padding: 4px 8px; line-height: 1.35; word-wrap: break-word; }
+.chReact { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; pointer-events: auto; opacity: .55; }
+#mpChat:hover .chReact, #mpChat.focus .chReact { opacity: 1; }
+.chReact button { background: rgba(8,14,11,.75); border: 1px solid var(--line); color: inherit; border-radius: 12px; padding: 2px 8px; font-size: 11px; cursor: pointer; }
+.chIn { display: flex; gap: 4px; margin-top: 5px; pointer-events: auto; }
+.chIn input { flex: 1; background: rgba(8,14,11,.85); border: 1px solid var(--line); color: inherit; border-radius: 7px; padding: 6px 8px; font-size: 12px; }
+.chIn button { background: var(--acc); color: #062; border: none; border-radius: 7px; padding: 0 10px; font-weight: 800; cursor: pointer; }
+body.atHome #mpChat { left: 50%; top: auto; bottom: 18px; transform: translateX(-50%); width: 420px; }

@@ -263,6 +263,7 @@
         ["Shift + left-drag", "Left/right = draw/fade, down = backspin, up = topspin"],
         ["Shift + right-drag", "Up = lower flight, down = higher"],
         ["Shape panel", "Drag the dot on the ball or the height marker"],
+        ["T", "Multiplayer chat (Enter sends, Esc closes)"],
         ["Hold Shift", "Shows the lie grid around your ball (slope is not auto-adjusted)"],
         ["Right-drag · wheel", "Look around · zoom"],
         ["Tab", "Scorecard"],

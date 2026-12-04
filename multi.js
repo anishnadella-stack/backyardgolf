@@ -188,6 +188,7 @@
     },
     enter(code) {
       const N = Golf.Net;
+      this._chatLast = undefined;
       Object.assign(this, { code, room: null, started: false, holePos: -1, seenShots: new Set(), myTurnShown: false, pending: false, doneShown: false });
       N.onDisconnectSet(`rooms/${code}/players/${this.me}/connected`, false);
       this.unsub && this.unsub();
@@ -196,6 +197,7 @@
     async leave(silent) {
       const N = Golf.Net, code = this.code;
       this.unsub && this.unsub(); this.unsub = null; this.code = null; this.room = null; this.clearGhosts(); this.hud(null);
+      if ($("mpChat")) $("mpChat").classList.add("hidden"); this._chatLast = undefined;
       if (code && N.online) {
         try {
           const r = await N.get(`rooms/${code}`);
@@ -239,8 +241,9 @@
 
     onRoom(r) {
       const game = Golf.Game, G = game.state;
-      if (!r) { if (this.code) { Golf.UI.toast("The game was closed", 2000); this.code = null; this.unsub && this.unsub(); this.clearGhosts(); this.hud(null); game.quitToHome(); } return; }
+      if (!r) { if ($("mpChat")) $("mpChat").classList.add("hidden"); this._chatLast = undefined; if (this.code) { Golf.UI.toast("The game was closed", 2000); this.code = null; this.unsub && this.unsub(); this.clearGhosts(); this.hud(null); game.quitToHome(); } return; }
       this.room = r;
+      this.renderChat(r);
       if (r.status === "lobby") { this.lobby(r); return; }
       if (!this.started) {
         this.started = true;
@@ -351,7 +354,7 @@
       c.fillStyle = "rgba(0,0,0,.55)"; c.beginPath(); c.roundRect ? c.roundRect(8, 10, 240, 44, 12) : c.rect(8, 10, 240, 44); c.fill();
       c.fillStyle = p.color; c.font = "bold 28px system-ui, sans-serif"; c.textAlign = "center"; c.fillText(p.name.slice(0, 14), 128, 43);
       const spr = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(cv), depthTest: false, transparent: true }));
-      spr.scale.set(2.4, 0.6, 1); spr.position.y = 0.9; spr.renderOrder = 10; grp.add(spr);
+      spr.scale.set(1.3, 0.33, 1); spr.position.y = 0.7; spr.renderOrder = 10; grp.add(spr);
       const trail = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: p.color, transparent: true, opacity: 0.8 }));
       Golf.Scene.scene.add(grp, trail);
       const g = { grp, ball, spr, trail };
@@ -393,6 +396,50 @@
         if (pts.length > 1) { g.trail.geometry.dispose(); g.trail.geometry = new THREE.BufferGeometry().setFromPoints(pts); g.trail.visible = true; }
         if (a.t > a.end + 1.2) { this.anims.delete(uid); g.trail.visible = false; this.syncGhosts(); }
       }
+    },
+
+    // ---------------------------------------------------------------- live chat (lobby + in game)
+    chatEl() {
+      let el = $("mpChat");
+      if (!el) {
+        el = document.createElement("div"); el.id = "mpChat";
+        el.innerHTML = `<div class="chLog" id="chLog"></div>
+          <div class="chReact">${["👏 Nice shot", "🔥", "😬 Unlucky", "😂", "⛳ GG"].map((t) => `<button data-react="${t}">${t}</button>`).join("")}</div>
+          <div class="chIn"><input id="chInput" maxlength="200" placeholder="Chat… (T to type, Enter to send)"><button id="chSend">Send</button></div>`;
+        document.body.appendChild(el);
+        $("chInput").addEventListener("keydown", (e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") { this.sendChat($("chInput").value); $("chInput").value = ""; $("chInput").blur(); }
+          if (e.key === "Escape") $("chInput").blur();
+        });
+        $("chInput").addEventListener("focus", () => el.classList.add("focus"));
+        $("chInput").addEventListener("blur", () => el.classList.remove("focus"));
+        $("chSend").onclick = () => { this.sendChat($("chInput").value); $("chInput").value = ""; };
+        el.querySelectorAll("[data-react]").forEach((b) => (b.onclick = () => this.sendChat(b.dataset.react)));
+      }
+      return el;
+    },
+    chatFocus() { if (!this.code) return; this.chatEl(); $("chInput").focus(); },
+    sendChat(text) {
+      text = String(text || "").trim().slice(0, 200);
+      if (!text || !this.code) return;
+      const now = Date.now(); if (now - (this._lastChat || 0) < 700) return; this._lastChat = now;
+      const p = (this.room && this.room.players && this.room.players[this.me]) || {};
+      Golf.Net.push(`rooms/${this.code}/chat`, { uid: this.me, name: Golf.Net.user.name, color: p.color || "#fff", text, t: now });
+    },
+    renderChat(r) {
+      const el = this.chatEl();
+      el.classList.toggle("hidden", !this.code || !r);
+      if (!r) return;
+      const msgs = Object.entries(r.chat || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-30);
+      const last = msgs.length ? msgs[msgs.length - 1][0] : null;
+      if (last === this._chatLast) return;
+      const fresh = this._chatLast !== undefined;
+      this._chatLast = last;
+      $("chLog").innerHTML = msgs.map(([k, m]) => `<div class="chMsg" data-t="${m.t || 0}"><b style="color:${esc(m.color)}">${esc(m.name)}</b> ${esc(m.text)}</div>`).join("");
+      $("chLog").scrollTop = 1e6;
+      el.classList.add("recent"); clearTimeout(this._chatFade); this._chatFade = setTimeout(() => el.classList.remove("recent"), 9000);
+      if (fresh && msgs.length && msgs[msgs.length - 1][1].uid !== this.me) Golf.Audio.click && Golf.Audio.click();
     },
 
     // ---------------------------------------------------------------- HUD + scorecard
