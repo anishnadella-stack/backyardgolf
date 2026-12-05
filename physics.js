@@ -116,7 +116,7 @@
         // the trunk is solid — the ball caroms off it like off a post
         if (treeCool <= 0 && hole.trees.length && p.z < (hole.treeTop ?? Infinity)) {
           const q = g2();
-          for (const tr of (hole.treesNear ? hole.treesNear(q.x, q.y) : hole.trees)) {
+          for (const tr of (opts.noObstacles ? [] : hole.treesNear ? hole.treesNear(q.x, q.y) : hole.trees)) {
             const dx = q.x - tr.x, dy = q.y - tr.y, d2 = dx * dx + dy * dy;
             const trunkR = tr.kind === "palm" ? 0.2 : tr.kind === "cactus" ? 0.45 : 0.28;
             const crownLo = tr.base + tr.h * (tr.lo ?? 0.25);
@@ -155,7 +155,7 @@
           }
         }
         // spectators: the ball can clatter off someone in the gallery (lucky... or not)
-        if (hole.crowdNear && treeCool <= 0) {
+        if (hole.crowdNear && treeCool <= 0 && !opts.noObstacles) {
           const q = g2();
           for (const sp of hole.crowdNear(q.x, q.y)) {
             const dx = q.x - sp.x, dy = q.y - sp.y;
@@ -172,7 +172,7 @@
           }
         }
         // grandstands: solid
-        if (hole.stands && hole.stands.length && treeCool <= 0) {
+        if (hole.stands && hole.stands.length && treeCool <= 0 && !opts.noObstacles) {
           const q = g2();
           for (const st of hole.stands) {
             const rx = q.x - st.x, ry = q.y - st.y, along = -(rx * st.u.x + ry * st.u.y), across = rx * -st.u.y + ry * st.u.x;
@@ -188,7 +188,7 @@
           }
         }
         // bushes / shrubs at ground level: soak up pace
-        if (hole.shrubsNear) {
+        if (hole.shrubsNear && !opts.noObstacles) {
           const q = g2();
           for (const sh of hole.shrubsNear(q.x, q.y)) {
             const dx = q.x - sh.x, dy = q.y - sh.y;

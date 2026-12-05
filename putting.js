@@ -32,7 +32,8 @@
       let v0 = Math.sqrt(2 * Golf.SURFACES.green.rollRes * D);
       // putting is touchy: tempo controls pace, path controls line (and a poor stroke adds random error)
       if (swing) v0 *= 1 - swing.tempoErr * 0.08 + g() * 0.03 * (1.2 - q);
-      const errDeg = (swing ? swing.pathErr * 2.4 : 0) + g() * 0.4 * (1.2 - q);
+      const pm = Golf.Shot && Golf.Shot.mods && !deterministic ? Golf.Shot.mods({ type: "putter" }).putt : 1;   // career putting skill / putter
+      const errDeg = ((swing ? swing.pathErr * 2.4 : 0) + g() * 0.4 * (1.2 - q)) * pm;
       return { pos, speed: v0, dir: aim + errDeg * Math.PI / 180, putt: true, launchDeg: 0, spinRpm: 0, tiltDeg: 0 };
     },
 

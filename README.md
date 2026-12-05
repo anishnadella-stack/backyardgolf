@@ -304,3 +304,20 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
   - The values are in `Env.WEATHER` (environment.js).
 - Greens are a little less receptive: approach shots release a few more yards, and spin-back still works with full spin.
 - Splash can be chosen from any lie but is only suggested in bunkers. Outside sand it doesn't skip the lie penalty.
+
+## Career update
+- **Menu:** Quick Play · Multiplayer · Career · Practice · Settings (Settings has a new *How to play* page).
+- **Career** (`js/career.js`, data in `js/career-data.js`): 3 save slots (Firebase `users/<uid>/career/sN` when signed in, `localStorage` otherwise), Rookie/Pro/Legend per save.
+  - Paths: High School Phenom (Mini Tour, high ceiling), College / PGA Tour U (Korn Ferry), Mini Tour Grinder. Ladder: Mini Tour top 5 → Korn Ferry, KFT top 20 → PGA Tour, PGA top 100 keep cards.
+  - 14-event seasons: 8 regular, 4 majors (set up harder), 2 playoffs (top 70 → top 30). 18-course pool, ~14 used per year.
+  - 4 rounds, cut after R2, live leaderboard HUD. Each round: Play it out / Key moments / Sim. Sunday back nine is hand-played unless you sim the round. Quitting mid-round sims the rest.
+  - Practice rounds give course knowledge (9+ holes = 100%, quick sim = 50%).
+  - Field of real pros (ratings are game estimates from public stats), world ranking (top 50 → majors), season points, form, rivalries.
+  - Pressure meter: tighter perfect window, tempo wobble, spinless spin shots; softened by composure, caddie, course knowledge.
+  - Money buys equipment tiers (stock / tour-fitted / custom; distance / spin / control balls) that change the numbers in Career only. Staff: coach, caddie, manager with weekly salaries. Sponsors use real names with original badge art.
+  - News/press releases, sponsor offers, rivalries, stats, trophy room, season awards, Hall of Fame.
+  - Ryder Cup (odd years, US vs Europe) and Presidents Cup (even years, US vs International): top 6 + 6 captain's picks, foursomes / fourballs / singles in match play.
+- **13 new courses** (`courses-tour.js`, approximations): Torrey Pines South, Bethpage Black, Pinehurst No. 2, Riviera, Harbour Town, Whistling Straits, Kiawah Ocean, Muirfield Village, Bay Hill, Quail Hollow, Shinnecock Hills, Carnoustie, East Lake.
+- Two-tier greens (real 2–3 ft steps), sharper doglegs, bigger elevation (Augusta 2 drops ~100 ft, Augusta 10 ~110 ft).
+- 3–4 grandstands round every tour green (never in the line of play, on water or sand), low-poly spectators with legs, shirts, caps and hair, facing the action.
+- Fescue drifts and irregular gorse/brush; T100-style irons; red-line penalty relief on hittable ground; harder five-result swing meter; multiplayer up-to-hit banner and broadcast spectate camera; 5-message chat with scroll.

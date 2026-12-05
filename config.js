@@ -69,7 +69,7 @@ Golf.CONFIG = {
 
   // Shot shaping limits. Max |curve| and max backspin you can dial in, by club and lie.
   shaping: {
-    curveByClub: { wood: 1.0, hybrid: 0.9, longIron: 0.8, midIron: 0.65, shortIron: 0.5, wedge: 0.35, putter: 0 },
+    curveByClub: { wood: 1.0, hybrid: 0.95, longIron: 0.88, midIron: 0.82, shortIron: 0.75, wedge: 0.62, putter: 0 },
     backByClub:  { wood: 0.35, hybrid: 0.45, longIron: 0.75, midIron: 0.9, shortIron: 0.9, wedge: 1.0, putter: 0 },
     spinBackClasses: ["shortIron", "wedge"],   // only these can actually pull the ball back
     lie: { tee: 1, fairway: 1, firstCut: 0.85, fringe: 0.8, green: 1, rough: 0.55, deep: 0.3, bunker: 0.4, oob: 0.55 },

@@ -70,7 +70,8 @@
       if (n > 9 && setup.holes === "front") set = set.slice(0, 9);
       if (n > 9 && setup.holes === "back") set = set.slice(9);
       const k0 = Math.max(0, set.indexOf(setup.start));
-      G.order = set.map((_, k) => set[(k0 + k) % set.length]); G.roundPos = 0;
+      G.order = opts.order ? opts.order.slice() : set.map((_, k) => set[(k0 + k) % set.length]); G.roundPos = 0;
+      if (!G.career) { Golf.Shot.mods = null; Golf.Swing.pressure = 0; G.pressure = 0; }
       Golf.UI.close();
       if (opts.mp) return;                 // multiplayer: the room tells us which hole to load
       this.loadHole(G.order[0]);
@@ -94,6 +95,7 @@
       Golf.Env.randomize(this.windRange());
       if (G.mode === "mp") Golf.Multi.applyHole(H);   // everyone gets the same pin, wind and temperature
       Golf.Env.firmness = G.course.firmness ?? 1;
+      if (G.career && Golf.Career) Golf.Career.beforeHole(i, H);     // sims skipped holes, pressure, major setup
       Golf.Scene.buildHole(H);
       Golf.Scene.setPin(H.pin);
       Object.assign(G, { ball: { ...H.tee }, lie: "tee", strokes: 0, lastShot: null, lastSwing: null, lastTrail: null, view: "auto", greenRead: false, pred: null, shapeMenu: false, reliefOpts: null });
@@ -126,7 +128,10 @@
       this.loadHole(G.order ? G.order[G.roundPos] : G.hi + 1);
     },
 
-    roundOver() { return G.order ? G.roundPos >= G.order.length - 1 : G.hi >= 8; },
+    roundOver() {
+      if (G.career && G.career.match && Golf.Career.matchDecided()) return true;
+      return G.order ? G.roundPos >= G.order.length - 1 : G.hi >= 8;
+    },
 
     finishHole(strokes, pickedUp) {
       G.scores[G.hi] = strokes;
@@ -136,7 +141,8 @@
         Golf.UI.toast(`${strokes === 1 ? "HOLE IN ONE!" : nm[d0] || (d0 > 0 ? "+" + d0 : d0)} — waiting for the others`, 2600);
         Golf.UI.refresh(); return;
       }
-      if (this.roundOver() && G.mode === "round") {
+      if (G.career && Golf.Career.onHoleDone(strokes)) { Golf.UI.refresh(); return; }
+      if (this.roundOver() && G.mode === "round" && !G.career) {
         const c = G.course, tot = G.order.reduce((a, i) => a + (G.scores[i] || 0), 0), par = G.order.reduce((a, i) => a + c.holes[i].par, 0);
         Golf.Online.saveRound({ courseId: c.id, course: c.name, holesKey: (G.setup && G.setup.holes) || "all", holesLabel: G.order.length + " holes", total: tot, toPar: tot - par, mp: false });
       }
@@ -207,6 +213,7 @@
     },
 
     setClub(i, user) {
+      if (user && i !== G.clubIdx) Golf.Audio.clubClick();
       const nC = Golf.Clubs.clubs.length; G.clubIdx = ((i % nC) + nC) % nC;   // wraps: past the driver -> putter and back
       const avail = Golf.Clubs.shotTypesFor(this.club(), G.lie);
       if (!avail.includes(G.type)) G.type = avail.includes("splash") && G.lie === "bunker" ? "splash" : "normal";
@@ -219,7 +226,7 @@
     },
     cycleClub(d) { if (G.state === "address") this.setClub(G.clubIdx + d, true); },
     // (setClub with user=true re-projects the distance for the new club)
-    setType(k) { if (Golf.Clubs.shotTypesFor(this.club(), G.lie).includes(k)) { G.type = k; Golf.Golfer.setShot(k, G.lie); Golf.Golfer.place(G.ball, G.aim); Golf.Swing.difficulty = this.swingDifficulty(); if (G.planPower != null) G.retarget = true; this.markPred(); Golf.UI.refresh(); } },
+    setType(k) { if (Golf.Clubs.shotTypesFor(this.club(), G.lie).includes(k)) { if (k !== G.type) Golf.Audio.typeTick(); G.type = k; Golf.Golfer.setShot(k, G.lie); Golf.Golfer.place(G.ball, G.aim); Golf.Swing.difficulty = this.swingDifficulty(); if (G.planPower != null) G.retarget = true; this.markPred(); Golf.UI.refresh(); } },
     setShape(key, v) { G.shape[key] = Math.round(U.clamp(v, -1, 1) * 100) / 100; this.clampShape(); if (G.planPower != null && !this.club().putter) G.retarget = true; this.markPred(); Golf.UI.refresh(); },
 
     configureGolfer() {
@@ -437,7 +444,12 @@
     offerRelief(shot) {
       const H = G.hole, sim = shot.sim, pin = H.pin;
       const dPin = (p) => Math.hypot(p.x - pin.x, p.y - pin.y);
-      const dry = (x, y) => !H.waterAt(x, y) && H.surfaceAt(x, y) !== "oob";
+      const inPA = (x, y) => !!Golf.Course.inPenaltyArea(H, x, y);                 // inside the red/yellow line
+      const dry = (x, y) => !H.waterAt(x, y) && !inPA(x, y) && H.surfaceAt(x, y) !== "oob";
+      const slopeDeg = (x, y) => { const n = H.normalAt(x, y); return Math.acos(Math.min(1, Math.abs(n.z))) * 180 / Math.PI; };
+      const blocked = (x, y) => (H.treesNear ? H.treesNear(x, y) : H.trees).some((t) => Math.hypot(t.x - x, t.y - y) < Math.max(1.2, (t.trunk || 0.4) + 1));
+      /** A spot you can actually hit from: dry, outside the line, not sand, not under a tree, gentle slope. */
+      const playable = (x, y, maxSlope = 8) => dry(x, y) && H.surfaceAt(x, y) !== "bunker" && !blocked(x, y) && slopeDeg(x, y) <= maxSlope;
       const at = (x, y) => ({ x, y, z: H.heightAt(x, y), lie: H.surfaceAt(x, y) });
       const lieRank = { fairway: 0, fringe: 1, firstCut: 1, tee: 1, rough: 2, green: 2, deep: 3, bunker: 4 };
       const opts = [];
@@ -446,31 +458,34 @@
       if (sim.result === "water") {
         const ev = sim.events.find((e) => e.type === "water");
         const water = H.waterAt(ev.x, ev.y) || H.water[0];
-        // estimated point where the ball last crossed the edge of the penalty area
+        // estimated point where the ball last crossed the RED/YELLOW LINE (the penalty-area margin), not the water's edge
         let E = null;
-        for (const f of shot.frames) { if (f.t > ev.t) break; if (dry(f.x, f.y)) E = { x: f.x, y: f.y }; }
+        for (const f of shot.frames) { if (f.t > ev.t) break; if (!inPA(f.x, f.y) && !H.waterAt(f.x, f.y)) E = { x: f.x, y: f.y }; }
         if (!E) E = { x: shot.start.x, y: shot.start.y };
         const color = water.color || "yellow";
         opts.push(sd);
         // back-on-the-line: keep the crossing point between the hole and the drop
         const dx = E.x - pin.x, dy = E.y - pin.y, l = Math.hypot(dx, dy) || 1;
-        for (let k = 1; k < 200; k += 0.5) {
-          const x = E.x + (dx / l) * k, y = E.y + (dy / l) * k;
-          if (dry(x, y) && H.surfaceAt(x, y) !== "bunker") {
-            const kk = k + 1.5, p = at(E.x + (dx / l) * kk, E.y + (dy / l) * kk);
-            if (dry(p.x, p.y)) opts.push({ key: "line", label: "Back-on-the-line relief", strokes: 1, desc: "Drop on the line from the hole through where it crossed, any distance back.", pos: p });
-            break;
+        for (let k = 1, found = false; k < 250 && !found; k += 0.5) {
+          for (const lim of [8, 12]) {   // first spot back on the line you can hit from (gentle slope preferred)
+            const x = E.x + (dx / l) * (k + 1.5), y = E.y + (dy / l) * (k + 1.5);
+            if (playable(x, y, lim) && (lim === 8 || k > 60)) { opts.push({ key: "line", label: "Back-on-the-line relief", strokes: 1, desc: "Drop on the line from the hole through where it crossed, any distance back.", pos: at(x, y) }); found = true; break; }
           }
         }
-        if (color === "red") { // lateral relief: two club-lengths, no nearer the hole
+        if (color === "red") { // lateral relief: two club-lengths from where it crossed the red line, no nearer the hole
           let best = null;
-          for (let r = 0.5; r <= 2.5; r += 0.5) for (let a = 0; a < 24; a++) {
-            const x = E.x + Math.cos((a / 24) * Math.PI * 2) * r, y = E.y + Math.sin((a / 24) * Math.PI * 2) * r;
-            if (!dry(x, y) || dPin({ x, y }) < dPin(E) - 0.05) continue;
-            const p = at(x, y), rk = (lieRank[p.lie] ?? 3) + r * 0.05;
-            if (!best || rk < best.rk) best = { ...p, rk };
-          }
-          if (best) opts.push({ key: "lateral", label: "Lateral relief", strokes: 1, desc: "Drop within two club-lengths of where it crossed, no nearer the hole.", pos: best });
+          const tryRing = (rMax, maxSlope) => {
+            for (let r = 0.5; r <= rMax; r += 0.5) for (let a = 0; a < 32; a++) {
+              const x = E.x + Math.cos((a / 32) * Math.PI * 2) * r, y = E.y + Math.sin((a / 32) * Math.PI * 2) * r;
+              if (!playable(x, y, maxSlope) || dPin({ x, y }) < dPin(E) - 0.05) continue;
+              const p = at(x, y), rk = (lieRank[p.lie] ?? 3) + slopeDeg(x, y) * 0.15 + r * 0.05;
+              if (!best || rk < best.rk) best = { ...p, rk };
+            }
+          };
+          tryRing(2.5, 8);
+          if (!best) tryRing(2.5, 14);              // the relief area is all bank: take the flattest spot in it
+          if (!best) tryRing(8, 10);                // nothing hittable: nearest playable spot just outside
+          if (best) opts.push({ key: "lateral", label: "Lateral relief", strokes: 1, desc: "Drop within two club-lengths of where it crossed the red line, no nearer the hole.", pos: best });
         }
         if (H.dropZone) opts.push({ key: "dz", label: "Drop zone", strokes: 1, desc: "Play from the marked drop zone.", pos: at(H.dropZone.x, H.dropZone.y) });
         this.showRelief(`${color === "red" ? "Red" : "Yellow"} penalty area`, "Your ball is in the water. One penalty stroke, then choose your relief:", opts);
@@ -538,7 +553,6 @@
     },
 
     toAddress() {
-      if (G.hole && G.ball) Golf.Scene.grassNear(G.ball, G.hole);
       G.lie = G.hole.surfaceAt(G.ball.x, G.ball.y);
       if (G.lie === "water" || G.lie === "oob") G.lie = "rough";
       if (G.mode === "mp") setTimeout(() => Golf.Multi.afterMyShot(), 0);   // my shot resolved -> publish & pass the turn
@@ -555,9 +569,11 @@
       if (onGreen) Golf.UI.toast("Green read on — G to hide", 2200);
       G.view = "auto";
       Golf.UI.refresh();
+      if (G.mode === "mp" && Golf.Multi.watch) Golf.Multi.startWatch(Golf.Multi.watch.uid);   // still someone else's turn
     },
 
     addressCamera(snap) {
+      if (G.mode === "mp" && Golf.Multi.watch) return;   // the broadcast camera is on whoever is hitting
       const putt = this.club().putter;
       Golf.Camera.setMode(G.view === "target" ? "overhead" : putt ? "putt" : "address", { snap });
     },
@@ -596,7 +612,8 @@
       Golf.Swing.reset();
       if (G.hole && !G.atHome) Golf.UI.showPause(); else Golf.UI.showHome();
     },
-    quitToHome() {
+    quitToHome(fromCareer) {
+      if (G.career && !fromCareer && Golf.Career.abandon()) return;   // career: sim the rest / end practice
       Golf.Env.weather = "clear"; Golf.Scene.setWeather("clear");
       if (Golf.Multi && Golf.Multi.code) { Golf.Multi.leave(true); }
       Golf.Swing.reset(); Golf.Scene.unpoolCrowd && Golf.Scene.unpoolCrowd();
@@ -733,6 +750,7 @@
           // Shift + left-drag: left/right = draw/fade, up/down = topspin/backspin
           orbit = { x: e.clientX, y: e.clientY, spin: true }; canvas.setPointerCapture(e.pointerId); return;
         }
+        if (G.view === "target") { Golf.UI.toast("Press Space to return to address", 1200); return; }
         if (G.mode === "mp" && !Golf.Multi.myTurn() && !G.practice) { Golf.UI.toast(Golf.Multi.room && Golf.Multi.room.turn ? `${Golf.Multi.nameOf(Golf.Multi.room.turn)} is playing` : "Waiting…", 1200); return; }
         if (Golf.Swing.pointerDown(e.clientX, e.clientY, performance.now())) { canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); }
       });
@@ -898,7 +916,8 @@
       const lie = { tee: 1, fairway: 1, fringe: 1.05, firstCut: 1.1, rough: 1.35, deep: 1.75, bunker: G.type === "splash" ? 1.15 : 1.55 }[G.lie] || 1.2;
       const deck = club.id === "D" && G.lie !== "tee" ? 1.8 : 1;            // driver off the deck
       const sl = Golf.Shot.lieSlope(G.hole, G.ball, G.aim);
-      return lie * deck * (1 + Math.abs(sl.alongDeg) * 0.03 + Math.abs(sl.sideDeg) * 0.045);
+      const career = G.career && Golf.Career.st ? Golf.Career.diffCfg().swing * (1 + 0.4 * (G.pressure || 0)) : 1;   // pressure: smaller "perfect" window
+      return lie * deck * career * (1 + Math.abs(sl.alongDeg) * 0.03 + Math.abs(sl.sideDeg) * 0.045);
     },
 
     limits() { return Golf.Clubs.shapeLimits(this.club(), G.lie); },
@@ -958,6 +977,9 @@
         Golf.Scene.showAim({ target: G.target, visible: !this.club().putter && !!G.pred && !G.practice });
         Golf.Scene.shotLineVisible(!this.club().putter && !!G.shotLine && G.view !== "target" && !G.practice);
         this._camCtx = null;
+      }
+      if (G.mode === "mp" && Golf.Multi.watch) {   // watching someone else hit: broadcast camera on them
+        const sc = Golf.Multi.spectateCtx(); if (sc) { this._camCtx = sc; Golf.Scene.showAim({ visible: false }); Golf.Scene.shotLineVisible(false); }
       }
       if (G.state !== "address") { Golf.Scene.showAimLine(null); Golf.Scene.shotLineVisible(false); }
       if (G.state === "flight") { if (this.playback(dt, G.lastShot, false)) this.onRest(); }

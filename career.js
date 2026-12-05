@@ -1,0 +1,973 @@
+/**
+ * CAREER MODE (single player)
+ *
+ * A pro's life from the Mini Tour to the majors: 3 save slots (cloud when signed in, local
+ * otherwise), 14-event seasons (8 regular, 4 majors, 2 playoffs), 4-round tournaments with a
+ * cut and a live leaderboard, a world ranking and season points list, pressure, money,
+ * equipment, staff, sponsors, news, stats, trophies, awards, Hall of Fame, and the Ryder /
+ * Presidents Cups in match play.
+ *
+ * The hand-played holes run through the normal game (G.career is set); every other score is
+ * simulated from ratings. Ratings of real pros are estimates (see career-data.js).
+ */
+(function () {
+  const D = Golf.CareerData, U = Golf.util;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const rnd = Math.random, pick = (a) => a[Math.floor(rnd() * a.length)];
+  const gauss = () => { let u = 0, v = 0; while (!u) u = rnd(); while (!v) v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const money = (n) => (n < 0 ? "-" : "") + "$" + Math.abs(Math.round(n)).toLocaleString("en-US");
+  const tp = (n) => (n === 0 ? "E" : n > 0 ? "+" + n : String(n));
+  const ord = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
+  const START_YEAR = 2027;
+  const POOL = () => COURSES.filter((c) => c.holes.length >= 18).map((c) => c.id);
+  const ci = (id) => COURSES.findIndex((c) => c.id === id);
+  const TEAMS = { US: "United States", EU: "Europe", INT: "International" };
+  const NATIONS = [["USA", "US"], ["England", "EU"], ["Scotland", "EU"], ["Ireland", "EU"], ["Northern Ireland", "EU"], ["Spain", "EU"], ["Sweden", "EU"], ["Norway", "EU"], ["Denmark", "EU"],
+    ["Germany", "EU"], ["France", "EU"], ["Italy", "EU"], ["Belgium", "EU"], ["Austria", "EU"], ["Canada", "INT"], ["Australia", "INT"], ["South Africa", "INT"], ["Japan", "INT"],
+    ["South Korea", "INT"], ["Chile", "INT"], ["Colombia", "INT"], ["Mexico", "INT"], ["Argentina", "INT"], ["New Zealand", "INT"], ["India", "INT"], ["China", "INT"]];
+
+  const Career = {
+    st: null, slot: null, ev: null,
+
+    // ================================================================== saves
+    key: (n) => `backyard.career.${n}`,
+    async readSlot(n) {
+      let local = null, cloud = null;
+      try { local = JSON.parse(localStorage.getItem(this.key(n)) || "null"); } catch (e) { local = null; }
+      const N = Golf.Net;
+      if (N && N.online) { try { const c = await N.get(`users/${N.user.uid}/career/s${n}`); if (c && c.json) cloud = JSON.parse(c.json); } catch (e) { console.warn("career cloud read", e); } }
+      if (cloud && (!local || (cloud.saved || 0) > (local.saved || 0))) return cloud;
+      return local;
+    },
+    save() {
+      if (!this.st) return;
+      this.st.saved = Date.now();
+      const json = JSON.stringify(this.st);
+      try { localStorage.setItem(this.key(this.slot), json); } catch (e) { console.warn("career local save", e); }
+      const N = Golf.Net;
+      if (N && N.online) Promise.resolve(N.set(`users/${N.user.uid}/career/s${this.slot}`, { json, saved: this.st.saved })).catch((e) => console.warn("career cloud save", e));
+    },
+    async deleteSlot(n) {
+      try { localStorage.removeItem(this.key(n)); } catch (e) { /* */ }
+      const N = Golf.Net; if (N && N.online) try { await N.remove(`users/${N.user.uid}/career/s${n}`); } catch (e) { /* */ }
+    },
+
+    // ================================================================== new career / world
+    create({ name, nation, path, diff, slot, style }) {
+      const P = D.PATHS[path], team = (NATIONS.find((x) => x[0] === nation) || ["USA", "US"])[1];
+      const b = P.base, j = () => Math.round(gauss() * 2);
+      const st = {
+        v: 1, name, nation, team, path, diff, style: style || "scott", year: START_YEAR, week: 0, age: P.age, seasonNo: 1,
+        tour: P.tour, pgaSeasons: 0,
+        attrs: { drive: b + j(), acc: b + j(), app: b + j(), sg: b + j(), putt: b + j(), comp: b - 4 + (P.composure || 0) + j() },
+        potential: path === "phenom" ? 97 : path === "college" ? 93 : 89, growth: P.growth, focus: "app", xpBank: 0,
+        money: P.money, equip: { driver: 0, irons: 0, wedges: 0, putter: 0, ball: "distance", owned: { ball: ["distance"] } },
+        staff: { coach: 0, caddie: 0, manager: 0 }, sponsors: [], offers: [], news: [], knowledge: {},
+        stats: { events: 0, rounds: 0, strokes: 0, parSum: 0, wins: 0, top10: 0, cuts: 0, cutsPlayed: 0, earnings: 0, majors: 0, best: null, holeIn1: 0, cups: 0, cupPts: 0 },
+        trophies: [], awards: [], rivals: {}, hof: false, history: [],
+      };
+      st.world = this.buildWorld(st);
+      st.season = this.newSeason(st);
+      this.st = st; this.slot = slot;
+      this.news(`${name} turns pro`, `${D.PATHS[path].name} ${name} (${nation}) begins life on the ${this.tourName(st.tour)}. "I've dreamed about this since I was a kid."`, "press");
+      this.save();
+      return st;
+    },
+
+    buildWorld(st) {
+      const p = {};
+      const sorted = D.PROS.slice().sort((a, b) => b.ovr - a.ovr);
+      sorted.forEach((x, i) => { p[x.id] = { id: x.id, name: x.name, team: x.team, tour: x.tour === "LIV" ? "liv" : "pga", ovr: x.ovr, form: 0, pts: Math.round(420 * Math.exp(-i / 11) + 40), wins: 0, majors: 0, real: true }; });
+      const names = new Set([...D.PROS.map((x) => x.name), st.name]);
+      const gen = (tour, n, lo, hi, pts) => {
+        for (let i = 0; i < n; i++) {
+          const id = `g${tour}${i}`, team = pick(["US", "US", "US", "EU", "INT"]);
+          let nm; do nm = `${pick(D.FIRST)} ${pick(D.LAST)}`; while (names.has(nm));
+          names.add(nm);
+          p[id] = { id, name: nm, team, tour, ovr: Math.round(lo + rnd() * (hi - lo)), form: 0, pts: Math.round(pts * (0.3 + rnd())), wins: 0, majors: 0 };
+        }
+      };
+      gen("pga", 64, 74, 80, 30); gen("kft", 90, 68, 76, 8); gen("mini", 70, 58, 69, 1);
+      p.me = { id: "me", name: st.name, team: st.team, tour: st.tour, ovr: 0, form: 0, pts: 0, wins: 0, majors: 0, me: true };
+      return p;
+    },
+    tourName: (id) => (D.TOURS.find((t) => t.id === id) || { name: "LIV Golf" }).name,
+    tourOf: (id) => D.TOURS.find((t) => t.id === id),
+
+    /** Schedules for all three tours. PGA: 8 regular, 4 majors, 2 playoffs; ~70-80% of the course pool used per year. */
+    newSeason(st) {
+      const y = st.year, pool = POOL(), ev = {};
+      const used = new Set();
+      const majors = {};
+      for (const k of ["masters", "pgachamp", "usopen", "open"]) {
+        const v = D.MAJORS[k].venues.filter((id) => pool.includes(id)); let id = v[(y - START_YEAR) % v.length];
+        if (used.has(id)) id = v.find((x) => !used.has(x)) || id;
+        majors[k] = id; used.add(id);
+      }
+      const p1 = shuffle(D.PLAYOFFS.play1.venues.filter((id) => pool.includes(id) && !used.has(id)))[0] || "bayhill"; used.add(p1); used.add("eastlake");
+      const rest = shuffle(pool.filter((id) => !used.has(id)));
+      if (rest.includes("stadium")) { rest.splice(rest.indexOf("stadium"), 1); rest.unshift("stadium"); }
+      const regs = shuffle(rest.slice(0, 8));
+      let r = 0;
+      ev.pga = D.SLOTS.map((slot, i) => {
+        if (D.MAJORS[slot]) return { slot, kind: "major", key: slot, name: D.MAJORS[slot].name, course: majors[slot], purse: D.MAJORS[slot].purse, owgr: D.MAJORS[slot].owgr };
+        if (slot === "play1") return { slot, kind: "playoff", name: D.PLAYOFFS.play1.name, course: p1, purse: D.PLAYOFFS.play1.purse, owgr: D.PLAYOFFS.play1.owgr, fieldN: 70 };
+        if (slot === "play2") return { slot, kind: "playoff", name: D.PLAYOFFS.play2.name, course: "eastlake", purse: D.PLAYOFFS.play2.purse, owgr: D.PLAYOFFS.play2.owgr, fieldN: 30, noCut: true };
+        const c = regs[r++] || pick(pool);
+        return { slot, kind: c === "stadium" ? "flagship" : "reg", name: D.EVENT_NAMES[c] || "Tour Classic", course: c, purse: c === "stadium" ? 25000000 : D.TOURS[2].purse, owgr: c === "stadium" ? 80 : 40 };
+      });
+      for (const t of ["kft", "mini"]) {
+        const T = this.tourOf(t), cs = shuffle(pool).slice(0, 14);
+        ev[t] = cs.map((c, i) => ({ slot: i >= 12 ? "finals" : "reg", kind: i >= 12 ? "finals" : "reg", name: `${t === "kft" ? "" : "Mini Tour "}${(COURSES[ci(c)] || { name: c }).name.replace(/ \(.*\)/, "")} ${i >= 12 ? "Finals" : pick(["Classic", "Open", "Championship", "Invitational"])}`.trim(),
+          course: c, purse: T.purse * (i >= 12 ? 1.5 : 1), owgr: T.owgr * (i >= 12 ? 1.4 : 1) }));
+      }
+      return { ev, pts: { pga: {}, kft: {}, mini: {} }, results: [], winners: [] };
+    },
+
+    // ================================================================== ratings
+    ovr(st = this.st) { const a = st.attrs; return a.drive * 0.2 + a.acc * 0.15 + a.app * 0.3 + a.sg * 0.15 + a.putt * 0.2; },
+    owgrList() { return Object.values(this.st.world).filter((p) => p.tour !== "none").sort((a, b) => b.pts - a.pts); },
+    owgrRank(id = "me") { return this.owgrList().findIndex((p) => p.id === id) + 1; },
+    seasonList(tour) { const pts = this.st.season.pts[tour] || {}; return Object.values(this.st.world).filter((p) => p.tour === tour).map((p) => ({ ...p, sp: pts[p.id] || 0 })).sort((a, b) => b.sp - a.sp); },
+    diffCfg() { return D.DIFFICULTY[this.st.diff] || D.DIFFICULTY.pro; },
+    courseDiff(e) { return (e.kind === "major" ? 1.9 : e.kind === "playoff" || e.kind === "flagship" ? 0.6 : 0) + (this.tourOf(e.tour) && this.tourOf(e.tour).tier < 2 ? -0.6 : 0); },
+    /** Expected round score vs par for a player. */
+    mRound(p, e) {
+      const isMe = p.id === "me";
+      const r = isMe ? this.ovr() : p.ovr;
+      let m = this.courseDiff(e) - (r + (p.form || 0) - 80) * 0.17;
+      if (!isMe) m -= this.diffCfg().field;
+      else m -= (this.st.knowledge[e.course] || 0) * 0.6;
+      return m;
+    },
+    simHoles(m, pars) {
+      const base = m / 18 / 0.95 + 0.078;   // calibrated so the 18-hole mean comes out at m
+      return pars.map((par) => {
+        const x = base + (par === 5 ? -0.3 : par === 3 ? 0.12 : 0.04) + gauss() * 0.66;
+        let d = x < -1.55 ? -2 : x < -0.5 ? -1 : x < 0.55 ? 0 : x < 1.6 ? 1 : x < 2.6 ? 2 : 3;
+        if (par === 3 && d < -1) d = rnd() < 0.02 ? -2 : -1;
+        return par + d;
+      });
+    },
+
+    // ================================================================== week / events
+    curEvent() {
+      const st = this.st; if (st.week >= 14) return null;
+      const e = { ...st.season.ev[st.tour === "liv" ? "pga" : st.tour][st.week], tour: st.tour, week: st.week };
+      // a lower-tour player in the world top 50 gets the major invite that week
+      const pg = st.season.ev.pga[st.week];
+      if (st.tour !== "pga" && pg.kind === "major" && this.owgrRank() <= 50) return { ...pg, tour: "pga", week: st.week, invite: true };
+      return e;
+    },
+    /** Who tees it up this week. Returns ids; "me" included when eligible. */
+    fieldFor(e) {
+      const W = this.st.world, all = Object.values(W);
+      if (e.tour !== "pga") {
+        const T = this.tourOf(e.tour);
+        return shuffle(all.filter((p) => p.tour === e.tour)).slice(0, T.field - 1).map((p) => p.id).filter((id) => id !== "me").concat(this.st.tour === e.tour ? ["me"] : []);
+      }
+      if (e.kind === "major") {
+        const ow = this.owgrList(), ids = new Set(ow.slice(0, 50).map((p) => p.id));
+        all.filter((p) => p.majors > 0 || this.st.season.winners.includes(p.id)).forEach((p) => ids.add(p.id));
+        for (const p of shuffle(all.filter((p) => p.tour === "pga"))) { if (ids.size >= 78) break; ids.add(p.id); }
+        if (this.st.tour !== "pga" && !e.invite) ids.delete("me");
+        if (this.st.tour === "pga" && !(this.owgrRank() <= 50 || this.st.season.winners.includes("me") || this.st.stats.majors > 0)) {
+          // PGA Tour members outside the top 50 who haven't won: only the PGA Championship takes the top of the season list
+          const sl = this.seasonList("pga"), pos = sl.findIndex((p) => p.id === "me") + 1;
+          if (!(e.key === "pgachamp" && pos <= 70)) ids.delete("me");
+        }
+        if (e.invite) ids.add("me");
+        return [...ids];
+      }
+      if (e.kind === "playoff") return this.seasonList("pga").slice(0, e.fieldN).map((p) => p.id);
+      const tourP = all.filter((p) => p.tour === "pga").sort((a, b) => b.pts - a.pts);
+      const ids = tourP.filter((p, i) => p.id === "me" || rnd() < (i < 20 ? 0.75 : 0.62)).slice(0, 78).map((p) => p.id);
+      if (this.st.tour === "pga" && !ids.includes("me")) ids[ids.length - 1] = "me";
+      return ids;
+    },
+
+    /** Start the current week's tournament (me in the field). */
+    startEvent() {
+      const e = this.curEvent(), st = this.st;
+      const C = COURSES[ci(e.course)], pars = C.holes.map((h) => h.par);
+      const field = this.fieldFor(e);
+      const T = this.tourOf(e.tour);
+      if (T && T.fee && st.tour === e.tour) { st.money -= T.fee; }
+      const wx = rnd(), weather = wx < 0.78 ? "clear" : wx < 0.88 ? "overcast" : wx < 0.97 ? "rain" : "holy";
+      this.ev = { ...e, pars, par: pars.reduce((a, b) => a + b, 0), field, R: [], round: 1, cut: null, mc: [], weather, cutTop: e.noCut ? 999 : e.tour === "pga" ? (e.kind === "major" ? 50 : 50) : T.cutTop };
+      st.event = this.ev;
+      this.prepRound();
+      this.save();
+    },
+    prepRound() {
+      const ev = this.ev, W = this.st.world, R = {};
+      for (const id of ev.field) {
+        if (ev.mc.includes(id)) continue;
+        R[id] = id === "me" ? Array(18).fill(null) : this.simHoles(this.mRound(W[id], ev) + gauss() * 0.9, ev.pars);
+      }
+      ev.R[ev.round - 1] = R;
+    },
+    myThru() { const r = this.ev.R[this.ev.round - 1]; return r && r.me ? r.me.filter((x) => x != null).length : 0; },
+    /** Live standings. */
+    board() {
+      const ev = this.ev, W = this.st.world, thru = this.myThru(), rows = [];
+      for (const id of ev.field) {
+        let tot = 0, rounds = [], th = 18;
+        for (let r = 0; r < ev.round; r++) {
+          const S = ev.R[r] && ev.R[r][id]; if (!S) continue;
+          let s = 0, n = 0;
+          const cur = r === ev.round - 1;
+          S.forEach((v, i) => { if (v == null) return; if (cur && id !== "me" && i >= thru && !ev.roundDone) return; s += v - ev.pars[i]; n++; });
+          if (cur) th = n;
+          tot += s; rounds.push(n === 18 ? S.reduce((a, b) => a + b, 0) : null);
+        }
+        rows.push({ id, name: W[id] ? W[id].name : id, tot, thru: th, rounds, mc: ev.mc.includes(id), me: id === "me" });
+      }
+      rows.sort((a, b) => (a.mc - b.mc) || a.tot - b.tot);
+      let pos = 0, last = null;
+      rows.forEach((r, i) => { if (r.mc) { r.pos = "MC"; return; } if (r.tot !== last) { pos = i + 1; last = r.tot; } r.posN = pos; });
+      rows.forEach((r) => { if (!r.mc) r.pos = (rows.filter((q) => !q.mc && q.tot === r.tot).length > 1 ? "T" : "") + r.posN; });
+      return rows;
+    },
+
+    // ================================================================== playing a round
+    keyHoles(round) {
+      const ev = this.ev, C = COURSES[ci(ev.course)], h = C.holes.map((d, i) => ({ i, par: d.par, len: d.len }));
+      if (round === 4) {
+        const front = shuffle(h.filter((x) => x.i < 9 && (x.par === 5 || x.len > 440))).slice(0, 3).map((x) => x.i);
+        return [...new Set([...front, 9, 10, 11, 12, 13, 14, 15, 16, 17])].sort((a, b) => a - b);
+      }
+      const par5 = h.filter((x) => x.par === 5).sort(() => rnd() - 0.5).slice(0, 2);
+      const hard4 = h.filter((x) => x.par === 4).sort((a, b) => b.len - a.len).slice(0, 2);
+      const par3 = h.filter((x) => x.par === 3).sort(() => rnd() - 0.5).slice(0, 1);
+      return [...new Set([...par5, ...hard4, ...par3].map((x) => x.i).concat([17]))].sort((a, b) => a - b);
+    },
+    /** mode: "all" | "key" | "sim" */
+    playRound(mode) {
+      const ev = this.ev;
+      if (mode === "sim") { this.simMyHoles(18); this.roundComplete(); return; }
+      const order = mode === "all" ? [...Array(18).keys()] : this.keyHoles(ev.round);
+      this.launch(order, { kind: "event" });
+    },
+    launch(order, extra) {
+      const ev = this.ev || {}, G = Golf.Game.state;
+      Golf.Game.prefs.style !== this.st.style && Golf.Golfer.setStyle(this.st.style, (Golf.Game.prefs.looks || {})[this.st.style]);
+      G.career = { live: true, ...extra };
+      Golf.Shot.mods = (club) => this.mods(club);
+      Golf.Game.startRound(ci(extra.course || ev.course), { tees: "tips", wind: "course", weather: extra.weather || ev.weather || "clear", start: order[0], holes: "all" }, { order });
+      this.hud(true);
+    },
+    /** Fill my simulated holes up to (not including) hole i. */
+    simMyHoles(upto) {
+      const ev = this.ev, S = ev.R[ev.round - 1].me;
+      const m = this.mRound(this.st.world.me, ev), sim = this.simHoles(m, ev.pars);
+      const G = Golf.Game.state;
+      for (let k = 0; k < Math.min(18, upto); k++) if (S[k] == null) { S[k] = sim[k]; if (G.career && G.scores) G.scores[k] = sim[k]; }
+    },
+
+    /** Game hook: about to load hole i. */
+    beforeHole(i, H) {
+      const G = Golf.Game.state, cc = G.career; if (!cc) return;
+      if (cc.kind === "event") this.simMyHoles(i);
+      if (cc.kind === "match") this.matchCatchUp(i);
+      if (cc.kind === "event" && (this.ev.kind === "major")) { H.roughSeverity = (H.roughSeverity || 0) + 0.06; Golf.Env.firmness *= 1.07; }
+      G.pressure = cc.kind === "practice" ? 0 : this.pressure(i);
+      Golf.Swing.pressure = G.pressure;
+      this.hud(true);
+    },
+    /** Game hook: hole finished. Returns true when Career handled the flow. */
+    onHoleDone(strokes) {
+      const G = Golf.Game.state, cc = G.career; if (!cc) return false;
+      if (cc.kind === "practice") { cc.holes = (cc.holes || 0) + 1; return false; }
+      if (cc.kind === "match") return this.matchHole(G.hi, strokes);
+      const ev = this.ev; ev.R[ev.round - 1].me[G.hi] = strokes;
+      if (strokes === 1) this.st.stats.holeIn1++;
+      this.hud(true);
+      if (Golf.Game.roundOver()) {
+        this.simMyHoles(18);
+        setTimeout(() => this.roundComplete(), 1300);
+        Golf.UI.toast(`Round ${ev.round} in: ${this.myRoundLine()}`, 2400);
+        return true;
+      }
+      return false;
+    },
+    myRoundLine() { const ev = this.ev, S = ev.R[ev.round - 1].me; const s = S.reduce((a, b) => a + (b || 0), 0); return `${s} (${tp(s - ev.par)})`; },
+    /** Quitting mid-round: sim the rest so the event carries on. */
+    abandon() {
+      const G = Golf.Game.state, cc = G.career; if (!cc) return false;
+      if (cc.kind === "practice") { this.endPractice(); return true; }
+      if (cc.kind === "match") { this.matchSimRest(); return true; }
+      this.simMyHoles(18); Golf.UI.toast("Simulating the rest of your round…", 1800);
+      this.roundComplete(); return true;
+    },
+    leaveGame() {
+      const G = Golf.Game.state;
+      G.career = null; G.pressure = 0; Golf.Swing.pressure = 0; Golf.Shot.mods = null;
+      this.hud(false);
+      Golf.Golfer.setStyle(Golf.Game.prefs.style || "scott", (Golf.Game.prefs.looks || {})[Golf.Game.prefs.style || "scott"]);
+      Golf.Game.quitToHome(true);
+    },
+    roundComplete() {
+      const ev = this.ev, st = this.st, S = ev.R[ev.round - 1].me;
+      st.stats.rounds++; st.stats.strokes += S.reduce((a, b) => a + b, 0); st.stats.parSum += ev.par;
+      ev.roundDone = true;
+      if (ev.round === 2 && !ev.noCut) {
+        const b = this.board(), line = b[Math.min(ev.cutTop, b.length) - 1].tot;
+        ev.cutLine = line;
+        ev.mc = b.filter((r) => r.tot > line).map((r) => r.id);
+      }
+      this.save();
+      if (Golf.Game.state.career) this.leaveGame();
+      this.showRoundSummary();
+    },
+    nextRound() {
+      const ev = this.ev;
+      if (ev.mc.includes("me") || ev.round >= 4) {
+        // finish everyone else's remaining rounds
+        while (ev.round < 4) { ev.round++; ev.roundDone = false; this.prepRound(); }
+        ev.roundDone = true;
+        this.finishEvent(); return;
+      }
+      ev.round++; ev.roundDone = false; this.prepRound(); this.save(); this.showEvent();
+    },
+
+    // ================================================================== pressure
+    pressure(i) {
+      const st = this.st, G = Golf.Game.state, cc = G.career;
+      let P = 0;
+      if (cc.kind === "match") {
+        const m = cc.match, rem = 18 - i;
+        P = 0.3 + (Math.abs(m.status) <= 1 ? 0.25 : 0.1) + (rem <= 4 ? 0.2 : 0) + (m.session === "singles" ? 0.1 : 0);
+      } else {
+        const ev = this.ev, b = this.board(), me = b.find((r) => r.me), lead = b[0].tot, gap = me.tot - lead;
+        P = [0.08, 0.12, 0.25, 0.4][ev.round - 1] + (ev.kind === "major" ? 0.15 : ev.kind === "playoff" || ev.kind === "flagship" ? 0.08 : 0);
+        if (ev.round >= 3 && gap <= 2) P += 0.25;
+        else if (ev.round >= 3 && gap <= 5) P += 0.1;
+        if (ev.round === 4 && i >= 9) P += 0.12;
+        if (ev.round === 4 && i >= 15 && gap <= 2) P += 0.12;
+        if (ev.round === 2 && ev.cutLine == null && !ev.noCut) { const cl = b[Math.min(ev.cutTop, b.length) - 1].tot; if (Math.abs(me.tot - cl) <= 1 && i >= 12) P += 0.2; }
+        P *= 1 - 0.2 * (st.knowledge[ev.course] || 0);
+      }
+      P *= this.diffCfg().pressure;
+      P *= U.clamp(1 - (st.attrs.comp - 50) * 0.008, 0.45, 1.2);
+      P *= 1 - 0.08 * st.staff.caddie;
+      return U.clamp(P, 0, 1);
+    },
+
+    /** Equipment + attribute effects on a shot (career only). */
+    mods(club) {
+      const st = this.st, a = st.attrs, e = st.equip, ball = D.EQUIP.balls[e.ball] || D.EQUIP.balls.distance;
+      const wood = club.type === "wood" || club.type === "hybrid", wedge = club.type === "wedge";
+      const P = Golf.Game.state.pressure || 0;
+      let disp = wood ? 1 - (a.acc - 75) * 0.012 - e.driver * 0.02 : wedge ? 1 - (a.sg - 75) * 0.011 - e.wedges * 0.04 : 1 - (a.app - 75) * 0.012 - e.irons * 0.07;
+      disp *= 1 + ball.disp;
+      return {
+        speed: 1 + (wood ? (a.drive - 75) * 0.0022 + e.driver * 0.012 : (a.drive - 75) * 0.0009) + ball.speed,
+        disp: U.clamp(disp, 0.55, 1.5),
+        spin: 1 + (wedge ? e.wedges * 0.05 : 0) + ball.spin,
+        putt: U.clamp((1 - (a.putt - 75) * 0.012) * (1 - 0.08 * e.putter), 0.55, 1.5),
+        spinless: 0.4 * P,
+        tempoWobble: 0.24 * P,
+      };
+    },
+
+    // ================================================================== finishing an event
+    finishEvent() {
+      const ev = this.ev, st = this.st, W = st.world, b = this.board();
+      const made = b.filter((r) => !r.mc);
+      // playoff for a tie at the top: sim it (or the player, if involved, wins/loses on a coin weighted by rating)
+      const top = made.filter((r) => r.tot === made[0].tot);
+      if (top.length > 1) {
+        const winner = top.slice().sort((x, y) => (this.mRound(W[x.id], ev) + gauss()) - (this.mRound(W[y.id], ev) + gauss()))[0];
+        made.splice(made.indexOf(winner), 1); made.unshift(winner);
+        ev.playoff = top.map((r) => r.id);
+      }
+      const pay = this.payouts(made, ev.purse * (ev.tour === st.tour || ev.invite ? 1 : 1));
+      const res = { year: st.year, week: st.week, name: ev.name, course: ev.course, kind: ev.kind, tour: ev.tour, rows: [] };
+      made.forEach((r, i) => {
+        const pos = i === 0 ? 1 : (made[i - 1].tot === r.tot && i > 1 ? res.rows[i - 1].pos : i + 1);
+        res.rows.push({ id: r.id, pos, tot: r.tot, money: pay[i] });
+      });
+      b.filter((r) => r.mc).forEach((r) => res.rows.push({ id: r.id, pos: "MC", tot: r.tot, money: 0 }));
+      this.applyResults(res, ev);
+      const mine = res.rows.find((r) => r.id === "me");
+      st.event = null; this.ev = null;
+      this.afterWeek(res, mine);
+    },
+    payouts(rows, purse) {
+      const out = [];
+      for (let i = 0; i < rows.length;) {
+        let j = i; while (j + 1 < rows.length && rows[j + 1].tot === rows[i].tot && i > 0) j++;
+        let s = 0; for (let k = i; k <= j; k++) s += D.PAYOUT[k] || 0.0021;
+        for (let k = i; k <= j; k++) out[k] = Math.round(purse * s / (j - i + 1));
+        i = j + 1;
+      }
+      return out;
+    },
+    applyResults(res, ev) {
+      const st = this.st, W = st.world, n = res.rows.length;
+      const ptsTour = ev.tour === "liv" ? null : ev.tour, spMul = ev.kind === "major" ? 1.5 : ev.kind === "playoff" ? 3 : ev.kind === "flagship" ? 1.4 : 1;
+      for (const r of res.rows) {
+        const p = W[r.id]; if (!p) continue;
+        if (r.pos !== "MC") {
+          const pos = r.pos;
+          p.pts += ev.owgr * (pos === 1 ? 1 : 0.62 * Math.pow(Math.max(0, 1 - (pos - 1) / (n * 0.55)), 2));
+          if (ptsTour) st.season.pts[ptsTour][r.id] = (st.season.pts[ptsTour][r.id] || 0) + (D.POINTS[pos - 1] || Math.max(3, 30 - pos * 0.3)) * spMul;
+          if (pos === 1) { p.wins++; if (ev.kind === "major") p.majors++; if (ev.tour === "pga") st.season.winners.push(r.id); }
+        }
+        // form: how they did against their own expectation
+        if (!p.me) { const exp = this.mRound(p, ev) * 4, act = r.tot; p.form = U.clamp(p.form * 0.6 + (exp - act) * 0.08, -3, 3); }
+      }
+      res.winner = res.rows[0].id;
+      st.season.results.push({ ...res, rows: res.rows.slice(0, 80) });
+      if (st.season.results.length > 60) st.season.results.shift();
+    },
+    /** Quick sim of an event the player isn't in (other tours / weeks off). */
+    simQuick(e) {
+      const ev = { ...e, pars: COURSES[ci(e.course)].holes.map((h) => h.par) };
+      const W = this.st.world, ids = this.fieldFor(e).filter((id) => id !== "me");
+      const rows = ids.map((id) => { const m = this.mRound(W[id], ev); const r = [0, 1, 2, 3].map(() => Math.round(m + gauss() * 2.9)); return { id, r }; });
+      const cutTop = e.noCut ? 999 : e.tour === "pga" ? 50 : this.tourOf(e.tour).cutTop;
+      rows.forEach((x) => (x.t2 = x.r[0] + x.r[1]));
+      rows.sort((a, b) => a.t2 - b.t2);
+      const line = rows[Math.min(cutTop, rows.length) - 1].t2;
+      const made = rows.filter((x) => x.t2 <= line).map((x) => ({ id: x.id, tot: x.r.reduce((a, b) => a + b, 0) })).sort((a, b) => a.tot - b.tot);
+      const pay = this.payouts(made, e.purse);
+      const res = { year: this.st.year, week: this.st.week, name: e.name, course: e.course, kind: e.kind, tour: e.tour, rows: made.map((r, i) => ({ id: r.id, pos: i + 1, tot: r.tot, money: pay[i] })) };
+      this.applyResults(res, { ...e, pars: ev.pars });
+      return res;
+    },
+
+    afterWeek(res, mine) {
+      const st = this.st, W = st.world;
+      // the other tours this week
+      for (const t of ["pga", "kft", "mini"]) if (!res || res.tour !== t) { const e = { ...st.season.ev[t][st.week], tour: t }; if (t === "pga" || st.tour !== t) this.simQuick(e); }
+      // world ranking decay
+      for (const p of Object.values(W)) p.pts *= 0.975;
+      const exp = this.expenses();
+      const inc = this.sponsorIncome();
+      st.money += inc - exp;
+      let xp = 14;
+      const lines = [];
+      if (mine) {
+        const S = st.stats, pos = mine.pos;
+        S.events++; S.cutsPlayed += res.kind === "playoff" && res.name.startsWith("Tour") ? 0 : 1;
+        st.money += mine.money; S.earnings += mine.money;
+        if (pos !== "MC") { S.cuts++; xp += 20 + Math.max(0, 60 - pos) * 0.9; if (pos <= 10) S.top10++; if (S.best == null || pos < S.best) S.best = pos; }
+        if (pos === 1) {
+          S.wins++; xp += 40;
+          if (res.kind === "major") S.majors++;
+          st.trophies.push({ year: st.year, name: res.name, course: res.course, kind: res.kind, tour: res.tour, tot: mine.tot });
+          this.news(`${st.name} wins the ${res.name}!`, `${st.name} closed it out at ${tp(mine.tot)} for ${res.kind === "major" ? "a first major title" : "the title"} and ${money(mine.money)}.${res.kind === "major" ? " A career-defining week." : ""}`, "win");
+          this.press(`"I've worked my whole life for this. Thanks to my team, my family and everyone who believed in me."`);
+        } else if (pos !== "MC" && pos <= 10) this.news(`${st.name} ${ord(pos)} at the ${res.name}`, `A ${tp(mine.tot)} week earns ${money(mine.money)} and ${Math.round(this.lastPts(res) || 0)} points.`, "result");
+        else if (pos === "MC") this.news(`Missed cut for ${st.name}`, `${st.name} misses the weekend at the ${res.name}. "Back to work this week."`, "result");
+        st.history.push({ year: st.year, week: st.week, name: res.name, pos, tot: mine.tot, money: mine.money, kind: res.kind });
+        if (st.history.length > 300) st.history.shift();
+        this.rivalryCheck(res);
+        lines.push(`Finish: <b>${pos === "MC" ? "Missed cut" : ord(pos)}</b> · ${money(mine.money)}`);
+      } else if (res) lines.push(`You weren't in the field for the ${res.name}.`);
+      if (res && res.winner !== "me") { const w = W[res.winner]; this.news(`${w.name} wins the ${res.name}`, `${w.name} finished at ${tp(res.rows[0].tot)}.${res.kind === "major" ? " Another major name on the list." : ""}`, "tour"); }
+      this.storylines(res);
+      this.grow(xp);
+      this.sponsorOffers(mine);
+      lines.push(`Sponsors +${money(inc)} · Staff & travel -${money(exp)}`);
+      st.week++;
+      if (st.week >= 14) { this.save(); this.endSeason(lines); return; }
+      this.save();
+      this.showWeekSummary(res, mine, lines);
+    },
+    lastPts(res) { const pts = this.st.season.pts[res.tour] || {}; return pts.me; },
+    expenses() { const st = this.st; let s = 0; for (const k of ["coach", "caddie", "manager"]) s += (D.STAFF[k].tiers[st.staff[k]] || [0, 0])[1]; s += { mini: 800, kft: 2500, pga: 6000 }[st.tour] || 0; return s; },
+    sponsorIncome() { return this.st.sponsors.reduce((a, s) => a + s.amount / 14, 0); },
+
+    grow(xp) {
+      const st = this.st, a = st.attrs, mul = st.growth * (1 + 0.35 * st.staff.coach);
+      xp *= mul;
+      const keys = ["drive", "acc", "app", "sg", "putt", "comp"];
+      for (const k of keys) {
+        const share = k === st.focus ? 0.5 : 0.1;
+        const gain = (share * xp * 2) / (10 + Math.max(0, a[k] - 60) * 1.2) / 10;
+        const cap = k === "comp" ? 99 : st.potential;
+        a[k] = Math.min(cap, +(a[k] + gain * (a[k] > cap - 4 ? 0.4 : 1)).toFixed(2));
+      }
+      st.world.me.ovr = Math.round(this.ovr());
+    },
+
+    // ================================================================== story
+    news(title, body, type = "tour") { this.st.news.unshift({ y: this.st.year, w: this.st.week, title, body, type }); if (this.st.news.length > 80) this.st.news.length = 80; },
+    press(quote) { this.news(`Press release: Team ${this.st.name}`, quote, "press"); },
+    rivalryCheck(res) {
+      const st = this.st, mine = res.rows.find((r) => r.id === "me"); if (!mine || mine.pos === "MC" || mine.pos > 20) return;
+      for (const r of res.rows) {
+        if (r.id === "me" || r.pos === "MC" || !st.world[r.id] || !st.world[r.id].real) continue;
+        if (Math.abs(r.pos - mine.pos) <= 3) {
+          const R = st.rivals[r.id] = st.rivals[r.id] || { heat: 0, w: 0, l: 0, on: false };
+          R.heat++; if (r.pos < mine.pos) R.l++; else if (r.pos > mine.pos) R.w++;
+          if (!R.on && R.heat >= 2 && Object.values(st.rivals).filter((x) => x.on).length < 3) {
+            R.on = true;
+            this.news(`A rivalry is born: ${st.name} vs ${st.world[r.id].name}`, `They've traded blows near the top of leaderboards. Head-to-head: ${R.w}-${R.l}.`, "rival");
+          } else if (R.on) this.news(`${r.pos < mine.pos ? st.world[r.id].name + " edges" : st.name + " beats"} ${r.pos < mine.pos ? st.name : st.world[r.id].name} again`, `Rivalry head-to-head now ${R.w}-${R.l} (${st.name} first).`, "rival");
+        }
+      }
+    },
+    storylines(res) {
+      if (!res) return;
+      const W = this.st.world, top5 = res.rows.slice(0, 5).map((r) => r.id);
+      for (const [a, b] of D.RIVALS) if (top5.includes(a) && top5.includes(b) && W[a] && W[b]) {
+        const ra = res.rows.find((r) => r.id === a).pos, rb = res.rows.find((r) => r.id === b).pos;
+        this.news(`${W[ra < rb ? a : b].name} gets the better of ${W[ra < rb ? b : a].name}`, `The rivalry renewed at the ${res.name}: ${ord(Math.min(ra, rb))} vs ${ord(Math.max(ra, rb))}.`, "rival");
+      }
+    },
+    prestige() { const st = this.st, t = this.tourOf(st.tour); return (t ? t.tier : 2) + (this.owgrRank() <= 50 ? 1 : 0) + Math.min(2, st.stats.wins * 0.5) + st.stats.majors; },
+    sponsorOffers(mine) {
+      const st = this.st, pr = this.prestige(), cats = new Set(st.sponsors.map((s) => s.cat).concat(st.offers.map((o) => o.cat)));
+      const boost = mine && mine.pos === 1 ? 2.5 : mine && mine.pos !== "MC" && mine.pos <= 10 ? 1.5 : 1;
+      for (const s of shuffle(D.SPONSORS)) {
+        if (cats.has(s.cat) || pr < s.need) continue;
+        if (rnd() < 0.07 * boost * (1 + 0.5 * st.staff.manager)) {
+          const amount = Math.round(s.base * (0.6 + pr * 0.35) * (1 + 0.3 * st.staff.manager) * this.diffCfg().money / 1000) * 1000;
+          st.offers.push({ id: s.id, cat: s.cat, amount, years: 2 });
+          this.news(`Sponsor offer: ${s.name}`, `${s.name} wants ${st.name} on board: ${money(amount)} a year for 2 years. (Sponsors tab)`, "sponsor");
+          cats.add(s.cat);
+          break;
+        }
+      }
+    },
+
+    // ================================================================== season end
+    endSeason(lines) {
+      const st = this.st, W = st.world, out = [];
+      const tour = st.tour, list = this.seasonList(tour), pos = list.findIndex((p) => p.id === "me") + 1;
+      out.push(`${this.tourName(tour)} season points: <b>${ord(pos)}</b>`);
+      // awards
+      const pga = this.seasonList("pga"), poy = pga[0];
+      st.awards.push({ year: st.year, name: "PGA Tour Player of the Year", who: poy.id, whoName: poy.name });
+      if (poy.id === "me") this.news(`${st.name} named Player of the Year`, `A season to remember.`, "award");
+      if (tour === "pga" && st.pgaSeasons === 0 && pos <= 60) { st.awards.push({ year: st.year, name: "Rookie of the Year", who: "me", whoName: st.name }); this.news(`${st.name} is Rookie of the Year`, `${ord(pos)} on the season list in a debut year.`, "award"); out.push("🏅 Rookie of the Year"); }
+      if (tour === "pga") st.pgaSeasons++;
+      // promotion / relegation
+      const T = this.tourOf(tour);
+      let moved = null;
+      if (T.promote && pos <= T.promote) { moved = T.promoteTo; out.push(`⬆ Promoted to the ${this.tourName(moved)}!`); this.news(`${st.name} earns ${this.tourName(moved)} status`, `Top ${T.promote} on the ${T.name} season list.`, "press"); }
+      else if (tour === "pga" && pos > T.keep) { moved = "kft"; out.push(`⬇ Lost PGA Tour card (${ord(pos)}). Back to the Korn Ferry Tour.`); }
+      else if (tour === "kft" && pos > T.keep) { moved = "mini"; out.push(`⬇ Dropped to the Mini Tour.`); }
+      // world tours: promote the best generated players / relegate the worst so tour strength stays put
+      for (const [from, to, n] of [["kft", "pga", 12], ["mini", "kft", 6]]) {
+        const up = this.seasonList(from).filter((p) => !p.me && !p.real).slice(0, n), down = this.seasonList(to).filter((p) => !p.me && !p.real).slice(-n);
+        up.forEach((p) => (W[p.id].tour = to)); down.forEach((p) => (W[p.id].tour = from));
+      }
+      if (moved) { st.tour = moved; W.me.tour = moved; }
+      // aging & development of the world
+      for (const p of Object.values(W)) if (!p.me) { p.ovr = U.clamp(p.ovr + Math.round(gauss() * 1.1), 50, 98); p.form *= 0.5; }
+      // Hall of Fame
+      const hofPts = st.stats.wins + st.stats.majors * 4 + st.awards.filter((a) => a.who === "me").length * 2 + st.stats.cups;
+      if (!st.hof && hofPts >= 25) { st.hof = true; this.news(`${st.name} elected to the Hall of Fame`, `${st.stats.wins} wins and ${st.stats.majors} majors seal it.`, "award"); out.push("🏛 Elected to the Hall of Fame"); }
+      // sponsor contracts tick down
+      st.sponsors.forEach((s) => s.years--); st.sponsors = st.sponsors.filter((s) => s.years > 0);
+      st.seasonSummary = { year: st.year, lines: lines.concat(out) };
+      // cup this autumn?
+      const cup = this.cupThisYear();
+      this.save();
+      if (cup) this.showCupIntro(cup); else this.startNextSeason();
+    },
+    startNextSeason() {
+      const st = this.st;
+      st.year++; st.week = 0; st.age++; st.seasonNo++;
+      st.season = this.newSeason(st);
+      st.knowledge = {};
+      this.news(`${st.year} season preview`, `${st.name} starts the year ${ord(this.owgrRank())} in the world, on the ${this.tourName(st.tour)}.`, "tour");
+      this.save();
+      this.showSeasonSummary();
+    },
+
+    // ================================================================== Ryder / Presidents Cup (match play)
+    cupThisYear() {
+      const st = this.st, ryder = st.year % 2 === 1;
+      if (!ryder && st.team === "EU") return null;
+      if (ryder && st.team === "INT") return null;
+      const other = ryder ? "EU" : "INT", name = ryder ? "Ryder Cup" : "Presidents Cup";
+      const homeUS = ryder ? st.year % 4 === 1 : st.year % 4 === 2;
+      const course = ryder ? (homeUS ? "straits" : "carnoustie") : (homeUS ? "quail" : "pinehurst");
+      const team = (t) => {
+        const pool = Object.values(st.world).filter((p) => p.team === t && p.tour !== "mini").sort((a, b) => b.pts - a.pts);
+        const auto = pool.slice(0, 6), rest = pool.slice(6, 22).sort((a, b) => (b.pts + b.form * 30 + (b.real ? 20 : 0)) - (a.pts + a.form * 30 + (a.real ? 20 : 0)));
+        return { auto: auto.map((p) => p.id), picks: rest.slice(0, 6).map((p) => p.id) };
+      };
+      const A = team(st.team === "US" ? "US" : st.team), B = team(st.team === "US" ? other : "US");
+      const mine = A.auto.includes("me") ? "auto" : A.picks.includes("me") ? "pick" : null;
+      return { name, course, home: homeUS ? "US" : other, teams: { [st.team]: A, [st.team === "US" ? other : "US"]: B }, my: st.team, opp: st.team === "US" ? other : "US", mine };
+    },
+    startCup(cup) {
+      const A = [...cup.teams[cup.my].auto, ...cup.teams[cup.my].picks], B = [...cup.teams[cup.opp].auto, ...cup.teams[cup.opp].picks];
+      const sh = (a) => shuffle(a.filter((x) => x !== "me"));
+      const sessions = [];
+      for (const [day, fmt] of [[1, "fourball"], [1, "foursomes"], [2, "foursomes"], [2, "fourball"]]) {
+        const a = sh(A), b = sh(B), m = [];
+        for (let k = 0; k < 4; k++) m.push({ a: [a[2 * k], a[2 * k + 1]], b: [b[2 * k], b[2 * k + 1]] });
+        sessions.push({ day, fmt, m });
+      }
+      const sa = shuffle(A), sb = shuffle(B);
+      sessions.push({ day: 3, fmt: "singles", m: sa.map((x, k) => ({ a: [x], b: [sb[k]] })) });
+      // the player plays Friday fourballs, Saturday foursomes and Sunday singles
+      if (cup.mine) for (const si of [0, 2]) sessions[si].m[0].a[0] = "me";
+      cup.sessions = sessions; cup.si = 0; cup.score = { [cup.my]: 0, [cup.opp]: 0 }; cup.log = [];
+      this.st.cup = cup; this.save();
+      this.showCup();
+    },
+    /** Per-hole team score for a pairing, simulated. */
+    teamHoles(ids, fmt, pars, kind) {
+      const W = this.st.world, e = { kind: "cup", course: this.st.cup.course, tour: "pga" };
+      const sc = ids.map((id) => this.simHoles(this.mRound(W[id], e) + 0.4, pars));
+      return pars.map((p, i) => fmt === "fourball" ? Math.min(...sc.map((s) => s[i])) : fmt === "foursomes" ? Math.round((sc[0][i] + sc[1][i]) / 2 + 0.2) : sc[0][i]);
+    },
+    simMatch(m, fmt, pars) {
+      const a = this.teamHoles(m.a, fmt, pars), b = this.teamHoles(m.b, fmt, pars);
+      let st = 0, i = 0;
+      for (; i < 18; i++) { st += a[i] < b[i] ? 1 : a[i] > b[i] ? -1 : 0; if (Math.abs(st) > 17 - i) { i++; break; } }
+      return this.matchResult(st, i);
+    },
+    matchResult(st, played) {
+      const left = 18 - played;
+      const txt = st === 0 ? "Halved" : left === 0 ? `${Math.abs(st)} up` : `${Math.abs(st)}&${left}`;
+      return { st, txt, pa: st > 0 ? 1 : st === 0 ? 0.5 : 0, pb: st < 0 ? 1 : st === 0 ? 0.5 : 0 };
+    },
+    playCupSession(handPlay) {
+      const cup = this.st.cup, S = cup.sessions[cup.si], pars = COURSES[ci(cup.course)].holes.map((h) => h.par);
+      const myM = S.m.find((m) => m.a.includes("me"));
+      for (const m of S.m) if (m !== myM) { m.res = this.simMatch(m, S.fmt, pars); }
+      if (myM && handPlay) {
+        const opp = this.teamHoles(myM.b, S.fmt, pars), partner = S.fmt === "singles" ? null : this.teamHoles(myM.a.filter((x) => x !== "me"), "singles", pars);
+        this.ev = null;
+        this.launch([...Array(18).keys()], { kind: "match", course: cup.course, weather: "clear", match: { fmt: S.fmt, opp, partner, status: 0, played: 0, session: S.fmt, mine: Array(18).fill(null) } });
+        return;
+      }
+      if (myM) myM.res = this.simMatch(myM, S.fmt, pars);
+      this.closeSession();
+    },
+    teamScore(m, i, s) { if (!m.partner) return s; return m.fmt === "fourball" ? Math.min(s, m.partner[i]) : Math.round((s + m.partner[i]) / 2 + 0.2); },
+    matchHole(i, strokes) {
+      const G = Golf.Game.state, m = G.career.match;
+      m.mine[i] = strokes;
+      const us = this.teamScore(m, i, strokes), them = m.opp[i];
+      m.status += us < them ? 1 : us > them ? -1 : 0; m.played = i + 1;
+      this.hud(true);
+      Golf.UI.toast(`${us < them ? "Hole won" : us > them ? "Hole lost" : "Halved"} (${us} vs ${them}) · ${this.matchTxt(m)}`, 2400);
+      if (this.matchDecided()) { setTimeout(() => this.matchDone(), 1500); return true; }
+      return false;
+    },
+    matchTxt(m) { const left = 18 - m.played; return m.status === 0 ? `All square thru ${m.played}` : `${Math.abs(m.status)} ${m.status > 0 ? "UP" : "DOWN"} thru ${m.played}${Math.abs(m.status) > left ? " — match over" : left && Math.abs(m.status) === left ? " (dormie)" : ""}`; },
+    matchDecided() { const cc = Golf.Game.state.career; if (!cc || !cc.match) return false; const m = cc.match; return m.played >= 18 || Math.abs(m.status) > 18 - m.played; },
+    matchCatchUp() { /* match holes are always hand played in order */ },
+    matchSimRest() {
+      const m = Golf.Game.state.career.match;
+      const cup = this.st.cup, pars = COURSES[ci(cup.course)].holes.map((h) => h.par);
+      const me = this.simHoles(this.mRound(this.st.world.me, { kind: "cup", tour: "pga", course: cup.course }), pars);
+      for (let i = m.played; i < 18 && !(Math.abs(m.status) > 18 - m.played); i++) { const us = this.teamScore(m, i, me[i]); m.status += us < m.opp[i] ? 1 : us > m.opp[i] ? -1 : 0; m.played = i + 1; }
+      this.matchDone();
+    },
+    matchDone() {
+      const m = Golf.Game.state.career.match, cup = this.st.cup, S = cup.sessions[cup.si];
+      S.m.find((x) => x.a.includes("me")).res = this.matchResult(m.status, m.played);
+      this.leaveGame();
+      this.closeSession();
+    },
+    closeSession() {
+      const cup = this.st.cup, S = cup.sessions[cup.si];
+      for (const m of S.m) { cup.score[cup.my] += m.res.pa; cup.score[cup.opp] += m.res.pb; if (m.a.includes("me")) { this.st.stats.cupPts += m.res.pa; } }
+      cup.si++;
+      this.save();
+      this.showCup();
+    },
+    finishCup() {
+      const cup = this.st.cup, st = this.st, a = cup.score[cup.my], b = cup.score[cup.opp];
+      const won = a > b || (a === b && cup.holder === cup.my);
+      if (cup.mine) { st.stats.cups++; if (won) st.trophies.push({ year: st.year, name: cup.name, course: cup.course, kind: "cup", tour: "team", tot: `${a}–${b}` }); }
+      this.news(`${won ? TEAMS[cup.my] : TEAMS[cup.opp]} win the ${cup.name}`, `Final score ${TEAMS[cup.my]} ${a} – ${b} ${TEAMS[cup.opp]}.${cup.mine ? ` ${st.name} contributed ${st.stats.cupPts} career points.` : ""}`, "tour");
+      st.cup = null; this.save();
+      this.startNextSeason();
+    },
+
+    // ================================================================== practice rounds
+    practice(sim) {
+      const st = this.st, e = this.curEvent();
+      if (sim) { st.knowledge[e.course] = Math.max(st.knowledge[e.course] || 0, 0.5); this.save(); Golf.UI.toast("Practice round done: course knowledge 50%", 2200); this.showHub(); return; }
+      this.ev = null;
+      this.launch([...Array(18).keys()], { kind: "practice", course: e.course, weather: "clear" });
+    },
+    endPractice() {
+      const G = Golf.Game.state, cc = G.career, e = this.curEvent();
+      const k = Math.min(1, (cc.holes || 0) / 9);
+      this.st.knowledge[e.course] = Math.max(this.st.knowledge[e.course] || 0, k);
+      this.save();
+      this.leaveGame();
+      Golf.UI.toast(`Course knowledge: ${Math.round(this.st.knowledge[e.course] * 100)}%`, 2600);
+      this.showHub();
+    },
+
+    // ================================================================== HUD (live leaderboard / match / pressure)
+    hud(on) {
+      let el = $("careerHud");
+      if (!on) { if (el) el.classList.add("hidden"); const pm = $("pressMeter"); if (pm) pm.classList.add("hidden"); return; }
+      if (!el) { el = document.createElement("div"); el.id = "careerHud"; document.body.appendChild(el); }
+      el.classList.remove("hidden");
+      const G = Golf.Game.state, cc = G.career;
+      if (cc.kind === "practice") el.innerHTML = `<div class="chT">Practice round</div><div class="chS">Holes played: ${cc.holes || 0} · knowledge ${Math.min(100, Math.round(((cc.holes || 0) / 9) * 100))}%</div>`;
+      else if (cc.kind === "match") el.innerHTML = `<div class="chT">${this.st.cup.name} · ${cc.match.fmt}</div><div class="chM ${cc.match.status > 0 ? "up" : cc.match.status < 0 ? "dn" : ""}">${this.matchTxt(cc.match)}</div>`;
+      else {
+        const b = this.board(), me = b.find((r) => r.me), ev = this.ev;
+        const top = b.slice(0, 5); if (!top.includes(me)) top.push(me);
+        el.innerHTML = `<div class="chT">${esc(ev.name)} · R${ev.round}${ev.round === 4 ? " · Sunday" : ""}</div>` + top.map((r) => `<div class="chR${r.me ? " me" : ""}"><span>${r.pos}</span><b>${esc(r.me ? this.st.name : r.name)}</b><i class="${r.tot < 0 ? "u" : ""}">${tp(r.tot)}</i><em>${r.thru >= 18 ? "F" : r.thru}</em></div>`).join("") + (ev.round === 2 && !ev.noCut ? `<div class="chS">Projected cut: ${tp(b[Math.min(ev.cutTop, b.length) - 1].tot)}</div>` : "");
+      }
+      // stadium-pulse pressure meter
+      let pm = $("pressMeter");
+      if (!pm) { pm = document.createElement("div"); pm.id = "pressMeter"; pm.innerHTML = `<div class="pmL">PRESSURE</div><div class="pmBar"><div class="pmFill"></div></div><div class="pmBpm"><span class="pmHeart">♥</span> <b></b> bpm</div>`; document.body.appendChild(pm); }
+      const P = G.pressure || 0;
+      pm.classList.toggle("hidden", cc.kind === "practice");
+      pm.querySelector(".pmFill").style.width = Math.round(P * 100) + "%";
+      pm.querySelector(".pmFill").style.background = P > 0.6 ? "#e53935" : P > 0.35 ? "#f0a020" : "#45d483";
+      pm.querySelector("b").textContent = Math.round(68 + 72 * P);
+      pm.querySelector(".pmHeart").style.animationDuration = (60 / (68 + 72 * P)).toFixed(2) + "s";
+    },
+
+    // ================================================================== screens
+    async showSlots() {
+      const UI = Golf.UI;
+      UI.modal(`<h2>Career</h2><div class="msub">Loading saves…</div>`, true);
+      const slots = await Promise.all([1, 2, 3].map((n) => this.readSlot(n)));
+      const card = (s, n) => s ? `<div class="crSlot"><div class="crSlotN">SLOT ${n}</div><h3>${esc(s.name)}</h3>
+          <div class="meta">${esc(this.tourName(s.tour))} · ${s.year} · week ${s.week + 1} · ${esc(D.DIFFICULTY[s.diff].name)}</div>
+          <div class="meta">${s.stats.wins} wins · ${s.stats.majors} majors · ${money(s.money)}</div>
+          <div class="btns"><button class="btn" data-load="${n}">Continue</button><button class="btn alt" data-del="${n}">Delete</button></div></div>`
+        : `<div class="crSlot empty" data-new="${n}"><div class="crSlotN">SLOT ${n}</div><h3>+ New career</h3><div class="meta">Create a pro and start the climb</div></div>`;
+      UI.modal(`<h2>Career</h2><div class="msub">${Golf.Net && Golf.Net.online ? "Saves sync to your account." : "Saves are stored on this device (sign in to sync)."}</div>
+        <div class="crSlots">${slots.map((s, i) => card(s, i + 1)).join("")}</div><div class="btns"><button class="btn alt" id="crBack">Back</button></div>`, true);
+      $("crBack").onclick = () => UI.showHome();
+      document.querySelectorAll("[data-new]").forEach((b) => (b.onclick = () => this.showCreate(+b.dataset.new)));
+      document.querySelectorAll("[data-load]").forEach((b) => (b.onclick = () => { const n = +b.dataset.load; this.st = slots[n - 1]; this.slot = n; this.ev = this.st.event || null; this.resume(); }));
+      document.querySelectorAll("[data-del]").forEach((b) => (b.onclick = async () => { if (b.dataset.sure) { await this.deleteSlot(+b.dataset.del); this.showSlots(); } else { b.dataset.sure = 1; b.textContent = "Really delete?"; } }));
+    },
+    resume() {
+      const st = this.st;
+      if (st.cup) return this.showCup();
+      if (this.ev) return this.showEvent();
+      this.showHub();
+    },
+    showCreate(slot) {
+      const UI = Golf.UI, Gf = Golf.Golfer;
+      const f = { name: (Golf.Net && Golf.Net.online && Golf.Net.user.name) || "", nation: "USA", path: "college", diff: "pro", style: Golf.Game.prefs.style || "scott" };
+      const paint = () => {
+        UI.modal(`<h2>Create your pro</h2>
+          <div class="setupRow"><div class="lbl">NAME</div><input id="crName" class="crIn" maxlength="24" value="${esc(f.name)}" placeholder="Your name"></div>
+          <div class="setupRow"><div class="lbl">NATIONALITY <small>(decides Ryder Cup or Presidents Cup team)</small></div><select id="crNat" class="crIn">${NATIONS.map(([n, t]) => `<option ${n === f.nation ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+          <div class="setupRow"><div class="lbl">STARTING PATH</div><div class="opts">${Object.entries(D.PATHS).map(([k, p]) => `<button class="opt ${f.path === k ? "on" : ""}" data-path="${k}"><b>${p.name}</b><small>${p.desc}</small></button>`).join("")}</div></div>
+          <div class="setupRow"><div class="lbl">DIFFICULTY</div><div class="opts">${Object.entries(D.DIFFICULTY).map(([k, d]) => `<button class="opt ${f.diff === k ? "on" : ""}" data-diff="${k}"><b>${d.name}</b><small>${k === "rookie" ? "Weaker fields, gentler pressure" : k === "pro" ? "Tour-realistic" : "Stronger fields, heavy pressure"}</small></button>`).join("")}</div></div>
+          <div class="setupRow"><div class="lbl">SWING</div><div class="opts">${["scott", "tiger", "gilmore", "phil", "bubba"].map((k) => [k, Gf.STYLES[k]]).map(([k, s]) => `<button class="opt ${f.style === k ? "on" : ""}" data-sty="${k}"><b>${esc(s.name || k)}</b></button>`).join("")}</div></div>
+          <div class="btns"><button class="btn" id="crGo">Turn pro</button><button class="btn alt" id="crBack">Back</button></div>`, true);
+        const keep = () => { f.name = $("crName").value; f.nation = $("crNat").value; };
+        document.querySelectorAll("[data-path]").forEach((b) => (b.onclick = () => { keep(); f.path = b.dataset.path; paint(); }));
+        document.querySelectorAll("[data-diff]").forEach((b) => (b.onclick = () => { keep(); f.diff = b.dataset.diff; paint(); }));
+        document.querySelectorAll("[data-sty]").forEach((b) => (b.onclick = () => { keep(); f.style = b.dataset.sty; paint(); }));
+        $("crBack").onclick = () => this.showSlots();
+        $("crGo").onclick = () => { keep(); if (!f.name.trim()) { $("crName").focus(); return; } this.create({ ...f, name: f.name.trim(), slot }); this.showHub(); };
+      };
+      paint();
+    },
+
+    badge(sid, size = 34) {
+      const s = D.SPONSORS.find((x) => x.id === sid); if (!s) return "";
+      const ini = s.name.replace(/[^A-Za-z&]/g, "").slice(0, s.name.length > 5 ? 2 : 3).toUpperCase();
+      const shape = { shield: `<path d="M17 2 L31 7 L29 22 Q24 30 17 33 Q10 30 5 22 L3 7 Z"/>`, diamond: `<path d="M17 1 L33 17 L17 33 L1 17 Z"/>`, circle: `<circle cx="17" cy="17" r="15.5"/>`, hex: `<path d="M9 2 H25 L33 17 L25 32 H9 L1 17 Z"/>`, crown: `<path d="M3 26 L5 9 L11 16 L17 5 L23 16 L29 9 L31 26 Z"/>` }[s.shape];
+      return `<svg class="crBadge" width="${size}" height="${size}" viewBox="0 0 34 34" title="${esc(s.name)}"><g fill="${s.col}" stroke="${s.col2}" stroke-width="1.5">${shape}</g><text x="17" y="${s.shape === "crown" ? 23 : 21}" text-anchor="middle" font-size="${ini.length > 2 ? 9 : 11}" font-weight="900" fill="${s.col2}" font-family="system-ui">${ini}</text></svg>`;
+    },
+
+    showHub(tab = "home") {
+      const UI = Golf.UI, st = this.st; this.tab = tab;
+      const e = this.curEvent();
+      const tabs = [["home", "This week"], ["sched", "Schedule"], ["stand", "Standings"], ["owgr", "World Ranking"], ["gear", "Gear & Staff"], ["spons", "Sponsors"], ["news", "News"], ["stats", "Career Stats"], ["troph", "Trophy Room"]];
+      UI.modal(`<div class="crHead"><div><div class="crName">${esc(st.name)} ${st.hof ? '<span class="crHof">HALL OF FAME</span>' : ""}</div>
+          <div class="meta">${esc(st.nation)} · ${esc(this.tourName(st.tour))} · ${st.year} season, week ${Math.min(14, st.week + 1)} of 14 · Age ${st.age}</div></div>
+          <div class="crHeadR"><div><small>WORLD</small><b>${ord(this.owgrRank())}</b></div><div><small>OVR</small><b>${Math.round(this.ovr())}</b></div><div><small>BANK</small><b class="${st.money < 0 ? "neg" : ""}">${money(st.money)}</b></div><div class="crBadges">${st.sponsors.map((s) => this.badge(s.id, 28)).join("")}</div></div></div>
+        <div class="crTabs">${tabs.map(([k, n]) => `<button class="crTab ${k === tab ? "on" : ""}" data-tab="${k}">${n}</button>`).join("")}</div>
+        <div class="crBody">${this["tab_" + tab](e)}</div>
+        <div class="btns"><button class="btn alt" id="crExit">Save & exit</button></div>`, true);
+      document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => this.showHub(b.dataset.tab)));
+      $("crExit").onclick = () => { this.save(); this.st = null; this.ev = null; UI.showHome(); };
+      this["wire_" + tab] && this["wire_" + tab](e);
+    },
+    tab_home(e) {
+      const st = this.st;
+      if (!e) return `<p>Season complete.</p>`;
+      const C = COURSES[ci(e.course)], inField = this.fieldFor(e).includes("me"), kn = Math.round((st.knowledge[e.course] || 0) * 100);
+      const kind = { major: "MAJOR CHAMPIONSHIP", playoff: "PLAYOFFS", flagship: "FLAGSHIP EVENT", finals: "SEASON FINALS", reg: "TOUR EVENT" }[e.kind];
+      const ns = st.news.slice(0, 3).map((n) => `<div class="crNews ${n.type}"><b>${esc(n.title)}</b><span>${esc(n.body)}</span></div>`).join("");
+      return `<div class="crEvent ${e.kind}" style="background:linear-gradient(135deg, ${C.theme.fairway}cc, ${C.theme.oob}ee)">
+          <div class="crKind">${kind}${e.invite ? " · INVITATION" : ""}</div><h3>${esc(e.name)}</h3>
+          <div class="meta">${esc(C.name)}${C.approx ? " (approximation)" : ""} · Par ${C.holes.reduce((a, h) => a + h.par, 0)} · ${Golf.Course.teePlan(C, "tips").total | 0} yds · Purse ${money(e.purse)}</div>
+          <div class="meta">Course knowledge: ${kn}%${e.kind === "major" ? " · Set up harder: firmer, thicker rough" : ""}</div></div>
+        ${inField ? `<div class="homeBtns">
+          <button class="hbtn" id="crPlay"><b>Play tournament</b><small>4 rounds, cut after round 2</small></button>
+          <button class="hbtn" id="crPrac"><b>Practice round</b><small>Play the course — 9+ holes gives full course knowledge</small></button>
+          <button class="hbtn" id="crPracSim"><b>Quick practice</b><small>Sim a practice day: 50% knowledge</small></button>
+          <button class="hbtn" id="crSkip"><b>Skip this week</b><small>Rest and train — the event is simulated</small></button></div>`
+        : `<p class="msub">You're not in this week's field (${e.kind === "major" ? "majors invite the world top 50, this season's PGA Tour winners and past champions" : "playoff fields come from the season points list"}).</p>
+           <div class="homeBtns"><button class="hbtn" id="crSkip"><b>Sim the week</b><small>Train at home while it's played</small></button></div>`}
+        <div class="setupRow"><div class="lbl">TRAINING FOCUS</div><div class="opts">${[["drive", "Power"], ["acc", "Driving accuracy"], ["app", "Approach"], ["sg", "Short game"], ["putt", "Putting"], ["comp", "Composure"]].map(([k, n]) => `<button class="opt mini ${st.focus === k ? "on" : ""}" data-focus="${k}">${n} <small>${Math.round(st.attrs[k])}</small></button>`).join("")}</div></div>
+        <div class="lbl">LATEST</div>${ns}`;
+    },
+    wire_home(e) {
+      if (!e) return;
+      const go = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
+      go("crPlay", () => { this.startEvent(); this.showEvent(); });
+      go("crPrac", () => this.practice(false));
+      go("crPracSim", () => this.practice(true));
+      go("crSkip", () => { this.afterWeek(null, null); });
+      document.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => { this.st.focus = b.dataset.focus; this.save(); this.showHub("home"); }));
+    },
+    tab_sched() {
+      const st = this.st, evs = st.season.ev[st.tour === "liv" ? "pga" : st.tour];
+      return `<table class="crTbl"><tr><th>Wk</th><th>Event</th><th>Course</th><th>Purse</th><th>Result</th></tr>${evs.map((e, i) => {
+        const h = st.history.find((x) => x.year === st.year && x.week === i);
+        const res = st.season.results.find((r) => r.week === i && r.tour === (st.tour === "liv" ? "pga" : st.tour));
+        return `<tr class="${i === st.week ? "cur" : ""} ${e.kind}"><td>${i + 1}</td><td>${esc(e.name)}${e.kind === "major" ? ' <span class="tag maj">MAJOR</span>' : e.kind === "playoff" ? ' <span class="tag po">PLAYOFF</span>' : ""}</td><td>${esc((COURSES[ci(e.course)] || {}).name || e.course)}</td><td>${money(e.purse)}</td><td>${h ? (h.pos === "MC" ? "MC" : ord(h.pos)) : res ? "W: " + esc(st.world[res.winner].name) : ""}</td></tr>`;
+      }).join("")}</table>`;
+    },
+    tab_stand() {
+      const st = this.st, t = st.tour === "liv" ? "pga" : st.tour, T = this.tourOf(t), L = this.seasonList(t), me = L.findIndex((p) => p.me);
+      const show = L.slice(0, 25); if (me >= 25) show.push(L[me]);
+      return `<div class="msub">${esc(T.name)} season points${T.promote ? ` · top ${T.promote} promoted` : ""}${T.keep ? ` · top ${T.keep} keep their card` : ""}${t === "pga" ? " · top 70 make the playoffs, top 30 the Tour Championship" : ""}</div>
+        <table class="crTbl"><tr><th>#</th><th>Player</th><th>Points</th><th>Wins</th></tr>${show.map((p) => `<tr class="${p.me ? "me" : ""}"><td>${L.indexOf(p) + 1}</td><td>${esc(p.me ? st.name : p.name)}</td><td>${Math.round(p.sp)}</td><td>${p.wins}</td></tr>`).join("")}</table>`;
+    },
+    tab_owgr() {
+      const st = this.st, L = this.owgrList(), me = L.findIndex((p) => p.me), show = L.slice(0, 30); if (me >= 30) show.push(L[me]);
+      return `<div class="msub">Official World Golf Ranking (game estimate). Top 50 at the time of a major get the invite.</div>
+        <table class="crTbl"><tr><th>#</th><th>Player</th><th>Team</th><th>Tour</th><th>Points</th><th>Form</th></tr>${show.map((p) => `<tr class="${p.me ? "me" : ""}"><td>${L.indexOf(p) + 1}</td><td>${esc(p.me ? st.name : p.name)}${st.rivals[p.id] && st.rivals[p.id].on ? ' <span class="tag riv">RIVAL</span>' : ""}</td><td>${p.team}</td><td>${p.tour.toUpperCase()}</td><td>${(p.pts / 10).toFixed(2)}</td><td>${p.me ? "" : p.form > 0.8 ? "🔥" : p.form < -0.8 ? "❄" : "–"}</td></tr>`).join("")}</table>`;
+    },
+    tab_gear() {
+      const st = this.st, E = D.EQUIP;
+      const cats = Object.entries(E.cats).map(([k, c]) => `<div class="setupRow"><div class="lbl">${c.name.toUpperCase()}</div><div class="opts">${E.tiers.map((t) => `<button class="opt ${st.equip[k] === t.id ? "on" : ""}" data-eq="${k}" data-tier="${t.id}" ${st.equip[k] >= t.id ? "" : ""}><b>${t.name}</b><small>${st.equip[k] >= t.id ? "Owned" : money(c.cost[t.id])}</small></button>`).join("")}</div></div>`).join("");
+      const balls = `<div class="setupRow"><div class="lbl">BALL</div><div class="opts">${Object.entries(E.balls).map(([k, b]) => `<button class="opt ${st.equip.ball === k ? "on" : ""}" data-ball="${k}"><b>${b.name}</b><small>${b.desc} ${st.equip.owned.ball.includes(k) ? "· Owned" : "· " + money(b.cost)}</small></button>`).join("")}</div></div>`;
+      const staff = Object.entries(D.STAFF).map(([k, s]) => `<div class="setupRow"><div class="lbl">${s.name.toUpperCase()} <small>${s.desc}</small></div><div class="opts">${s.tiers.map(([n, sal], i) => `<button class="opt ${st.staff[k] === i ? "on" : ""}" data-staff="${k}" data-i="${i}"><b>${n}</b><small>${sal ? money(sal) + "/week" : "Free"}</small></button>`).join("")}</div></div>`).join("");
+      return `<div class="msub">In Career, equipment changes the numbers (brands stay cosmetic). Bank: ${money(st.money)} · weekly costs ${money(this.expenses())}</div>${cats}${balls}<h3>Staff</h3>${staff}`;
+    },
+    wire_gear() {
+      const st = this.st, E = D.EQUIP;
+      document.querySelectorAll("[data-eq]").forEach((b) => (b.onclick = () => {
+        const k = b.dataset.eq, t = +b.dataset.tier, c = E.cats[k].cost[t];
+        if (t <= st.equip[k]) { st.equip[k] = t; }
+        else if (st.money >= c) { st.money -= c; st.equip[k] = t; this.news(`${st.name} upgrades: ${E.tiers[t].name} ${E.cats[k].name.toLowerCase()}`, `Spent ${money(c)}.`, "press"); }
+        else { Golf.UI.toast("Not enough money", 1600); return; }
+        this.save(); this.showHub("gear");
+      }));
+      document.querySelectorAll("[data-ball]").forEach((b) => (b.onclick = () => {
+        const k = b.dataset.ball, c = E.balls[k].cost;
+        if (!st.equip.owned.ball.includes(k)) { if (st.money < c) { Golf.UI.toast("Not enough money", 1600); return; } st.money -= c; st.equip.owned.ball.push(k); }
+        st.equip.ball = k; this.save(); this.showHub("gear");
+      }));
+      document.querySelectorAll("[data-staff]").forEach((b) => (b.onclick = () => { st.staff[b.dataset.staff] = +b.dataset.i; this.save(); this.showHub("gear"); }));
+    },
+    tab_spons() {
+      const st = this.st, S = (id) => D.SPONSORS.find((s) => s.id === id);
+      return `<div class="msub">Real brand names, original badge artwork. One sponsor per category; paid weekly.</div>
+        <h3>Your sponsors</h3>${st.sponsors.length ? st.sponsors.map((s) => `<div class="crSp">${this.badge(s.id)}<b>${esc(S(s.id).name)}</b><span>${money(s.amount)}/yr · ${s.years} season${s.years > 1 ? "s" : ""} left</span></div>`).join("") : '<p class="msub">None yet — play well and offers will come.</p>'}
+        <h3>Offers</h3>${st.offers.length ? st.offers.map((o, i) => `<div class="crSp">${this.badge(o.id)}<b>${esc(S(o.id).name)}</b><span>${money(o.amount)}/yr for ${o.years} seasons</span><button class="btn" data-acc="${i}">Sign</button><button class="btn alt" data-dec="${i}">Decline</button></div>`).join("") : '<p class="msub">No open offers.</p>'}`;
+    },
+    wire_spons() {
+      const st = this.st;
+      document.querySelectorAll("[data-acc]").forEach((b) => (b.onclick = () => { const o = st.offers.splice(+b.dataset.acc, 1)[0]; st.sponsors.push(o); this.press(`"Proud to join the ${D.SPONSORS.find((s) => s.id === o.id).name} family."`); this.save(); this.showHub("spons"); }));
+      document.querySelectorAll("[data-dec]").forEach((b) => (b.onclick = () => { st.offers.splice(+b.dataset.dec, 1); this.save(); this.showHub("spons"); }));
+    },
+    tab_news() { return this.st.news.map((n) => `<div class="crNews ${n.type}"><small>${n.y} · wk ${n.w + 1}</small><b>${esc(n.title)}</b><span>${esc(n.body)}</span></div>`).join(""); },
+    tab_stats() {
+      const st = this.st, S = st.stats, a = st.attrs;
+      const avg = S.rounds ? (S.strokes / S.rounds).toFixed(2) : "–", vp = S.rounds ? ((S.strokes - S.parSum) / S.rounds).toFixed(2) : "–";
+      const bar = (n, k) => `<div class="crAt"><span>${n}</span><div><i style="width:${a[k]}%"></i></div><b>${Math.round(a[k])}</b></div>`;
+      const hofPts = S.wins + S.majors * 4 + st.awards.filter((x) => x.who === "me").length * 2 + S.cups;
+      return `<div class="crGrid"><div>${bar("Power", "drive")}${bar("Accuracy", "acc")}${bar("Approach", "app")}${bar("Short game", "sg")}${bar("Putting", "putt")}${bar("Composure", "comp")}
+          <div class="msub">Potential ${st.potential} · growth x${st.growth}</div></div>
+        <table class="crTbl"><tr><td>Events</td><td>${S.events}</td></tr><tr><td>Wins / Majors</td><td>${S.wins} / ${S.majors}</td></tr><tr><td>Top 10s</td><td>${S.top10}</td></tr>
+          <tr><td>Cuts made</td><td>${S.cuts}/${S.cutsPlayed}</td></tr><tr><td>Scoring avg</td><td>${avg} (${vp} vs par)</td></tr><tr><td>Career earnings</td><td>${money(S.earnings)}</td></tr>
+          <tr><td>Best finish</td><td>${S.best ? ord(S.best) : "–"}</td></tr><tr><td>Holes in one</td><td>${S.holeIn1}</td></tr><tr><td>Cup appearances</td><td>${S.cups} (${S.cupPts} pts)</td></tr>
+          <tr><td>Hall of Fame</td><td>${st.hof ? "Inducted" : `${hofPts} / 25 points`}</td></tr></table></div>
+        <h3>Season awards</h3>${st.awards.length ? `<table class="crTbl">${st.awards.slice().reverse().map((x) => `<tr class="${x.who === "me" ? "me" : ""}"><td>${x.year}</td><td>${esc(x.name)}</td><td>${esc(x.whoName)}</td></tr>`).join("")}</table>` : '<p class="msub">Awarded at the end of each season.</p>'}`;
+    },
+    tab_troph() {
+      const T = this.st.trophies;
+      return T.length ? `<div class="crTrophies">${T.map((t) => `<div class="crTro ${t.kind}"><div class="cup"></div><b>${esc(t.name)}</b><small>${t.year} · ${esc((COURSES[ci(t.course)] || {}).name || "")} · ${typeof t.tot === "number" ? tp(t.tot) : t.tot}</small></div>`).join("")}</div>` : '<p class="msub">Your trophy cabinet is empty. Go win something.</p>';
+    },
+
+    showEvent() {
+      const UI = Golf.UI, ev = this.ev, b = this.board(), me = b.find((r) => r.me);
+      const sunday = ev.round === 4;
+      const rows = b.slice(0, 30); if (!rows.includes(me)) rows.push(me);
+      UI.modal(`<div class="crKind">${esc(ev.name)} · ${esc(COURSES[ci(ev.course)].name)}</div><h2>Round ${ev.round}${sunday ? " — Sunday" : ""}</h2>
+        <div class="msub">You: ${me.pos} at ${tp(me.tot)}${ev.cutLine != null ? ` · cut fell at ${tp(ev.cutLine)}` : ""} · weather: ${ev.weather}</div>
+        <div class="homeBtns">
+          <button class="hbtn" data-mode="all"><b>Play it out</b><small>All 18 holes by hand</small></button>
+          <button class="hbtn" data-mode="key"><b>Key moments</b><small>${sunday ? "A few front-nine holes, then the whole back nine (Sunday)" : "Six big holes by hand, the rest simulated"}</small></button>
+          <button class="hbtn" data-mode="sim"><b>Sim round</b><small>Simulate the whole round</small></button></div>
+        ${this.boardTable(rows)}
+        <div class="btns"><button class="btn alt" id="crHub">Save & back to hub</button></div>`, true);
+      document.querySelectorAll("[data-mode]").forEach((x) => (x.onclick = () => this.playRound(x.dataset.mode)));
+      $("crHub").onclick = () => { this.save(); this.showHub(); };
+    },
+    boardTable(rows) {
+      return `<table class="crTbl lb"><tr><th>Pos</th><th>Player</th><th>To par</th><th>Thru</th><th>R1</th><th>R2</th><th>R3</th><th>R4</th></tr>${rows.map((r) => `<tr class="${r.me ? "me" : ""} ${r.mc ? "mc" : ""}"><td>${r.pos}</td><td>${esc(r.me ? this.st.name : r.name)}${this.st.rivals[r.id] && this.st.rivals[r.id].on ? ' <span class="tag riv">RIVAL</span>' : ""}</td><td class="${r.tot < 0 ? "u" : ""}">${tp(r.tot)}</td><td>${r.thru >= 18 ? "F" : r.thru}</td>${[0, 1, 2, 3].map((k) => `<td>${r.rounds[k] || ""}</td>`).join("")}</tr>`).join("")}</table>`;
+    },
+    showRoundSummary() {
+      const UI = Golf.UI, ev = this.ev, b = this.board(), me = b.find((r) => r.me);
+      const missed = ev.mc.includes("me");
+      UI.modal(`<div class="crKind">${esc(ev.name)}</div><h2>Round ${ev.round} complete</h2>
+        <div class="msub">You shot ${this.myRoundLine()} · ${missed ? "<b class='neg'>Missed the cut</b>" : `${me.pos} at ${tp(me.tot)}`}${ev.round === 2 && !ev.noCut ? ` · cut: ${tp(ev.cutLine)}` : ""}</div>
+        ${this.boardTable(b.slice(0, 15).concat(b.slice(0, 15).includes(me) ? [] : [me]))}
+        <div class="btns"><button class="btn" id="crNext">${missed || ev.round >= 4 ? "Final results" : `On to round ${ev.round + 1}`}</button></div>`, true);
+      $("crNext").onclick = () => this.nextRound();
+    },
+    showWeekSummary(res, mine, lines) {
+      const UI = Golf.UI, W = this.st.world;
+      UI.modal(`<h2>${res ? esc(res.name) : "A week off"}</h2>${res ? `<div class="msub">Winner: <b>${esc(res.winner === "me" ? this.st.name : W[res.winner].name)}</b> (${tp(res.rows[0].tot)})${res.playoff ? " — in a playoff" : ""}</div>` : ""}
+        ${lines.map((l) => `<p>${l}</p>`).join("")}
+        ${res ? `<table class="crTbl">${res.rows.slice(0, 10).concat(mine && (mine.pos === "MC" || mine.pos > 10) ? [mine] : []).map((r) => `<tr class="${r.id === "me" ? "me" : ""}"><td>${r.pos === "MC" ? "MC" : r.pos}</td><td>${esc(r.id === "me" ? this.st.name : W[r.id].name)}</td><td>${tp(r.tot)}</td><td>${money(r.money)}</td></tr>`).join("")}</table>` : ""}
+        <div class="btns"><button class="btn" id="crOk">Continue</button></div>`, true);
+      $("crOk").onclick = () => this.showHub();
+    },
+    showSeasonSummary() {
+      const UI = Golf.UI, s = this.st.seasonSummary || { year: this.st.year - 1, lines: [] };
+      UI.modal(`<h2>${s.year} season review</h2>${s.lines.map((l) => `<p>${l}</p>`).join("")}<p>World ranking: <b>${ord(this.owgrRank())}</b></p>
+        <div class="btns"><button class="btn" id="crOk">Start the ${this.st.year} season</button></div>`, true);
+      $("crOk").onclick = () => this.showHub();
+    },
+    showCupIntro(cup) {
+      const UI = Golf.UI, W = this.st.world, nm = (id) => esc(id === "me" ? this.st.name : W[id].name);
+      const list = (t) => `<div><h3>${TEAMS[t]}</h3>${cup.teams[t].auto.map((id) => `<div class="${id === "me" ? "me" : ""}">${nm(id)}</div>`).join("")}<div class="msub">Captain's picks</div>${cup.teams[t].picks.map((id) => `<div class="${id === "me" ? "me" : ""}">${nm(id)}</div>`).join("")}</div>`;
+      UI.modal(`<h2>${cup.name} ${this.st.year}</h2><div class="msub">${esc(COURSES[ci(cup.course)].name)} (venue stand-in) · ${cup.mine === "auto" ? "You qualified automatically!" : cup.mine === "pick" ? "You're a captain's pick!" : "You didn't make the team this time."}</div>
+        <div class="crTeams">${list(cup.my)}${list(cup.opp)}</div>
+        <div class="btns"><button class="btn" id="crCup">${cup.mine ? "Head to the first tee" : "Watch the results"}</button></div>`, true);
+      $("crCup").onclick = () => this.startCup(cup);
+    },
+    showCup() {
+      const UI = Golf.UI, cup = this.st.cup, W = this.st.world, nm = (id) => esc(id === "me" ? this.st.name : W[id].name);
+      if (cup.si >= cup.sessions.length) return this.showCupFinal();
+      const S = cup.sessions[cup.si], myM = S.m.find((m) => m.a.includes("me"));
+      const prev = cup.si > 0 ? cup.sessions[cup.si - 1] : null;
+      UI.modal(`<h2>${cup.name}</h2><div class="crScore"><span>${TEAMS[cup.my]} <b>${cup.score[cup.my]}</b></span><span><b>${cup.score[cup.opp]}</b> ${TEAMS[cup.opp]}</span></div>
+        ${prev ? `<div class="lbl">LAST SESSION (${prev.fmt})</div><table class="crTbl">${prev.m.map((m) => `<tr class="${m.a.includes("me") ? "me" : ""}"><td>${m.a.map(nm).join(" / ")}</td><td>${m.res.pa > m.res.pb ? "won" : m.res.pa < m.res.pb ? "lost" : "halved"} ${m.res.txt}</td><td>${m.b.map(nm).join(" / ")}</td></tr>`).join("")}</table>` : ""}
+        <div class="lbl">NEXT: DAY ${S.day} ${S.fmt.toUpperCase()}</div>
+        ${myM ? `<p>You${myM.a.length > 1 ? " and " + nm(myM.a.find((x) => x !== "me")) : ""} vs ${myM.b.map(nm).join(" & ")}</p>
+          <div class="homeBtns"><button class="hbtn" id="cpPlay"><b>Play the match</b><small>Hole by hole until it's decided</small></button><button class="hbtn" id="cpSim"><b>Sim the match</b><small></small></button></div>`
+        : `<div class="homeBtns"><button class="hbtn" id="cpSim"><b>Sim the session</b><small>${cup.mine ? "You're sitting this one out" : ""}</small></button></div>`}`, true);
+      const a = $("cpPlay"); if (a) a.onclick = () => this.playCupSession(true);
+      $("cpSim").onclick = () => this.playCupSession(false);
+    },
+    showCupFinal() {
+      const cup = this.st.cup, a = cup.score[cup.my], b = cup.score[cup.opp];
+      Golf.UI.modal(`<h2>${cup.name}: ${a > b ? TEAMS[cup.my] + " win!" : a < b ? TEAMS[cup.opp] + " win" : "Tied"}</h2><div class="crScore"><span>${TEAMS[cup.my]} <b>${a}</b></span><span><b>${b}</b> ${TEAMS[cup.opp]}</span></div>
+        <div class="btns"><button class="btn" id="crOk">On to next season</button></div>`, true);
+      $("crOk").onclick = () => this.finishCup();
+    },
+  };
+
+  Golf.Career = Career;
+})();

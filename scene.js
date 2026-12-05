@@ -7,6 +7,20 @@
  * markers, dispersion ellipse, putt line and green-reading grid.
  * ==========================================================================*/
 (function () {
+  /** Merge two indexed BufferGeometries (position/normal/uv) into one. */
+  function mergeTwo(a, b) {
+    const T = THREE, g = new T.BufferGeometry(), na = a.attributes.position.count;
+    for (const k of ["position", "normal", "uv"]) {
+      const A = a.attributes[k], B = b.attributes[k];
+      const arr = new Float32Array(A.array.length + B.array.length); arr.set(A.array); arr.set(B.array, A.array.length);
+      g.setAttribute(k, new T.BufferAttribute(arr, A.itemSize));
+    }
+    const ia = a.index.array, ib = b.index.array, idx = new Uint32Array(ia.length + ib.length);
+    idx.set(ia); for (let k = 0; k < ib.length; k++) idx[ia.length + k] = ib[k] + na;
+    g.setIndex(new T.BufferAttribute(idx, 1));
+    return g;
+  }
+
   const T = THREE;
   const U = Golf.util;
   const V = (x, y, z) => new T.Vector3(x, z, y); // game (x, y, z-up) -> three
@@ -123,6 +137,16 @@
       c.lineCap = "round"; c.lineJoin = "round";
       const stroke = (pts, w, col) => { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(pts[0].x, pts[0].y); for (const p of pts) c.lineTo(p.x, p.y); c.stroke(); };
       stroke(H.pts, H.w + 2 * (H.roughW + H.deepW), th.deep);
+      if (th0.fescue) {   // native fescue ground: golden, wind-combed drifts over green (rough and fairway paint over it)
+        const fr = U.mulberry32((H.index || 0) * 13 + 7), F = th0.fescue, cols = [F.color, F.color2, "#d6c98f", "#8f8f55", "#b9a96d"];
+        const N = Math.round(tw * thh * 0.02 * Math.min(1.6, F.density ?? 1));
+        for (let k = 0; k < N; k++) {
+          const x = g.minX + fr() * tw, y = g.minY + fr() * thh, rr = 2 + fr() * 7;
+          const gr = c.createRadialGradient(x, y, 0, x, y, rr), col = cols[Math.floor(fr() * cols.length)];
+          gr.addColorStop(0, col + "c0"); gr.addColorStop(1, col + "00"); c.fillStyle = gr;
+          c.beginPath(); c.ellipse(x, y, rr * 1.6, rr, fr() * 0.6, 0, 7); c.fill();
+        }
+      }
       // ---- bold mowing stripes (rough and fairway), painted through masks
       const holeAng = Math.atan2(H.green.y, H.green.x);
       const ctr = { x: (g.minX + g.maxX) / 2, y: (g.minY + g.maxY) / 2 }, ext = Math.hypot(tw, thh);
@@ -375,7 +399,6 @@
       this.addCrowd(grp, H);
       this.addTargets(grp, H);
       this.addLandmarks(grp, H);
-      this.addTufts(grp, H, th);
       this.addFescue(grp, H, th);
       if (H.stakes && H.stakes.length) {
         const im = new T.InstancedMesh(new T.CylinderGeometry(0.035, 0.035, 0.75, 6), new T.MeshLambertMaterial({ color: 0xffffff }), H.stakes.length);
@@ -659,23 +682,40 @@
 
     /** Gallery behind ropes: bodies + heads (instanced), rope line, grandstand blocks. */
     addCrowd(grp, H) {
-      this.crowdMesh = null; this.crowdHeads = null; this.crowdPooled = null; this.crowdData = null; this.holeRef = H;
+      this.crowdMesh = null; this.crowdHeads = null; this.crowdPooled = null; this.crowdData = null; this.crowdParts = null; this.holeRef = H;
       const C = H.crowd || [];
       if (!C.length) return;
-      const shirts = [0xffffff, 0x1d4fa0, 0xd8d8d8, 0xe2c64a, 0x2d6b3a, 0xc23b3b, 0x7fb3e6, 0xf2a8c0, 0x333333, 0x9fd18b];
-      const skins = [0xf1d3bd, 0xe0b393, 0xc4916c, 0x9a6b48, 0x6e4a31];
-      const body = new T.InstancedMesh(new T.CylinderGeometry(0.17, 0.2, 1, 7), new T.MeshLambertMaterial({ color: 0xffffff }), C.length);
-      const head = new T.InstancedMesh(new T.SphereGeometry(0.11, 8, 6), new T.MeshLambertMaterial({ color: 0xffffff }), C.length);
-      const d = new T.Object3D();
-      this.crowdData = C;
+      // low-poly people: legs (trousers/shorts), torso + shoulders (shirt), arms, head, and either hair or a cap.
+      // Each part is one InstancedMesh; standing fans along the ropes, seated fans in the stands.
+      const shirts = [0xffffff, 0x1d4fa0, 0xd8d8d8, 0xe2c64a, 0x2d6b3a, 0xc23b3b, 0x7fb3e6, 0xf2a8c0, 0x333333, 0x9fd18b, 0xf4f1e8, 0x23395b, 0xe07a3c];
+      const pants = [0x2b2f38, 0xc9b994, 0x44506a, 0x6b6b6b, 0x1f2a3a, 0xe8e2d0, 0x3d4a35];
+      const skins = [0xf1d3bd, 0xe6bf9f, 0xd2a07b, 0xb07c58, 0x8a5c3c, 0x5e3d28];
+      const hairs = [0x2a1c12, 0x4a3020, 0x6b4a2b, 0xb08a52, 0x1a1a1a, 0x8c8c8c, 0xd8c39a];
+      const caps = [0xffffff, 0x1d4fa0, 0x111111, 0xc23b3b, 0x2d6b3a, 0xe2c64a, 0xd9d2c0];
+      const lam = () => new T.MeshLambertMaterial({ color: 0xffffff });
+      const legG = new T.CylinderGeometry(0.15, 0.12, 1, 7); legG.translate(0, 0.5, 0);
+      const torsoG = new T.CylinderGeometry(0.21, 0.17, 1, 8); torsoG.translate(0, 0.5, 0);
+      const armG = new T.BoxGeometry(0.58, 1, 0.13); armG.translate(0, 0.5, 0);
+      const headG = new T.SphereGeometry(0.105, 7, 5);
+      const hairG = new T.SphereGeometry(0.112, 7, 3, 0, Math.PI * 2, 0, Math.PI * 0.55);
+      const capG = new T.CylinderGeometry(0.115, 0.118, 0.07, 7); const brim = new T.BoxGeometry(0.17, 0.012, 0.12); brim.translate(0, -0.03, 0.12);
+      const capM = new T.InstancedMesh(mergeTwo(capG, brim), lam(), C.length);
+      const mk = (g) => new T.InstancedMesh(g, lam(), C.length);
+      const parts = { legs: mk(legG), torso: mk(torsoG), arms: mk(armG), head: mk(headG), hair: mk(hairG), cap: capM };
+      this.crowdData = C; this.crowdParts = parts;
       C.forEach((p, i) => {
-        d.position.set(p.x, p.base + p.h * 0.42, p.y); d.scale.set(1, p.h * 0.84, 1); d.rotation.set(0, 0, 0); d.updateMatrix(); body.setMatrixAt(i, d.matrix);
-        body.setColorAt(i, new T.Color(shirts[Math.floor(p.v * 997) % shirts.length]));
-        d.position.set(p.x, p.base + p.h * 0.92, p.y); d.scale.setScalar(1); d.updateMatrix(); head.setMatrixAt(i, d.matrix);
-        head.setColorAt(i, new T.Color(skins[Math.floor(p.v * 131) % skins.length]));
+        const v = p.v;
+        const shirt = new T.Color(shirts[Math.floor(v * 997) % shirts.length]);
+        parts.torso.setColorAt(i, shirt); parts.arms.setColorAt(i, shirt.clone().multiplyScalar(0.92));
+        parts.legs.setColorAt(i, new T.Color(pants[Math.floor(v * 613) % pants.length]));
+        parts.head.setColorAt(i, new T.Color(skins[Math.floor(v * 131) % skins.length]));
+        parts.hair.setColorAt(i, new T.Color(hairs[Math.floor(v * 271) % hairs.length]));
+        parts.cap.setColorAt(i, new T.Color(caps[Math.floor(v * 389) % caps.length]));
+        this.setSpectator(i);
       });
-      body.castShadow = true; grp.add(body, head);
-      this.crowdMesh = body; this.crowdHeads = head;
+      parts.torso.castShadow = true; parts.legs.castShadow = true;
+      for (const m of Object.values(parts)) grp.add(m);
+      this.crowdMesh = parts.torso; this.crowdHeads = parts.head;
       // ropes in front of the first row
       const ropePts = [];
       for (const side of [-1, 1]) {
@@ -711,15 +751,15 @@
       const tgt = target || ball, aim = Math.atan2(tgt.y - ball.y, tgt.x - ball.x);
       const ux = Math.cos(aim), uy = Math.sin(aim);
       const inLane = (x, y) => { const dx = x - ball.x, dy = y - ball.y, al = dx * ux + dy * uy, ac = Math.abs(-dx * uy + dy * ux); return al > -2 && al < 45 && ac < 3 + al * 0.12; };
-      const near = C.map((p, i) => ({ i, d: Math.hypot(p.x - ball.x, p.y - ball.y) })).filter((o) => o.d < 22).sort((a, b) => a.d - b.d);
+      const near = C.map((p, i) => ({ i, d: Math.hypot(p.x - ball.x, p.y - ball.y) })).filter((o) => o.d < 22 && !C[o.i].seat).sort((a, b) => a.d - b.d);
       if (near.length < 4) return false;
       const ring = near.slice(0, 26), ringSet = new Set(ring.map((o) => o.i));
       // also clear anyone further out who stands in the lane
-      const lane = C.map((p, i) => i).filter((i) => !ringSet.has(i) && inLane(C[i].x, C[i].y));
+      const lane = C.map((p, i) => i).filter((i) => !ringSet.has(i) && !C[i].seat && inLane(C[i].x, C[i].y));
       const saved = [];
       const moveTo = (i, x, y) => {
-        const p = C[i]; saved.push([i, p.x, p.y, p.base]);
-        p.x = x; p.y = y; p.base = this.holeHeight(x, y);
+        const p = C[i]; saved.push([i, p.x, p.y, p.base, p.face]);
+        p.x = x; p.y = y; p.base = this.holeHeight(x, y); p.face = Math.atan2(ball.x - x, ball.y - y);
         if (this.holeRef) this.holeRef._crowdMoves = (this.holeRef._crowdMoves || 0) + 1;
         this.setSpectator(i);
       };
@@ -733,21 +773,31 @@
         const side = ac >= 0 ? 1 : -1, push = 3.5 + al * 0.12 + 0.8;
         moveTo(i, ball.x + ux * al - uy * side * push, ball.y + uy * al + ux * side * push);
       });
-      this.crowdMesh.instanceMatrix.needsUpdate = true; this.crowdHeads.instanceMatrix.needsUpdate = true;
+      this.crowdDirty();
       this.crowdPooled = saved;
       return true;
     },
     setSpectator(i) {
-      const p = this.crowdData[i], d = this._sd || (this._sd = new T.Object3D());
-      d.rotation.set(0, 0, 0);
-      d.position.set(p.x, p.base + p.h * 0.42, p.y); d.scale.set(1, p.h * 0.84, 1); d.updateMatrix(); this.crowdMesh.setMatrixAt(i, d.matrix);
-      d.position.set(p.x, p.base + p.h * 0.92, p.y); d.scale.setScalar(1); d.updateMatrix(); this.crowdHeads.setMatrixAt(i, d.matrix);
+      const p = this.crowdData[i], d = this._sd || (this._sd = new T.Object3D()), P = this.crowdParts; if (!P) return;
+      const h = p.seat ? 1.75 : p.h, leg = p.seat ? 0.32 : h * 0.47, tor = h * 0.31, y0 = p.base;
+      const hat = (p.v * 53) % 1 < 0.42;
+      const put = (m, dy, sx, sy, sz, fwd = 0) => {
+        d.position.set(p.x + Math.sin(p.face || 0) * fwd, y0 + dy, p.y + Math.cos(p.face || 0) * fwd);
+        d.rotation.set(0, p.face || 0, 0); d.scale.set(sx, sy, sz); d.updateMatrix(); m.setMatrixAt(i, d.matrix);
+      };
+      put(P.legs, 0, 1.25, leg, 0.8, p.seat ? 0.12 : 0);
+      put(P.torso, leg, 1, tor, 0.62);
+      put(P.arms, leg + tor * 0.08, 1, tor * 0.86, 1);
+      put(P.head, leg + tor + 0.13, 1, 1.1, 1);
+      put(P.hair, leg + tor + 0.14, hat ? 0 : 1, hat ? 0 : 1, hat ? 0 : 1, -0.01);
+      put(P.cap, leg + tor + 0.2, hat ? 1 : 0, hat ? 1 : 0, hat ? 1 : 0);
     },
+    crowdDirty() { if (this.crowdParts) for (const m of Object.values(this.crowdParts)) m.instanceMatrix.needsUpdate = true; },
     unpoolCrowd() {
       if (!this.crowdPooled || !this.crowdMesh) return;
-      for (let k = this.crowdPooled.length - 1; k >= 0; k--) { const [i, x, y, base] = this.crowdPooled[k]; const p = this.crowdData[i]; p.x = x; p.y = y; p.base = base; this.setSpectator(i); }
+      for (let k = this.crowdPooled.length - 1; k >= 0; k--) { const [i, x, y, base, face] = this.crowdPooled[k]; const p = this.crowdData[i]; p.x = x; p.y = y; p.base = base; p.face = face; this.setSpectator(i); }
       if (this.holeRef) this.holeRef._crowdMoves = (this.holeRef._crowdMoves || 0) + 1;
-      this.crowdMesh.instanceMatrix.needsUpdate = true; this.crowdHeads.instanceMatrix.needsUpdate = true;
+      this.crowdDirty();
       this.crowdPooled = null;
     },
 
@@ -768,19 +818,48 @@
         if (r() < 0.06) brush.push({ x: x + (r() - 0.5) * 4, y: y + (r() - 0.5) * 4, s: 0.8 + r() * 1.4, v: r() });
       }
       if (pts.length) {
-        // one clump = 14 thin, uneven blades
-        const pos = [], rr = U.mulberry32(5);
-        for (let b = 0; b < 14; b++) {
-          const a = rr() * Math.PI * 2, lean = 0.03 + rr() * 0.16, h = 0.55 + rr() * 0.5, w = 0.018 + rr() * 0.01;
-          const tx = Math.cos(a) * lean, tz = Math.sin(a) * lean, px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-          pos.push(-px, 0, -pz, px, 0, pz, tx, h, tz);
-          pos.push(tx * 0.5 - px * 0.6, h * 0.5, tz * 0.5 - pz * 0.6, tx * 0.5 + px * 0.6, h * 0.5, tz * 0.5 + pz * 0.6, tx * 1.15, h * 1.05, tz * 1.15);
+        // soft drifts: crossed cards carrying a painted swathe of fine strands and seed heads (no "hairy" spikes)
+        if (!this.fescueTex) {
+          const W = 256, Hh = 256, cv = document.createElement("canvas"); cv.width = W; cv.height = Hh;
+          const g2 = cv.getContext("2d"), rr = U.mulberry32(41);
+          // a wispy drift: no solid fill. Each strand is a tapered blade (thick at the root, fine at the tip),
+          // denser in the middle of the card so the silhouette is a soft mound, never a rectangle
+          const pal = [[214, 196, 130], [196, 178, 112], [176, 164, 100], [226, 210, 150], [150, 152, 92], [236, 222, 172], [120, 128, 74]];
+          const blade = (x0, top, bend, w, col, a) => {
+            g2.fillStyle = `rgba(${col[0]},${col[1]},${col[2]},${a})`;
+            const tx = x0 + bend, mx = x0 + bend * 0.35, my = (Hh + top) / 2;
+            g2.beginPath(); g2.moveTo(x0 - w, Hh); g2.quadraticCurveTo(mx - w * 0.6, my, tx, top); g2.quadraticCurveTo(mx + w * 0.6, my, x0 + w, Hh); g2.closePath(); g2.fill();
+          };
+          for (let k = 0; k < 1500; k++) {
+            const u = U.clamp(0.5 + (rr() + rr() + rr() - 1.5) * 0.42, 0.02, 0.98), x0 = u * W;
+            const mid = 1 - Math.abs(u - 0.5) * 1.7;                                   // taller in the middle of the drift
+            const top = Hh * (1 - (0.25 + 0.7 * mid) * (0.55 + rr() * 0.45)), bend = (rr() - 0.5) * 60;
+            const p = pal[Math.floor(rr() * pal.length)], low = k < 500;
+            blade(x0, low ? Hh - (Hh - top) * 0.45 : top, bend * (low ? 0.5 : 1), low ? 2.6 + rr() * 2 : 1.3 + rr() * 1.6, low ? [p[0] * 0.9, p[1] * 0.92, p[2] * 0.78] : p, 0.75 + rr() * 0.25);
+            if (!low && rr() < 0.4) {   // seed heads: little golden plumes
+              g2.fillStyle = `rgba(${Math.min(255, p[0] + 24)},${Math.min(255, p[1] + 18)},${p[2] + 6},0.95)`;
+              g2.beginPath(); g2.ellipse(x0 + bend, top + 3, 1.8, 5 + rr() * 5, bend * 0.015, 0, 7); g2.fill();
+            }
+          }
+          const t = new T.CanvasTexture(cv); t.anisotropy = this.maxAniso || 4; this.fescueTex = t;
         }
-        const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
-        const im = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide })), pts.length);
-        const d = new T.Object3D(), c1 = new T.Color(fes.color), c2 = new T.Color(fes.color2);
-        pts.forEach((p, i) => { d.position.set(p.x, p.z - 0.05, p.y); d.scale.set(p.h, p.h, p.h); d.rotation.set(0, p.v * 6.28, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, p.v)); });
-        grp.add(im);
+        const geo = new T.BufferGeometry(), pos = [], uv = [], idx = [];
+        for (let q = 0; q < 3; q++) {   // three crossed cards, 2.4 yd wide x 1 yd (3 ft) tall (texture is a soft mound)
+          const a = (q / 3) * Math.PI, cx = Math.cos(a) * 1.2, cz = Math.sin(a) * 1.2, o = pos.length / 3;
+          pos.push(-cx, 0, -cz, cx, 0, cz, cx, 1, cz, -cx, 1, -cz); uv.push(0, 0, 1, 0, 1, 1, 0, 1); idx.push(o, o + 1, o + 2, o, o + 2, o + 3, o, o + 2, o + 1, o, o + 3, o + 2);   // both windings, normals up: lit the same from either side
+        }
+        geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
+        geo.setAttribute("normal", new T.Float32BufferAttribute(new Array(pos.length / 3).fill(0).flatMap(() => [0, 1, 0]), 3));
+        const mat = this.swayMat(new T.MeshLambertMaterial({ map: this.fescueTex, alphaTest: 0.4, side: T.FrontSide, color: 0xffffff }));
+        const keep = pts.filter((p, i) => i % 3 === 0);    // fewer, broader drifts
+        const im = new T.InstancedMesh(geo, mat, keep.length);
+        const d = new T.Object3D(), c1 = new T.Color(fes.color), c2 = new T.Color(fes.color2), wh = new T.Color(0xffffff);
+        keep.forEach((p, i) => {
+          d.position.set(p.x, p.z - 0.06, p.y); const sc = 0.8 + p.v * 0.6; d.scale.set(sc * (0.9 + p.v * 0.5), p.h * (0.85 + p.v * 0.3), sc);
+          d.rotation.set(0, p.v * 6.28, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix);
+          im.setColorAt(i, wh.clone().lerp(c1.clone().lerp(c2, p.v), 0.35));
+        });
+        im.receiveShadow = true; grp.add(im);
       }
       if (brush.length) {
         const g = new T.IcosahedronGeometry(1, 1);
@@ -1018,22 +1097,27 @@
     addShrubs(grp, shrubs) {
       if (!shrubs.length) return;
       const dummy = new T.Object3D();
-      const im = new T.InstancedMesh(new T.IcosahedronGeometry(1, 1), this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff })), shrubs.length);
+      // irregular clumps: three overlapping, squashed lumps per bush instead of one smooth dome
+      const im = new T.InstancedMesh(new T.IcosahedronGeometry(1, 1), this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, flatShading: true })), shrubs.length * 3);
       shrubs.forEach((s, i) => {
-        dummy.position.set(s.x, s.base + s.h * 0.45, s.y); dummy.scale.set(s.r, s.h, s.r * (0.8 + s.v * 0.4)); dummy.rotation.set(0, s.v * 6, 0);
-        dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix);
-        im.setColorAt(i, new T.Color(s.color).multiplyScalar(0.8 + s.v * 0.4));
+        for (let q = 0; q < 3; q++) {
+          const a = s.v * 9 + q * 2.1, off = q === 0 ? 0 : s.r * (0.38 + 0.12 * q), sc = q === 0 ? 1 : 0.62 + 0.12 * ((s.v * (q + 3)) % 1);
+          dummy.position.set(s.x + Math.cos(a) * off, s.base + s.h * (0.38 + (q ? -0.06 : 0)) * sc, s.y + Math.sin(a) * off);
+          dummy.scale.set(s.r * sc, s.h * sc * (0.85 + 0.2 * ((s.v * 7 + q) % 1)), s.r * sc * (0.8 + s.v * 0.4)); dummy.rotation.set(0, s.v * 6 + q, 0);
+          dummy.updateMatrix(); im.setMatrixAt(i * 3 + q, dummy.matrix);
+          im.setColorAt(i * 3 + q, new T.Color(s.color).multiplyScalar(0.72 + s.v * 0.3 + q * 0.06));
+        }
       });
       im.castShadow = true; grp.add(im);
       const fl = shrubs.filter((s) => s.flower);
       if (fl.length) {
-        const pts = []; for (const s of fl) for (let k = 0; k < 9; k++) pts.push(s);
+        const NF = 22; const pts = []; for (const s of fl) for (let k = 0; k < NF; k++) pts.push(s);
         const fm = new T.InstancedMesh(new T.IcosahedronGeometry(1, 0), new T.MeshLambertMaterial({ color: 0xffffff, emissive: 0x220011 }), pts.length);
         pts.forEach((s, i) => {
-          const a = i * 2.39 + s.v * 7, rr = Math.sqrt((i % 9) / 9) * 0.85;
+          const a = i * 2.39 + s.v * 7, rr = Math.sqrt((i % NF) / NF) * 0.9;
           const x = s.x + Math.cos(a) * s.r * rr, y = s.y + Math.sin(a) * s.r * rr;
           const z = s.base + s.h * 0.45 + s.h * Math.sqrt(Math.max(0, 1 - rr * rr)) * 0.95;
-          dummy.position.set(x, z, y); dummy.scale.setScalar(0.18 + s.v * 0.12); dummy.rotation.set(s.v, a, 0);
+          dummy.position.set(x, z, y); dummy.scale.setScalar(0.07 + ((i * 0.37) % 1) * 0.06); dummy.rotation.set(s.v, a, 0);
           dummy.updateMatrix(); fm.setMatrixAt(i, dummy.matrix);
           fm.setColorAt(i, new T.Color(s.flower));
         });

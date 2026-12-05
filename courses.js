@@ -245,8 +245,9 @@ const COURSES = [
     holes: [
       { marks: [["clubhouse", "t-60", -20, 56, 20, 10, "augusta"], ["tree1", "t-28", -26, 15, 19, "round"], ["tree1", "t-38", 24, 6, 11, "magnolia"], ["tree1", "t-52", 24, 6, 11, "magnolia"], ["tree1", "t-66", 24, 6, 11, "magnolia"], ["tree1", "t-80", 24, 6, 11, "magnolia"]], par: 4, len: 440, dog: 16, end: 8, fw: [175, -24, 40], elev: { tee: 30, mid: 8, green: 45, greenLift: 6 }, green: { r: 14, slope: [0.15, 0.25] },
         haz: [B(300, 24, 10, 14), B(-10, -17, 5, 7)] },
-      { par: 5, len: 570, dog: -60, end: -46, fw: [185, -26, 42], elev: { tee: 65, mid: 30, green: 8, greenLift: 3 }, green: { r: 15, slope: [-0.15, 0.2] },
-        haz: [B(290, 26, 9, 14), B(-4, -19, 5, 9), B(-4, 19, 5, 8)] },
+      // Pink Dogwood: straight off a high tee, then a hard left dogleg round the pines, ~100 ft downhill to the green
+      { par: 5, len: 545, dog: -18, end: -170, fw: [185, -26, 42], elev: { tee: 108, mid: 62, green: 8, greenLift: 3 }, green: { r: 15, slope: [-0.15, 0.2] },
+        haz: [B(300, 28, 9, 14), T(330, -58, 18, 14), T(250, -48, 14, 9), B(-4, -19, 5, 9), B(-4, 19, 5, 8)] },
       { par: 4, len: 348, dog: -10, end: -10, fw: [140, -30, 36], elev: { tee: 12, mid: 16, green: 28, greenLift: 8 }, green: { r: 11, slope: [0.25, -0.15] },
         haz: [B(232, -14, 4, 5), B(244, -22, 4, 5), B(252, -8, 3.5, 4), B(260, -17, 4, 4), B(-12, -12, 5, 4)] },
       { par: 3, len: 240, dog: 0, end: 6, fw: [170, -20, 28], elev: { tee: 35, mid: 15, green: 10, greenLift: 3 }, green: { r: 15, slope: [-0.2, 0.2] },
@@ -261,7 +262,7 @@ const COURSES = [
         haz: [B(300, 25, 10, 16), S(-20, -26, 10, 10)] },
       { par: 4, len: 455, dog: -45, end: -32, fw: [180, -22, 38], elev: { tee: 40, mid: 12, green: 30, greenLift: 6 }, green: { r: 14, slope: [0, 0.3] },
         haz: [B(-16, -12, 6, 4), B(-6, -19, 4, 7), T(270, -44, 14, 10)] },
-      { par: 4, len: 490, dog: -55, end: -40, fw: [190, -24, 40], elev: { tee: 70, mid: 30, green: 6, greenLift: 4 }, green: { r: 15, slope: [0.15, 0.2] },
+      { par: 4, len: 490, dog: -55, end: -40, fw: [190, -24, 40], elev: { tee: 118, mid: 52, green: 6, greenLift: 4 }, green: { r: 15, slope: [0.15, 0.2] },
         haz: [B(-85, 22, 10, 12), B(-3, 18, 5, 8), S(200, 40, 16, 10)] },
       { par: 4, len: 515, dog: 14, end: 6, fw: [190, -28, 40], elev: { tee: 40, mid: 14, green: 2, greenLift: 2 }, green: { r: 14, slope: [-0.25, 0.1] },
         haz: [W(-8, -27, 12, 20), B(-4, 17, 5, 7), T(240, 36, 14, 10)] },
@@ -319,7 +320,7 @@ const COURSES = [
         haz: [B(220, -20, 6, 8), B(-4, -13, 4, 6), B(-4, 13, 4, 6)] },
       { marks: [["sea", 30, "g+40", 1, 15, 6], ["sea", 60, "g+40", -1, 22, 6]], par: 3, len: 109, dog: 0, end: 0, fw: null, elev: { tee: 30, mid: 12, green: 2, greenLift: 1 }, green: { r: 8, slope: [0.2, 0.15], shape: 0.9 },
         haz: [W(124, 4, 30, 10), W(100, 22, 10, 30), B(-8, -10, 3.5, 3), B(-2, 10, 3, 4), B(-11, 6, 3, 3), B(5, -8, 3, 3)] },
-      { marks: [["sea", 230, "g+20", 1, 30, 14]], par: 4, len: 425, dog: 10, end: -6, fw: [160, -20, 30], elev: { tee: 20, mid: 28, green: 8, greenLift: 2 }, green: { r: 10, slope: [-0.25, 0.25] },
+      { marks: [["sea", 230, "g+20", 1, 30, 14]], par: 4, len: 425, dog: 10, end: -6, fw: [160, -20, 30], elev: { tee: 20, mid: 52, green: 8, greenLift: 2 }, green: { r: 10, slope: [-0.25, 0.25] },
         haz: [W(300, 24, 22, 28), W(380, 42, 14, 60), B(-3, -13, 4, 6), B(-12, 10, 4, 4)] },
       { marks: [["sea", 80, "g+20", 1, 34, 10]], par: 4, len: 500, dog: -10, end: -10, fw: [190, -24, 32], elev: { tee: 16, mid: 10, green: 6, greenLift: 2 }, green: { r: 11, slope: [-0.25, 0.1] },
         haz: [B(-3, -14, 4, 6), B(-16, 9, 4, 4)] },
@@ -433,7 +434,7 @@ const COURSES = [
       shrub: "#3b6230", shrubEvery: 10,
     },
     holes: [
-      { par: 4, len: 475, dog: 8, end: 6, fw: [190, -24, 30], elev: { tee: 26, mid: 10, green: 2, greenLift: 1 }, green: { r: 15, slope: [0, -0.3] },
+      { par: 4, len: 475, dog: 8, end: 6, fw: [190, -24, 30], elev: { tee: 44, mid: 14, green: 2, greenLift: 1 }, green: { r: 15, slope: [0, -0.3] },
         haz: [B(275, 22, 6, 20), B(-6, -17, 5, 8), B(250, -20, 5, 6)] },
       { marks: [["road", "t-28", 0, 220, 12, 1.57]], par: 4, len: 340, dog: 12, end: 8, fw: [150, -22, 28], elev: { tee: 4, mid: 6, green: 10, greenLift: 3 }, green: { r: 13, slope: [0.2, -0.15] },
         haz: [B(220, -16, 4, 5), B(232, -22, 4, 5), B(244, -16, 4, 5), B(-4, 15, 4, 7), B(-14, -12, 4, 4)] },

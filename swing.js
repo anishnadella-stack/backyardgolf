@@ -79,14 +79,14 @@
       const dtDown = (t - this.tTop) / 1000;
       const sc = this.putting ? cfg.puttTempoScale : 1;
       const dif = Math.max(1, this.difficulty || 1);           // >1 = harder lie/club: tighter windows
-      const mid = (cfg.tempoIdealLo + cfg.tempoIdealHi) / 2, half = (cfg.tempoIdealHi - cfg.tempoIdealLo) / 2 / dif;
+      const mid = (cfg.tempoIdealLo + cfg.tempoIdealHi) / 2, half = (cfg.tempoIdealHi - cfg.tempoIdealLo) / 2 / (dif * 1.15);   // a touch tighter than before
       const lo = (mid - half) * sc, hi = (mid + half) * sc;
       let tempoErr = 0;
       if (dtDown < lo) tempoErr = -U.clamp((lo - dtDown) / ((cfg.tempoIdealLo - cfg.tempoFast) * sc + 0.03), 0, 1);
       else if (dtDown > hi) tempoErr = U.clamp((dtDown - hi) / ((cfg.tempoSlow - cfg.tempoIdealHi) * sc), 0, 1);
       const ang = Math.atan2(x - this.xTop, Math.max(1, this.maxY - y));
       let pathErr = 0;
-      const tol = cfg.pathTolerance / dif;
+      const tol = cfg.pathTolerance / (dif * 1.12);
       if (Math.abs(ang) > tol) pathErr = U.clamp((ang - Math.sign(ang) * tol) / (cfg.pathMax - tol), -1, 1);
       const backDrift = this.maxDx / Math.max(40, this.maxY - this.y0);
       const over = Math.max(0, this.power - 1);
@@ -104,7 +104,11 @@
 
     finish(r) {
       r.grade = grade(r.quality, r.overswing || 0);
-      r.tempoText = r.tempoErr < -0.15 ? "Fast" : r.tempoErr > 0.15 ? "Slow" : "Smooth";
+      // five tempo verdicts; the "Very" ones (red) carry a big hook/slice risk (see shot.js)
+      // pressure (career): the tempo wobbles — the stadium pulse gets into your hands
+      if (this.pressure > 0.02 && !this.putting) r.tempoErr = U.clamp(r.tempoErr + U.gaussFrom(Math.random) * 0.24 * this.pressure, -1, 1);
+      const te = r.tempoErr;
+      r.tempoText = te < -0.6 ? "Very Fast" : te < -0.15 ? "Fast" : te > 0.6 ? "Very Slow" : te > 0.15 ? "Slow" : "Perfect";
       r.pathText = r.pathErr < -0.15 ? "Pulled" : r.pathErr > 0.15 ? "Pushed" : "On line";
       this.last = r;
       this.phase = "idle"; this.fwd = 1;

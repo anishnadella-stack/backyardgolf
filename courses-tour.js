@@ -1,0 +1,178 @@
+// ============================================================================
+// TOUR COURSES — added for Career mode (also playable in Quick Play / online).
+// These are APPROXIMATIONS: hole-by-hole par and tips yardage follow the real
+// layouts as closely as public scorecards allow, dogleg direction, elevation and
+// signature hazards are hand-tuned; exact shapes are our own.
+//
+// Hole shorthand: [par, yards, bend, "flags"]
+//   bend  : + right / - left. Small values = gentle bend, |bend| > 60 = sharp dogleg
+//   flags : space-separated tokens
+//     FL FR       fairway bunker left / right at the landing zone
+//     GL GR GF GB greenside bunker left / right / front / back
+//     WL WR       water down the left / right of the hole
+//     WGL WGR WF  water left / right / in front of the green
+//     OL OR       ocean / lake along the whole left / right side
+//     TL TR       a stand of trees at the corner, left / right
+//     XB          cross bunker short of the green
+//     E+40 E-60   elevation change tee -> green in FEET (uphill / downhill)
+//     TIER        two-tier green
+//     SH          gorse / scrub patches
+// ============================================================================
+(function () {
+  const THEMES = {
+    parkland: {
+      oob: "#233a1f", deep: "#3a6230", rough: "#418331", fairway: "#5aab3c", fairway2: "#73bd53",
+      fringe: "#7cc35a", green: "#8fd36c", bunker: "#f4efe3", bunkerEdge: "#d6cbb0",
+      water: "#245a80", waterEdge: "#5a96bd", tee: "#74bd53", tree: "#1d4526", treeHi: "#2f6236",
+      trees: ["oak", "maple", "pine", "oak", "birch"], treeEvery: 8, deepLabel: "Heavy Rough",
+      shrub: "#2f5a2c", shrubEvery: 10,
+    },
+    coastal: {
+      oob: "#55613c", deep: "#7f8a4c", rough: "#5f9a3d", fairway: "#69b04a", fairway2: "#7fc15c",
+      fringe: "#86c562", green: "#9ad673", bunker: "#efe6cf", bunkerEdge: "#cbbd95",
+      water: "#1d5f8c", waterEdge: "#5aa0c8", tee: "#7fc15c", tree: "#3b5a30", treeHi: "#4d7040",
+      trees: ["round", "pine"], treeEvery: 22, deepLabel: "Native Area",
+      fescue: { color: "#c4b072", color2: "#9c9558", density: 0.8 }, shrub: "#57702f", shrubEvery: 8,
+    },
+    links: {
+      oob: "#6c7350", deep: "#a8a46a", rough: "#87a05a", fairway: "#9cc066", fairway2: "#a6c870",
+      fringe: "#a9cc72", green: "#b4d87a", bunker: "#ecdcb0", bunkerEdge: "#b59d63",
+      water: "#3c6f99", waterEdge: "#6d97bb", tee: "#a6c870", tree: "#4b5d34", treeHi: "#5f7442",
+      trees: "none", treeEvery: 0, deepLabel: "Fescue",
+      fescue: { color: "#c9b978", color2: "#a19f5e", density: 1.5 }, shrub: "#55682b", flower: ["#e9c93a", "#f0d44c"], shrubEvery: 5,
+    },
+    sandhills: {
+      oob: "#5b5a3a", deep: "#c9b88c", rough: "#7a9a4a", fairway: "#69a844", fairway2: "#7db857",
+      fringe: "#83bd5c", green: "#95cf6b", bunker: "#efe4cb", bunkerEdge: "#cdb98f",
+      water: "#2e5f80", waterEdge: "#6a98b4", tee: "#7db857", tree: "#2a4a26", treeHi: "#3b6232",
+      trees: ["pine", "pine", "pine", "oak"], treeEvery: 7, deepLabel: "Sandy Waste",
+      fescue: { color: "#b9a46a", color2: "#8f8a52", density: 0.6 }, shrub: "#6b7a3a", shrubEvery: 7,
+    },
+    southern: {
+      oob: "#24391f", deep: "#4a6b30", rough: "#3f7f2e", fairway: "#5aa83a", fairway2: "#6eb84e",
+      fringe: "#79c057", green: "#8ad066", bunker: "#f5f1e6", bunkerEdge: "#d9cfb6",
+      water: "#235a70", waterEdge: "#5a96a8", tee: "#78bd57", tree: "#1f4426", treeHi: "#305d36",
+      trees: ["oak", "pine", "oak", "magnolia"], treeEvery: 7, deepLabel: "Heavy Rough",
+      shrub: "#2c582c", flower: ["#e8579a", "#ffffff"], shrubEvery: 9,
+    },
+  };
+
+  /** Expand one shorthand hole into the engine's hole table. */
+  function hole([par, yds, bend, flags = ""], i) {
+    const f = new Set(flags.split(/\s+/).filter(Boolean));
+    const elev = [...f].find((t) => /^E[+-]\d+/.test(t));
+    const dz = elev ? parseInt(elev.slice(1), 10) : 0;
+    const len = yds * 0.94;
+    const sharp = Math.abs(bend) > 60;
+    // sharp doglegs: run straight to the corner, then turn hard (green swings well off the tee line)
+    const dog = sharp ? Math.sign(bend) * 18 : bend;
+    const end = sharp ? bend * 1.35 : Math.round(bend * 0.7);
+    const gr = par === 3 ? (yds > 210 ? 15 : 13.5) : par === 5 ? 15.5 : 14.5;
+    const land = Math.min(300, Math.round(len * (par === 5 ? 0.5 : 0.66)));
+    const haz = [];
+    const side = (c) => (c === "L" ? -1 : 1);
+    for (const c of ["L", "R"]) {
+      if (f.has("F" + c)) haz.push(["bunker", land, side(c) * 24, 7, 13]);
+      if (f.has("G" + c)) haz.push(["bunker", -4, side(c) * 19, 5, 8]);
+      if (f.has("W" + c)) haz.push(["water", Math.round(len * 0.5), side(c) * 42, 14, Math.round(len * 0.22)]);
+      if (f.has("WG" + c)) haz.push(["water", -10, side(c) * 30, 12, 22]);
+      if (f.has("O" + c)) haz.push(["water", Math.round(len * 0.55), side(c) * 70, 30, Math.round(len * 0.42)]);
+      if (f.has("T" + c)) haz.push(["trees", sharp ? land - 20 : land, side(c) * (sharp ? 30 : 36), 14, 9]);
+    }
+    if (f.has("GF")) haz.push(["bunker", -17, 0, 9, 3.5]);
+    if (f.has("GB")) haz.push(["bunker", 16, 0, 8, 3.5]);
+    if (f.has("WF")) haz.push(["water", -26, 0, 26, 9]);
+    if (f.has("XB")) haz.push(["bunker", -70, 0, 16, 4]);
+    if (f.has("SH")) haz.push(["shrubs", Math.round(len * 0.4), (i % 2 ? 1 : -1) * 40, 16, 12]);
+    if (!haz.some((h) => h[0] === "bunker" && h[1] < 0)) haz.push(["bunker", -3, (i % 2 ? -1 : 1) * 19, 5, 8]);
+    const teeZ = dz < 0 ? -dz + 6 : 6, greenZ = dz > 0 ? dz + 6 : 6;
+    return {
+      par, len, dog, end, autoDogleg: false, yds,
+      fw: par === 3 ? null : [Math.min(180, Math.round(len * 0.42)), -22, 36],
+      elev: { tee: teeZ, mid: (teeZ + greenZ) / 2 + (i % 3) * 2, green: greenZ, greenLift: 3 + (i % 3) },
+      green: { r: gr, slope: [((i * 37) % 7 - 3) * 0.06, ((i * 53) % 7 - 3) * 0.06], tier: f.has("TIER") ? (i % 2 ? 1 : -1) : 0 },
+      haz,
+    };
+  }
+
+  function course(o) {
+    const th = { ...THEMES[o.theme], ...(o.themeOver || {}) };
+    return {
+      id: o.id, name: o.name, style: "Tour approximation · 18 holes", approx: true, tour: true,
+      tipsYds: o.holes.reduce((a, h) => a + h[1], 0), autoDogleg: false, firmness: o.firm ?? 1, cornerHazard: null,
+      undulation: o.und ?? 7, frame: o.frame ?? 8, seed: o.seed, roughW: o.roughW ?? 10, deepW: o.deepW ?? 38,
+      wind: o.wind || [2, 10], theme: th, region: o.region || "US",
+      desc: o.desc + " (Approximation of the real layout — pars and yardages follow the scorecard; shapes are our own.)",
+      holes: o.holes.map(hole),
+    };
+  }
+
+  const TOUR = [
+    course({ id: "torrey", name: "Torrey Pines (South)", theme: "coastal", seed: 101, und: 8, wind: [6, 14], firm: 1.02,
+      desc: "Clifftop municipal muscle on the Pacific: kikuyu rough, canyons and a pond-guarded par-5 finish.",
+      holes: [[4, 450, 8, "FL GR TIER"], [4, 389, -6, "FR GL"], [3, 200, 0, "OL GR GF E-30"], [4, 488, -12, "OL FR GL"], [4, 453, 10, "FL GR"], [5, 560, -20, "FR GL TL"],
+        [4, 462, 14, "FL GR"], [3, 177, 0, "GL GR"], [5, 614, 30, "FL FR GF"], [4, 405, -10, "FR GL"], [3, 221, 0, "GL GF"], [4, 504, 6, "FL GR TIER"],
+        [5, 614, -16, "FR GL E-25"], [4, 435, -10, "FL GR"], [4, 478, 12, "FR GL"], [3, 227, 0, "GL GR OR"], [4, 442, -18, "OL GR"], [5, 570, -8, "WF FR GR TIER"]] }),
+    course({ id: "bethpage", name: "Bethpage Black", theme: "parkland", seed: 102, und: 9, frame: 12, firm: 0.97, deepW: 34,
+      desc: "The public brute. Huge bunker complexes, thick rough and a climbing 15th.",
+      holes: [[4, 430, 70, "FL TR GL"], [4, 389, -10, "FL GR E+18"], [3, 230, 0, "GL GR GF"], [5, 517, -14, "XB FR GL E+25 TIER"], [4, 478, 14, "XB FL GR"], [4, 408, -10, "FR GL"],
+        [4, 524, 70, "FL TR GR"], [3, 210, 0, "WF GL E-20"], [4, 460, -12, "FR GL"], [4, 502, 8, "FL FR GL"], [4, 435, 6, "FL GR"], [4, 515, -14, "FL GR"],
+        [5, 608, 10, "FR GL"], [3, 161, 0, "GF GL GR"], [4, 484, -8, "FR GL GF E+45 TIER"], [4, 490, 12, "FL GR E-25"], [3, 207, 0, "GL GR GF"], [4, 411, -6, "FL FR GL GR E+15"]] }),
+    course({ id: "pinehurst", name: "Pinehurst No. 2", theme: "sandhills", seed: 103, und: 6, firm: 1.18, roughW: 4, deepW: 44,
+      desc: "Turtleback greens that shrug the ball off every edge, sandy waste and wiregrass instead of rough.",
+      holes: [[4, 402, 8, "FL GR"], [4, 503, -6, "FR GL"], [4, 388, 14, "FL GR"], [4, 529, -10, "FR GL"], [5, 576, -24, "FL GR TL"], [3, 220, 0, "GL GR"],
+        [4, 424, 70, "FR TR GL"], [4, 502, 10, "FL GR"], [3, 191, 0, "GF GL"], [5, 617, -14, "FR FL GL"], [4, 483, 8, "FL GR"], [4, 484, -8, "FR GL"],
+        [4, 377, 10, "FL GR E+18"], [4, 473, -10, "FR GL"], [3, 206, 0, "GL GR"], [4, 537, -16, "WL FR GL"], [3, 205, 0, "GL GR GF"], [4, 494, 14, "FL GR E+12"]] }),
+    course({ id: "riviera", name: "Riviera", theme: "southern", seed: 104, und: 8, frame: 14, firm: 1.03, themeOver: { trees: ["round", "pine", "round"], deepLabel: "Kikuyu" },
+      desc: "Barranca, kikuyu and eucalyptus. The tee shot on 1 drops off the clubhouse cliff; the 10th is the best short par 4 in golf.",
+      holes: [[5, 503, 6, "FL GR E-75"], [4, 471, -8, "FR GL TIER"], [4, 434, 10, "FL GR"], [3, 236, 0, "GL GR"], [4, 434, 12, "FL GR"], [3, 199, 0, "GL GR GF"],
+        [4, 408, -10, "FR GL"], [4, 433, 14, "FL GR"], [4, 458, -12, "FR GL"], [4, 315, -20, "FL GL GR"], [5, 583, 10, "TR GL"], [4, 479, -10, "FR GL TL"],
+        [4, 459, -18, "FR GL"], [3, 192, 0, "GL GR"], [4, 487, 12, "FL GR TIER"], [3, 166, 0, "GL GR GF"], [5, 590, 10, "FL GR"], [4, 475, 75, "TR GL E+45"]] }),
+    course({ id: "harbour", name: "Harbour Town", theme: "southern", seed: 105, und: 4, frame: 6, firm: 0.95, roughW: 6,
+      desc: "Tiny greens, overhanging live oaks and the lighthouse finish along Calibogue Sound.",
+      holes: [[4, 410, -6, "TL TR GL"], [5, 502, -14, "TR GL"], [4, 469, 8, "TL GR"], [3, 200, 0, "WF GL"], [5, 535, -16, "TL GR"], [4, 419, 10, "TR GL"],
+        [3, 195, 0, "WF GR"], [4, 470, -20, "WL TR GL"], [4, 332, 6, "TL GR"], [4, 436, 8, "WL GR"], [4, 436, -8, "TR GL"], [4, 430, 10, "TL GR"],
+        [4, 373, -10, "TR GF"], [3, 192, 0, "WF GL"], [5, 588, -14, "TL GR"], [4, 434, 70, "TR GL"], [3, 192, 0, "WF GF"], [4, 472, -10, "OL FR GL"]] }),
+    course({ id: "straits", name: "Whistling Straits", theme: "links", seed: 106, und: 12, frame: 10, firm: 1.12, wind: [8, 20],
+      desc: "Lake Michigan shoreline, hundreds of bunkers and dunes stacked like the Irish coast.",
+      holes: [[4, 408, 8, "FL FR GL"], [5, 593, -10, "FL FR GR"], [3, 181, 0, "OL GR"], [4, 489, -8, "OL FR GL"], [5, 603, 72, "WR FL GL"], [4, 355, -6, "FL GF"],
+        [3, 221, 0, "OR GL"], [4, 507, 10, "OR FL GL"], [4, 449, -12, "WL FR GL"], [4, 389, 10, "FL GR"], [5, 619, -10, "FL FR GL"], [3, 163, 0, "OR GL"],
+        [4, 404, 12, "OR FL GL"], [4, 373, -8, "FR GL"], [4, 518, 8, "FL GR"], [5, 569, -10, "OL FR GL"], [3, 223, 0, "OL GR E-20"], [4, 520, -10, "WGL FL FR GR"]] }),
+    course({ id: "kiawah", name: "Kiawah Island (Ocean)", theme: "coastal", seed: 107, und: 9, wind: [10, 22], firm: 1.05, deepW: 30, themeOver: { deepLabel: "Sandy Waste" },
+      desc: "The windiest test in America: sandy waste areas, marsh carries and every green looking at the Atlantic.",
+      holes: [[4, 395, 8, "WL GR"], [5, 543, -14, "WR FL GL"], [4, 390, 10, "FL GR"], [4, 453, -8, "WL GR"], [3, 207, 0, "GL GR"], [4, 455, 10, "FL GR"],
+        [5, 527, -12, "FR GL"], [3, 197, 0, "GL GF"], [4, 464, 10, "WL GR"], [4, 439, -8, "WR GL"], [5, 562, 12, "FL GR"], [4, 466, -10, "WL FR GL"],
+        [4, 404, 10, "WL GR"], [3, 194, 0, "OR GL"], [4, 421, -8, "OR GL"], [5, 579, 10, "OR FL GL"], [3, 221, 0, "WF GL"], [4, 439, 12, "OR FL GL TIER"]] }),
+    course({ id: "muirfield", name: "Muirfield Village", theme: "parkland", seed: 108, und: 8, frame: 12, firm: 0.95,
+      desc: "Jack's place: creeks, ponds and fast, sloping greens on rolling Ohio farmland.",
+      holes: [[4, 470, 8, "FL GR"], [4, 455, -10, "WR GL"], [4, 401, 8, "WL GR"], [3, 200, 0, "GL GR E-25"], [5, 527, -12, "WL FR GL"], [4, 447, 10, "WGL FR"],
+        [5, 563, -14, "FL GR"], [3, 185, 0, "GL GR GF"], [4, 412, 10, "WGL FL"], [4, 471, -8, "FR GL"], [5, 567, 10, "WR GL"], [3, 184, 0, "WF GB"],
+        [4, 455, -10, "FR GL"], [4, 363, 6, "WR GL"], [5, 529, -12, "FL GR"], [3, 215, 0, "WGL GR"], [4, 478, 10, "FL FR GL"], [4, 480, -12, "WL FR GL E+20"]] }),
+    course({ id: "bayhill", name: "Bay Hill", theme: "southern", seed: 109, und: 3, frame: 6, firm: 1.04,
+      desc: "Arnie's place: firm and fast, with the big lake wrapped round the 6th and the closing stretch.",
+      holes: [[4, 461, 6, "FL GR"], [3, 231, 0, "GL GR"], [4, 395, -10, "WL GR"], [5, 593, -14, "FR GL"], [4, 390, 10, "FL GR"], [5, 555, -85, "WL FR GL"],
+        [3, 199, 0, "GL GR"], [4, 460, 10, "WGR FL"], [4, 477, -8, "FR GL"], [4, 400, 10, "FL GR"], [4, 438, -10, "WGL FR"], [5, 574, 12, "FL GR"],
+        [4, 367, -8, "WR GL"], [3, 206, 0, "GL GR"], [4, 425, 72, "TR GL"], [5, 511, -10, "WF FR"], [3, 221, 0, "WF GL"], [4, 458, -12, "WGR FL TIER"]] }),
+    course({ id: "quail", name: "Quail Hollow", theme: "southern", seed: 110, und: 8, frame: 12, firm: 1.0,
+      desc: "The Green Mile: three of the toughest closing holes on tour, with Lake Norman water on 16 and 17 and a creek down 18.",
+      holes: [[4, 524, 10, "FL GR"], [4, 452, -8, "FR GL"], [4, 483, 10, "FL GR"], [3, 184, 0, "GL GR"], [5, 573, -14, "FR GL"], [3, 249, 0, "GL GF"],
+        [5, 546, 12, "FL GR"], [4, 346, -10, "FR GL"], [4, 503, 10, "FL GR"], [5, 592, -12, "FR GL"], [4, 462, 8, "FL GR"], [4, 456, -10, "FR GL"],
+        [3, 208, 0, "GL GR"], [4, 344, 8, "WR GL"], [5, 577, -14, "FR GL"], [4, 506, -10, "WGL FR"], [3, 223, 0, "WF GR"], [4, 494, 14, "WL FR GL TIER"]] }),
+    course({ id: "shinnecock", name: "Shinnecock Hills", theme: "links", seed: 111, und: 11, frame: 10, firm: 1.15, wind: [10, 20],
+      desc: "Rolling Long Island links: wind, fescue on every hillside and greens that repel the ball.",
+      holes: [[4, 399, 10, "FR GL"], [3, 252, 0, "GL GR"], [4, 500, -8, "FL GR"], [4, 475, 10, "FR GL"], [5, 589, -12, "FL GR"], [4, 491, 12, "FR GL"],
+        [3, 189, 0, "GL GR GB"], [4, 439, -10, "FL GR"], [4, 485, 10, "FR GL E+30"], [4, 415, -8, "FL GR E-15"], [3, 159, 0, "GL GR GF"], [4, 469, 10, "FR GL"],
+        [4, 374, -8, "FL GR"], [4, 519, 10, "FR GL"], [4, 409, -10, "FL GR"], [5, 616, 12, "FR GL"], [3, 180, 0, "GL GR"], [4, 485, -10, "FL GR E+15"]] }),
+    course({ id: "carnoustie", name: "Carnoustie", theme: "links", seed: 112, und: 9, frame: 6, firm: 1.25, wind: [10, 24],
+      desc: "Carnasty: Hogan's Alley, the Spectacles and the Barry Burn winding through the most brutal finish in golf.",
+      holes: [[4, 396, 8, "FL GR"], [4, 463, -8, "FR GL"], [4, 350, 6, "WF GL"], [4, 415, -8, "FL GR"], [4, 412, 10, "FR GL"], [5, 580, 6, "OL FL FR GL"],
+        [4, 410, -8, "OL GR"], [3, 187, 0, "GL GR"], [4, 478, 10, "FL GR"], [4, 465, -8, "WF GL"], [4, 383, 8, "FR GL"], [4, 503, -10, "FL GR"],
+        [3, 175, 0, "GL GR"], [5, 513, 10, "XB FL GL"], [4, 472, -8, "FR GL"], [3, 248, 0, "GL GR"], [4, 461, 10, "WL WR GL"], [4, 499, -8, "WF WL GR"]] }),
+    course({ id: "eastlake", name: "East Lake", theme: "southern", seed: 113, und: 6, frame: 10, firm: 1.0,
+      desc: "The Tour Championship home: Bermuda rough, the lake in play on the back nine and a par-5 finish.",
+      holes: [[4, 480, 8, "FL GR"], [3, 222, 0, "GL GR"], [4, 400, -10, "FR GL"], [4, 450, 8, "FL GR"], [4, 520, -8, "FR GL"], [3, 200, 0, "WF GL"],
+        [4, 400, 10, "FL GR"], [4, 415, -8, "FR GL"], [5, 590, 10, "FL GR"], [4, 465, -10, "FR GL"], [3, 215, 0, "WGL GR"], [4, 395, 8, "FL GR"],
+        [4, 445, -10, "FR GL"], [5, 580, 12, "WR FL GL"], [3, 215, 0, "WF GL"], [4, 465, -8, "WL FR GL"], [4, 440, 10, "FL GR"], [5, 590, -12, "WL FR GL TIER"]] }),
+  ];
+  if (typeof COURSES !== "undefined") COURSES.push(...TOUR);
+})();

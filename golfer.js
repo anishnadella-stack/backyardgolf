@@ -97,7 +97,8 @@
     if (type === "chip") Object.assign(base, { stance: 0.1, ballZ: 0.06, maxTop: 0.32, maxHinge: 0.25, fin: 0.28, tilt: 0.74, press: 0.35, chip: true, open: 0.15 });
     else if (type === "pitch") Object.assign(base, { stance: 0.14, maxTop: 0.62, maxHinge: 0.75, fin: 0.55, tilt: 0.72, press: 0.15, open: 0.12 });
     else if (type === "flop") Object.assign(base, { stance: 0.22, ballZ: -0.04, maxTop: 0.85, maxHinge: 1.05, fin: 0.85, tilt: 0.6, open: 0.35, roll: 0.65 * (S.flair ? 1.15 : 1), tilt: 0.7, flex: 0.3 });
-    else if (type === "punch" || type === "stinger") Object.assign(base, { ballZ: base.ballZ + 0.07, maxTop: 0.68, maxHinge: 0.8, fin: 0.42, press: 0.25, punch: 1 });
+    else if (type === "punch") Object.assign(base, { ballZ: base.ballZ + 0.07, maxTop: 0.68, maxHinge: 0.8, fin: 0.42, press: 0.25, punch: 1 });
+    else if (type === "stinger") Object.assign(base, { ballZ: base.ballZ + 0.03, fin: 0.9, press: 0.08, lowFin: 1 });   // full swing, hands finish a touch lower
     else if (type === "splash" || lie === "bunker") Object.assign(base, { stance: Math.max(base.stance, 0.23), open: 0.3, roll: 0.45, dig: 0.035, fin: 0.85, flex: 0.3 });
     return base;
   }
@@ -523,7 +524,7 @@
         if (this.putter) { P.alpha = -0.5 * f.power * k; P.hinge = 0; P.turn = -0.16 * f.power * k; P.head = 0.6 * sm(0.6, 1.4, kk); }
         else {
           const pw = (0.55 + 0.45 * f.power) * SU.fin;
-          const finA = S.finA * (SU.punch ? 0.45 : 1);
+          const finA = S.finA * (SU.punch ? 0.45 : SU.lowFin ? 0.82 : 1);
           P.alpha = -finA * k * pw;
           P.hinge = -1.5 * sm(0.25, 1, kk) * f.power * (SU.punch ? 0.2 : SU.chip ? 0 : 1) * (SU.roll > 0.4 ? 0.4 : 1);
           P.turn = -0.25 - (S.finT - 0.25) * k * pw;

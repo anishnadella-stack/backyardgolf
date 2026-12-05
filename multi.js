@@ -265,7 +265,7 @@
       const mine = r.balls && r.balls[this.me];
       if (r.turn === this.me && mine && !mine.holed && !this.pending) {
         if (!this.myTurnShown && ["address", "rest", "intro"].includes(G.state)) {
-          this.myTurnShown = true;
+          this.myTurnShown = true; this.endWatch();
           if (!mine.atTee) { G.ball = { x: mine.x, y: mine.y, z: mine.z }; G.strokes = mine.strokes; }
           if (G.state === "address" || G.state === "rest") game.toAddress();
           Golf.UI.toast("Your turn", 1400);
@@ -381,13 +381,77 @@
     replayShot(s) {
       const H = Golf.Game.state.hole;
       const sim = Golf.Physics.simulate(s.launch, H, { rng: U.mulberry32(s.seed) });
-      this.anims.set(s.uid, { frames: sim.frames, t: 0, end: sim.frames.length ? sim.frames[sim.frames.length - 1].t : 0 });
+      const watched = this.watch && this.watch.uid === s.uid && !s.launch.putt;
+      // watching them: their golfer swings first (1.6 s), then the ball flies
+      this.anims.set(s.uid, { frames: sim.frames, sim, start: s.start, t: watched ? -1.6 : 0, swing: watched, putt: !!s.launch.putt, end: sim.frames.length ? sim.frames[sim.frames.length - 1].t : 0 });
+      if (watched) return;
       Golf.UI.toast(`${this.nameOf(s.uid)} hits`, 1200);
       Golf.Audio.impact && Golf.Audio.impact(0.9, false);
     },
+    // ---------------------------------------------------------------- spectating (broadcast view of whoever is hitting)
+    /** Who should I be watching right now? (their turn, I'm waiting at address) */
+    watchTarget() {
+      const r = this.room, G = Golf.Game.state;
+      if (!r || r.status !== "playing" || !r.turn || r.turn === this.me || !G.hole) return null;
+      if (G.state !== "address" && G.state !== "rest") return null;
+      const b = (r.balls || {})[r.turn];
+      if (!b || b.holed) return null;
+      return r.turn;
+    },
+    /** Put the golfer rig over the other player's ball, in their style and look. */
+    startWatch(uid) {
+      const r = this.room, G = Golf.Game.state, H = G.hole, p = r.players[uid] || {}, b = r.balls[uid];
+      const k = (r.order || []).indexOf(uid) + 1;
+      const pos = b.atTee ? { x: 0, y: 0, z: H.heightAt(0, 0) } : { x: b.x, y: b.y, z: b.z };
+      const aim = Math.atan2(H.pin.x - pos.x, -(H.pin.y - pos.y));
+      const d = Math.hypot(H.pin.x - pos.x, H.pin.y - pos.y), lie = b.atTee ? "tee" : b.lie || "fairway";
+      // the club they'd likely hit from here
+      const C = Golf.Clubs.clubs; let club = C.find((c) => c.putter);
+      if (lie !== "green") {
+        const cands = C.filter((c) => !c.putter && c.stock && c.stock.carry);
+        club = cands.filter((c) => c.stock.carry >= d * 0.96).sort((a, b2) => a.stock.carry - b2.stock.carry)[0] || cands.sort((a, b2) => b2.stock.carry - a.stock.carry)[0] || club;
+        if (b.atTee && H.par > 3) club = cands.find((c) => c.id === "D") || club;
+      }
+      const Gf = Golf.Golfer;
+      Gf.setStyle(p.style || "scott", p.look);
+      Gf.setShot("normal", lie); Gf.configure(club); Gf.place(pos, aim); Gf.resetAddress();
+      this.watch = { uid, pos, aim, lie, club, k };
+      Golf.Camera.setMode(club.putter ? "putt" : "address", { snap: false });
+    },
+    endWatch() {
+      if (!this.watch) return;
+      this.watch = null;
+      const game = Golf.Game, P = game.prefs;
+      Golf.Golfer.setStyle(P.style || "scott", (P.looks || {})[P.style || "scott"]);
+      if (game.state.state === "address") { game.configureGolfer(); Golf.Golfer.place(game.state.ball, game.state.aim); game.addressCamera(false); }
+    },
+    /** Camera context while watching: address over their ball, then follow their flight like the broadcast camera. */
+    spectateCtx() {
+      const w = this.watch; if (!w) return null;
+      const H = Golf.Game.state.hole, a = this.anims.get(w.uid);
+      if (a && a.t >= 0 && !a.putt) {
+        const fr = a.frames; let k = 0; while (k < fr.length - 1 && fr[k + 1].t < a.t) k++;
+        const f = fr[k] || w.pos;
+        Golf.Camera.setMode("replay");
+        return { ball: { x: f.x, y: f.y, z: f.z }, replay: { start: a.start || w.pos, carryPoint: a.sim.carryPoint || a.sim.rest, apex: a.sim.apex }, replayAngle: 3, pin: H.pin, golferSide: Golf.Golfer.lefty ? -1 : 1, playT: a.t, aim: w.aim, target: H.pin };
+      }
+      return { ball: w.pos, aim: w.aim, target: H.pin, putting: !!w.club.putter, pinDist: Math.hypot(H.pin.x - w.pos.x, H.pin.y - w.pos.y) };
+    },
+
     update(dt) {
+      // follow whoever is hitting
+      const wt = this.watchTarget();
+      if (wt && (!this.watch || this.watch.uid !== wt) && !this.anims.size) this.startWatch(wt);
+      else if (!wt && this.watch && !this.anims.size) this.endWatch();
       for (const [uid, a] of this.anims) {
         const g = this.ghost(uid); a.t += dt;
+        if (a.swing && a.t < 0) {   // their swing, synced so impact lands as the ball leaves
+          const Gf = Golf.Golfer, t = a.t + 1.6;
+          if (t < 0.95) Gf.drive(Golf.util.smooth(0.05, 0.95, t / 0.95), 0, "back"); else Gf.drive(1, Golf.util.clamp((t - 0.95) / 0.65, 0, 1), "forward");
+          if (a.t + dt >= 0) { Gf.startFollow(1); Golf.Audio.impact && Golf.Audio.impact(0.9, false); }
+          g.grp.visible = true; const st = a.start || (this.watch && this.watch.pos); if (st) g.grp.position.set(st.x, st.z + 0.06, st.y);
+          continue;
+        }
         const fr = a.frames; let k = 0; while (k < fr.length - 1 && fr[k + 1].t < a.t) k++;
         const f = fr[k] || { x: 0, y: 0, z: 0 };
         g.grp.visible = true; g.grp.position.set(f.x, f.z + 0.06, f.y);
@@ -430,13 +494,14 @@
       const el = this.chatEl();
       el.classList.toggle("hidden", !this.code || !r);
       if (!r) return;
-      const msgs = Object.entries(r.chat || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-30);
+      const msgs = Object.entries(r.chat || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(-200);
       const last = msgs.length ? msgs[msgs.length - 1][0] : null;
       if (last === this._chatLast) return;
       const fresh = this._chatLast !== undefined;
       this._chatLast = last;
-      $("chLog").innerHTML = msgs.map(([k, m]) => `<div class="chMsg" data-t="${m.t || 0}"><b style="color:${esc(m.color)}">${esc(m.name)}</b> ${esc(m.text)}</div>`).join("");
-      $("chLog").scrollTop = 1e6;
+      const log = $("chLog"), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 12;   // reading history? don't yank them down
+      log.innerHTML = msgs.map(([k, m]) => `<div class="chMsg" data-t="${m.t || 0}"><b style="color:${esc(m.color)}">${esc(m.name)}</b> ${esc(m.text)}</div>`).join("");
+      if (atBottom || !fresh || msgs[msgs.length - 1][1].uid === this.me) log.scrollTop = 1e6;
       el.classList.add("recent"); clearTimeout(this._chatFade); this._chatFade = setTimeout(() => el.classList.remove("recent"), 9000);
       if (fresh && msgs.length && msgs[msgs.length - 1][1].uid !== this.me) Golf.Audio.click && Golf.Audio.click();
     },
@@ -445,7 +510,7 @@
     hud(r) {
       let el = $("mpHud");
       if (!el) { el = document.createElement("div"); el.id = "mpHud"; el.className = "hud"; $("game").appendChild(el); }
-      if (!r || r.status !== "playing") { el.classList.add("hidden"); return; }
+      if (!r || r.status !== "playing") { el.classList.add("hidden"); const up = $("mpUp"); if (up) up.className = "hidden"; return; }
       el.classList.remove("hidden");
       const par = Golf.Game.state.hole ? Golf.Game.state.hole.par : 4;
       const rows = (r.order || []).map((id) => {
@@ -455,6 +520,11 @@
       }).join("");
       const t = r.turn === this.me ? '<div class="mpTurn you">YOUR TURN</div>' : r.turn ? `<div class="mpTurn">${esc(this.nameOf(r.turn))} to play</div>` : '<div class="mpTurn">Hole finished</div>';
       el.innerHTML = `${t}<div class="mpCode">Game ${this.code}</div>${rows}`;
+      let up = $("mpUp");
+      if (!up) { up = document.createElement("div"); up.id = "mpUp"; $("game").appendChild(up); }
+      const done = !r.turn;
+      up.className = r.turn === this.me ? "you" : done ? "hidden" : "";
+      up.innerHTML = r.turn === this.me ? "You're up to hit" : done ? "" : `<i style="background:${esc((r.players[r.turn] || {}).color || "#fff")}"></i>${esc(this.nameOf(r.turn))} is up to hit`;
       void par;
     },
     scorecardRows() {

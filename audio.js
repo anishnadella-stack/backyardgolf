@@ -40,6 +40,16 @@
       R.g.gain.cancelScheduledValues(t); R.g.gain.setTargetAtTime(level ? (level > 1 ? 0.22 : 0.09) : 0.0001, t, 0.6);
       R.f.frequency.setTargetAtTime(level > 1 ? 1300 : 2100, t, 0.6);
     },
+    /** Bag sounds: a soft metallic clack when the club changes, a lighter tick for shot types. */
+    clubClick() {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      const n = this.noise(0.05), f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 3200; f.Q.value = 6; n.connect(f); this.env(f, t, 0.002, 0.18, 0.05); n.start(t);
+      const o = c.createOscillator(); o.type = "triangle"; o.frequency.setValueAtTime(1850, t); o.frequency.exponentialRampToValueAtTime(1200, t + 0.06); this.env(o, t, 0.002, 0.06, 0.07); o.start(t); o.stop(t + 0.1);
+    },
+    typeTick() {
+      const c = this.ensure(); if (!c) return; const t = c.currentTime;
+      const o = c.createOscillator(); o.type = "sine"; o.frequency.value = 1400; this.env(o, t, 0.002, 0.05, 0.035); o.start(t); o.stop(t + 0.05);
+    },
     whoosh(power = 1) {
       const c = this.ensure(); if (!c) return; const t = c.currentTime;
       const n = this.noise(0.5), f = c.createBiquadFilter(); f.type = "bandpass"; f.Q.value = 1.2;

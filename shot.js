@@ -49,7 +49,8 @@
     const lieSpeed = ign ? lie.speed
       : roughK ? (U.lerp(roughK[0], roughK[1], Math.pow(U.clamp((club.loft - 10) / 46, 0, 1), 0.6)) + (club.type === "hybrid" ? 0.04 : 0)) * (1 - (ctx.hole && ctx.hole.roughSeverity || 0))
       : ctx.lie === "bunker" ? lie.speed - Math.max(0, 30 - club.loft) * 0.007 : lie.speed;
-    let speed = clubSpeed * smash * lieSpeed * T.speed * Golf.MPH;          // m/s
+    const M = Golf.Shot.mods ? Golf.Shot.mods(club) : null;                 // career: attributes, equipment, pressure
+    let speed = clubSpeed * smash * lieSpeed * T.speed * Golf.MPH * (M ? M.speed : 1);          // m/s
     speed *= 1 - 0.06 * Math.max(0, sw.tempoErr) + 0.015 * Math.max(0, -sw.tempoErr); // slow = decelerating, fast = a touch more speed
 
     // launch: club launch × type, plus shape height, lie, strike
@@ -88,6 +89,11 @@
     // backspin setting: more spin (and lift -> more carry); topspin: less spin, lower, shorter carry, more run.
     // a fade adds spin (steeper, higher), a draw takes it off (lower, more run)
     let spin = club.spin * spinRatio * T.spin * lie.spin * (shape.spin >= 0 ? 1 + 0.45 * shape.spin : 1 + 0.3 * shape.spin) * (1 + 0.08 * shape.height) * (1 + 0.12 * shape.curve);
+    if (M) {
+      spin *= M.spin;
+      // under pressure a spin shot can come off "spinless" (a flier / no bite)
+      if (!ctx.deterministic && M.spinless && (shape.spin > 0.25 || ctx.type === "flop" || club.loft >= 46) && rng() < M.spinless) { spin *= 0.45; ctx._spinless = true; }
+    }
     if (offDeck) spin *= 0.8;
     spin *= 1 - 0.25 * missHit;                   // thin/heel strikes spin less
     spin *= 1 + gauss() * 0.05 * (1.2 - consistency);
@@ -109,9 +115,12 @@
     }
 
     // direction: face error + path error; curvature from shape + path relative to face
-    const faceSd = (club.dispersion * (1.15 - consistency) + lie.disp) * (1.25 - q) * (1 - 0.35 * forgiveness);
+    const faceSd = (club.dispersion * (1.15 - consistency) + lie.disp) * (1.25 - q) * (1 - 0.35 * forgiveness) * (M ? M.disp : 1);
     const faceDeg = slopeFace + sw.pathErr * 4.0 + sw.tempoErr * -1.6 + gauss() * faceSd + (sw.overswing > 0 ? gauss() * 2.5 * sw.overswing / 0.08 : 0);
-    let tilt = slopeTilt + shape.curve * 13 + sw.pathErr * 12 + sw.tempoErr * 6 + gauss() * faceSd * 2.2;
+    // a "Very Fast"/"Very Slow" tempo usually turns into a real hook (fast) or slice (slow)
+    let tempoMiss = 0;
+    if (Math.abs(sw.tempoErr || 0) > 0.6 && !ctx.deterministic) { const k = (Math.abs(sw.tempoErr) - 0.6) / 0.4; if (rng() < 0.55 + 0.35 * k) tempoMiss = Math.sign(sw.tempoErr) * (12 + 14 * k + rng() * 8); }
+    let tilt = tempoMiss + slopeTilt + shape.curve * 19 + sw.pathErr * 15 + sw.tempoErr * 8 + gauss() * faceSd * 2.2;
     tilt *= (T.name === "Chip" ? 0.4 : 1);
     // overswing: a chance of losing the club face — a random big hook or slice (no warning, it just happens)
     let faceExtra = 0;
@@ -138,9 +147,11 @@
     // now and then the spin really bites (shows the downside of too much spin)
     let spinBig = 1;
     if (spinBack > 0.1 && !ctx.deterministic && rng() < 0.12) spinBig = 2.2 + rng();
+    // chips never pull back: at most a check-and-stop or a check-and-release
+    if (ctx.type === "chip") { spinBack = 0; spinBig = 1; }
 
     return {
-      launch: { pos: ctx.pos, speed: speed * (ctx.lie === "bunker" ? Golf.Env.wx().sand : 1), launchDeg: launch, dir, spinRpm: spin * Golf.Env.wx().spin, tiltDeg: tilt, putt: false, spinBack, spinBig, bite, roll: ((T.rollByClub && T.rollByClub[club.id]) || T.roll || 1) * (offDeck ? 0.75 : 1), check: !!ctx._spinnerGrip },
+      launch: { pos: ctx.pos, speed: speed * (ctx.lie === "bunker" ? Golf.Env.wx().sand : 1), launchDeg: launch, dir, spinRpm: spin * Golf.Env.wx().spin, tiltDeg: tilt, putt: false, spinBack, spinBig, bite, roll: ((T.rollByClub && T.rollByClub[club.id]) || T.roll || 1) * (offDeck ? 0.75 : 1), check: !!ctx._spinnerGrip, noBack: ctx.type === "chip" },
       factors: { clubSpeed, smash, power, lieSpeed, lieSpin: lie.spin, typeSpeed: T.speed, faceDeg, tilt, quality: q },
     };
   }
@@ -161,7 +172,7 @@
   /** Deterministic stock flight for the current setup (power p, perfect strike). */
   function predict(ctx, power = 1) {
     const { launch } = computeLaunch({ ...ctx, swing: { ...NEUTRAL_SWING, power }, deterministic: true, ignoreSlope: true });
-    return Golf.Physics.simulate(launch, ctx.hole, { noWind: true, rng: () => 0.5, dt: ctx.fast ? 1 / 150 : undefined, rollDt: ctx.fast ? 1 / 120 : undefined });
+    return Golf.Physics.simulate(launch, ctx.hole, { noWind: true, noObstacles: true, rng: () => 0.5, dt: ctx.fast ? 1 / 150 : undefined, rollDt: ctx.fast ? 1 / 120 : undefined });
   }
 
   /** Dispersion: N noisy swings at "good" execution → landing points + ellipse. */
@@ -196,7 +207,7 @@
   function powerForCarry(ctx, dist) {
     const carryAt = (pw) => {
       const { launch } = computeLaunch({ ...ctx, swing: { ...NEUTRAL_SWING, power: pw }, deterministic: true, ignoreSlope: true });
-      return Golf.Physics.simulate(launch, ctx.hole, { noWind: true, stopAtLanding: true, recordHz: 4, dt: 1 / 150 }).carry;
+      return Golf.Physics.simulate(launch, ctx.hole, { noWind: true, noObstacles: true, stopAtLanding: true, recordHz: 4, dt: 1 / 150 }).carry;
     };
     const full = carryAt(1);
     if (dist >= full) return 1;
@@ -214,7 +225,7 @@
   function powerForTotal(ctx, dist) {
     const totalAt = (pw) => {
       const { launch } = computeLaunch({ ...ctx, swing: { ...NEUTRAL_SWING, power: pw }, deterministic: true, ignoreSlope: true });
-      return Golf.Physics.simulate(launch, ctx.hole, { noWind: true, recordHz: 4, dt: 1 / 150, rollDt: 1 / 120, rng: () => 0.5 }).total;
+      return Golf.Physics.simulate(launch, ctx.hole, { noWind: true, noObstacles: true, recordHz: 4, dt: 1 / 150, rollDt: 1 / 120, rng: () => 0.5 }).total;
     };
     const full = totalAt(1);
     if (dist >= full) return 1;

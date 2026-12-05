@@ -309,7 +309,7 @@
     H.crowd = []; H.stands = [];
     if (opts.crowd && course.crowd !== false && !opts.light) {
       const hi = opts.crowd === "high", cr = U.mulberry32(course.seed * 59 + index * 3);
-      H.crowdPending = { hi, cr };   // placed after surfaces/trees exist (below)
+      H.crowdPending = { hi, cr }; H.crowdLow = opts.crowd === "low";   // placed after surfaces/trees exist (below)
     }
 
     // practice-range target greens: [at, off, radius]
@@ -403,7 +403,16 @@
     const gr = U.mulberry32(course.seed * 991 + index * 37);
     const G0 = H.green;
     const contours = { tier: null, bumps: [] };
-    if (gr() < 0.55) {
+    // two-tier greens: a real 2-3 ft step with a short ramp, running across the line of play
+    // (explicit def.green.tier, or ~30% of greens on 18-hole layouts); otherwise maybe a gentle ridge
+    const tierRoll = gr(), wantTier = def.green.tier != null ? !!def.green.tier : course.holes.length >= 18 && def.par > 3 ? tierRoll < 0.3 : tierRoll < 0.12;
+    if (wantTier) {
+      const ax = G0.x - (H.tee ? H.tee.x : 0), ay = G0.y - (H.tee ? H.tee.y : 0), al = Math.hypot(ax, ay) || 1;
+      const tw = (gr() - 0.5) * 0.7;                                   // a little skew so tiers aren't dead square
+      const dx = ax / al * Math.cos(tw) - ay / al * Math.sin(tw), dy = ax / al * Math.sin(tw) + ay / al * Math.cos(tw);
+      const up = def.green.tier ? def.green.tier : gr() < 0.75 ? 1 : -1;   // + = back tier higher (most common)
+      contours.tier = { dx, dy, off: (gr() - 0.5) * G0.r * 0.35, h: up * (0.62 + gr() * 0.25), w: 2.0 + gr() * 0.6, big: true };
+    } else if (gr() < 0.5) {
       const a = gr() * Math.PI * 2;
       contours.tier = { dx: Math.cos(a), dy: Math.sin(a), off: (gr() - 0.5) * G0.r * 0.6, h: (0.09 + gr() * 0.09) * (gr() < 0.5 ? 1 : -1), w: 3.2 + gr() * 1.6 };
     }
@@ -609,20 +618,25 @@
     H.treesNear = (x, y) => cells.get(Math.floor(x / 8) + "," + Math.floor(y / 8)) || EMPTY;
     if (H.crowdPending) {
       const { hi, cr } = H.crowdPending; delete H.crowdPending;
-      const rows = hi ? 4 : 2, gap = hi ? 1.05 : 2.4;
+      const lowQ = H.crowdLow, rows = hi ? 4 : lowQ ? 1 : 2, gap = hi ? 1.05 : lowQ ? 3.4 : 2.4;
       const okSpot = (x, y) => {
         const s2 = H.surfaceAt(x, y); if (s2 !== "deep" && s2 !== "oob") return false;
         for (const tr of H.treesNear(x, y)) if (Math.hypot(x - tr.x, y - tr.y) < Math.max(1.2, tr.r * 0.5)) return false;
         return true;
       };
-      const add = (x, y, ground) => H.crowd.push({ x, y, r: 0.3, h: 1.55 + cr() * 0.3, v: cr(), base: ground ?? H.heightAt(x, y) });
+      // fans face the action: toward the green when close to it, otherwise toward the fairway centreline
+      const add = (x, y, ground, face, seat) => {
+        let f = face;
+        if (f == null) { const gx = H.green.x - x, gy = H.green.y - y; if (Math.hypot(gx, gy) < H.green.r + 40) f = Math.atan2(gx, gy); else { const s0 = H.sAt ? H.sAt(x, y) : null; const c1 = s0 != null ? at(s0) : H.green; f = Math.atan2(c1.x - x, c1.y - y); } }
+        H.crowd.push({ x, y, r: 0.3, h: (seat ? 1.0 : 1.6) + cr() * 0.25, v: cr(), base: ground ?? H.heightAt(x, y), face: f + (cr() - 0.5) * 0.5, seat: !!seat });
+      };
       for (const side of [-1, 1]) for (let s = total * (hi ? 0.4 : 0.55); s < total + 6; s += gap) {
         const c0 = at(s), n0 = nrm(s), base = H.w / 2 + H.roughW + 5;
         for (let r = 0; r < rows; r++) {
           if (cr() < 0.12) continue;
           const off = side * (base + r * 0.95 + cr() * 0.4), ds = (cr() - 0.5) * gap * 0.6;
           const t0 = tan(s), x = c0.x + n0.x * off + t0.x * ds, y = c0.y + n0.y * off + t0.y * ds;
-          if (okSpot(x, y)) add(x, y);
+          if (okSpot(x, y)) add(x, y, null, Math.atan2(-n0.x * side, -n0.y * side));
         }
       }
       // around the back of the green
@@ -632,19 +646,41 @@
         const x = g.x + dx * (R0 + r * 0.95), y = g.y + dy * (R0 + r * 0.95);
         if (okSpot(x, y) && cr() > 0.1) add(x, y);
       }
-      // grandstand behind the green (High only): stepped seating facing the green
-      if (hi && def.par >= 3) {
-        const cx = g.x + tb.x * (g.r + 26), cy = g.y + tb.y * (g.r + 26);
-        if (H.surfaceAt(cx, cy) === "oob" || H.surfaceAt(cx, cy) === "deep") {
-          const st = { x: cx, y: cy, u: { x: -tb.x, y: -tb.y }, w: 34, d: 9, steps: 6, stepH: 0.55, base: H.heightAt(cx, cy) };
-          H.stands.push(st);
-          const side2 = { x: -st.u.y, y: st.u.x };
-          for (let k = 0; k < st.steps; k++) for (let w2 = -st.w / 2 + 0.6; w2 < st.w / 2; w2 += 0.75) {
-            if (cr() < 0.15) continue;
+      // grandstands: 3-4 round every green, never in front (the line of play), never on water, sand,
+      // greens, fairways or tees, out of the trees and on reasonably level ground
+      const D2 = 9, STEPS = 6;
+      const clearGround = (x, y) => { const s2 = H.surfaceAt(x, y); return (s2 === "deep" || s2 === "oob" || s2 === "rough") && !H.waterAt(x, y); };
+      const treeFree = (x, y) => !H.treesNear(x, y).some((tr) => Math.hypot(x - tr.x, y - tr.y) < 3 + tr.r * 0.4);
+      const stands = [];
+      // big stands first; if the ground won't take 3, try smaller ones further out
+      for (const [W2, dists, maxTilt] of [[30, [g.r + 24, g.r + 31, g.r + 40], 2.6], [20, [g.r + 22, g.r + 30, g.r + 40, g.r + 50], 3.4], [14, [g.r + 20, g.r + 28, g.r + 38, g.r + 50, g.r + 60], 4]])
+      for (const ang of [0, 0.8, -0.8, 1.55, -1.55, 0.4, -0.4, 1.2, -1.2, 1.9, -1.9, 2.2, -2.2]) {
+        if (stands.length >= 4 || (W2 < 30 && stands.length >= 3)) break;
+        for (const dist of dists) {
+          const ca = Math.cos(ang), sa = Math.sin(ang), ux = tb.x * ca - tb.y * sa, uy = tb.x * sa + tb.y * ca;
+          const cx = g.x + ux * dist, cy = g.y + uy * dist, side2 = { x: -uy, y: ux };
+          if (stands.some((s) => Math.hypot(s.x - cx, s.y - cy) < (W2 + s.w) / 2 + 6)) continue;
+          // footprint check: corners, edges and middle
+          let ok = true, lo = Infinity, hiZ = -Infinity;
+          for (const fw of [-0.5, -0.25, 0, 0.25, 0.5]) for (const fd of [-0.5, 0, 0.5]) {
+            const x = cx + side2.x * fw * W2 + ux * fd * D2, y = cy + side2.y * fw * W2 + uy * fd * D2;
+            if (!clearGround(x, y) || !treeFree(x, y)) { ok = false; break; }
+            const z = H.heightAt(x, y); lo = Math.min(lo, z); hiZ = Math.max(hiZ, z);
+          }
+          if (!ok || hiZ - lo > maxTilt) continue;
+          // keep the green's front and the next tee shot clear: no stand between tee and green
+          const toTee = { x: (H.tee ? H.tee.x : 0) - g.x, y: (H.tee ? H.tee.y : 0) - g.y }, tl = Math.hypot(toTee.x, toTee.y) || 1;
+          if ((ux * toTee.x + uy * toTee.y) / tl > 0.35) continue;
+          const st = { x: cx, y: cy, u: { x: -ux, y: -uy }, w: W2, d: D2, steps: STEPS, stepH: 0.55, base: lo };
+          stands.push(st); H.stands.push(st);
+          const fill = hi ? 0.85 : lowQ ? 0.3 : 0.55, face = Math.atan2(-ux, -uy);
+          for (let k = 0; k < st.steps; k++) for (let w2 = -st.w / 2 + 0.6; w2 < st.w / 2; w2 += 0.72) {
+            if (cr() > fill) continue;
             const back = -st.d / 2 + (k + 0.5) * (st.d / st.steps);   // front row nearest the green
             const x = cx - st.u.x * back + side2.x * w2, y = cy - st.u.y * back + side2.y * w2;
-            add(x, y, st.base + (k + 1) * st.stepH);
+            add(x, y, st.base + (k + 1) * st.stepH, face, true);
           }
+          break;
         }
       }
       // spatial hash (rebuilt if spectators move, e.g. crowding round a ball)
@@ -784,5 +820,10 @@
     return { scale, yards: base.map((H) => H.total * scale), total, base };
   }
 
-  Golf.Course = { polySD, offsetPoly, buildHole, setPin, greenDistances, GRID, FT, TEES, teePlan, baseHoles, outline, wobble };
+  /** Inside the painted red/yellow line round a water hazard (the penalty-area margin)? */
+  function inPenaltyArea(H, x, y) {
+    for (const w of H.water) { const m = w.poly ? { ...w, rx: w.rx0 + 0.6 } : { ...w, rx: w.rx * 1.12, ry: w.ry * 1.12 }; if (ellipseQ({ x, y }, w.poly ? { ...w, S: w.S, poly: offsetPoly(w.poly, 0.6), holes: w.holes } : m) < 1) return w; }
+    return null;
+  }
+  Golf.Course = { inPenaltyArea, ellipseQ, polySD, offsetPoly, buildHole, setPin, greenDistances, GRID, FT, TEES, teePlan, baseHoles, outline, wobble };
 })();

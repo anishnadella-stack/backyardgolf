@@ -182,6 +182,9 @@
       // ball in the air / rolling: the meter makes way for a running distance
       const shot = G.lastShot, flying = (G.state === "flight" || G.state === "rest") && shot && shot.start;
       $("hudSwing").classList.toggle("inFlight", !!flying);
+      const locked = G.view === "target" || (G.mode === "mp" && Golf.Multi.watch);
+      $("hudSwing").classList.toggle("locked", !!locked);
+      $("hudSwing").dataset.lockMsg = G.view === "target" ? "Press Space to return to address" : locked ? "Waiting for your turn" : "";
       if (flying) {
         const b = Golf.Scene.ball.position, d = Math.hypot(b.x - shot.start.x, b.z - shot.start.y);
         const shortD = shot.putt || d < 30;
@@ -373,29 +376,33 @@
     /** Side dial: swing path trace + tempo verdict (PERFECT / FAST / SLOW). */
     swingDial(sw, trail, practice) {
       $("dialWrap").classList.remove("hidden");
-      const c = $("swingDial").getContext("2d"), S = 132, cx = 66, cy = 66, R = 58;
+      const cv = $("swingDial"), c = cv.getContext("2d"), S = cv.width, cx = S / 2, cy = S / 2 + 4, R = S / 2 - 10;
       c.clearRect(0, 0, S, S);
-      const g = c.createRadialGradient(cx, cy - 20, 10, cx, cy, R);
-      g.addColorStop(0, "rgba(58,64,62,.92)"); g.addColorStop(1, "rgba(22,26,25,.92)");
-      c.fillStyle = g; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fill();
-      c.lineWidth = 5; c.strokeStyle = "rgba(255,255,255,.18)"; c.beginPath(); c.arc(cx, cy, R - 3, 0, 7); c.stroke();
-      // tempo arc across the top: fast (left) · perfect (center) · slow (right)
-      const a0 = -Math.PI * 0.82, a1 = -Math.PI * 0.18;
-      const seg = (from, to, col) => { c.strokeStyle = col; c.lineWidth = 6; c.beginPath(); c.arc(cx, cy, R - 3, from, to); c.stroke(); };
-      seg(a0, -Math.PI * 0.58, "rgba(255,123,92,.55)"); seg(-Math.PI * 0.58, -Math.PI * 0.42, "rgba(255,211,92,.9)"); seg(-Math.PI * 0.42, a1, "rgba(127,195,255,.55)");
-      const ta = -Math.PI / 2 + U.clamp(sw.tempoErr, -1, 1) * Math.PI * 0.32;
-      c.fillStyle = "#fff"; c.beginPath(); c.arc(cx + Math.cos(ta) * (R - 3), cy + Math.sin(ta) * (R - 3), 5, 0, 7); c.fill();
-      // ideal path: vertical line
-      c.strokeStyle = "rgba(255,255,255,.95)"; c.lineWidth = 3; c.beginPath(); c.moveTo(cx, cy - R + 14); c.lineTo(cx, cy + R - 10); c.stroke();
-      // your path
+      // dark dial
+      c.fillStyle = "rgba(40,44,46,.95)"; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fill();
+      c.fillStyle = "rgba(26,29,31,.96)"; c.beginPath(); c.arc(cx, cy, R * 0.78, 0, 7); c.fill();
+      // tempo arc across the top with the white "perfect" box at 12 o'clock
+      const a0 = -Math.PI * 0.86, a1 = -Math.PI * 0.14, Ra = R - 5;
+      c.lineWidth = 10; c.strokeStyle = "rgba(70,74,76,.95)"; c.beginPath(); c.arc(cx, cy, Ra, a0, a1); c.stroke();
+      c.fillStyle = "#ffffff"; c.fillRect(cx - 5, cy - Ra - 7, 10, 14);
+      c.fillStyle = "#1f2224"; c.fillRect(cx - 2, cy - Ra - 4, 4, 8);
+      // where the tempo landed: a white tick on the arc (left = fast, right = slow)
+      const ta = -Math.PI / 2 + U.clamp(sw.tempoErr, -1, 1) * Math.PI * 0.36;
+      c.strokeStyle = "#ffffff"; c.lineWidth = 3; c.beginPath();
+      c.moveTo(cx + Math.cos(ta) * (Ra - 8), cy + Math.sin(ta) * (Ra - 8)); c.lineTo(cx + Math.cos(ta) * (Ra + 9), cy + Math.sin(ta) * (Ra + 9)); c.stroke();
+      // guide lane + the stick path in blue (straight down the middle = on line)
+      const top = cy - R * 0.62, bot = cy + R * 0.82;
+      c.fillStyle = "rgba(255,255,255,.07)"; c.fillRect(cx - 9, top, 18, bot - top);
+      c.fillStyle = "rgba(255,255,255,.9)"; c.fillRect(cx - 3, bot - 4, 6, 4);
       if (trail && trail.length > 2) {
-        const k = (R - 16) / Math.max(40, ...trail.map((p) => Math.abs(p[1])));
-        c.strokeStyle = practice ? "#7fe0a3" : "#ffd35c"; c.lineWidth = 2.5; c.beginPath();
-        trail.forEach((p, i) => { const x = cx + p[0] * k, y = cy - R * 0.15 + p[1] * k * 0.9; i ? c.lineTo(x, y) : c.moveTo(x, y); });
+        const ys = trail.map((p) => p[1]), ymin = Math.min(...ys), ymax = Math.max(...ys), span = Math.max(30, ymax - ymin);
+        const k = (bot - top) / span, kx = k * 0.9;
+        c.strokeStyle = practice ? "#7fe0a3" : "#2f8cff"; c.lineWidth = 4; c.lineCap = "round"; c.lineJoin = "round"; c.beginPath();
+        trail.forEach((p, i) => { const x = U.clamp(cx + p[0] * kx, cx - R * 0.7, cx + R * 0.7), y = top + (p[1] - ymin) * k; i ? c.lineTo(x, y) : c.moveTo(x, y); });
         c.stroke();
-      }
-      const t = sw.tempoErr < -0.15 ? "FAST" : sw.tempoErr > 0.15 ? "SLOW" : "PERFECT";
-      const el = $("dialTempo"); el.textContent = t; el.className = "t-" + t.toLowerCase();
+      } else { c.strokeStyle = "#2f8cff"; c.lineWidth = 4; c.beginPath(); c.moveTo(cx, top); c.lineTo(cx, bot); c.stroke(); }
+      const t = sw.tempoText || (sw.tempoErr < -0.15 ? "Fast" : sw.tempoErr > 0.15 ? "Slow" : "Perfect");
+      const el = $("dialTempo"); el.textContent = t; el.className = "t-" + t.toLowerCase().replace(" ", "");
       $("dialPath").textContent = (practice ? "Practice · " : "") + sw.pathText + (sw.overswing > 0.015 ? " · overswing" : "");
     },
 
@@ -451,13 +458,15 @@
     showHome() {
       this.modal(`<div class="home"><div class="logo">BACKYARD<span>GOLF</span></div>
         <div class="homeBtns">
-          <button class="hbtn" id="hPlay">Play</button>
+          <button class="hbtn" id="hPlay">Quick Play</button>
           <button class="hbtn" id="hMulti">Multiplayer</button>
+          <button class="hbtn" id="hCareer">Career</button>
           <button class="hbtn" id="hPractice">Practice</button>
           <button class="hbtn" id="hSettings">Settings</button>
         </div></div>`, true);
       $("hPlay").onclick = () => { this._mpSetup = false; this.showCourses(); };
       $("hMulti").onclick = () => Golf.Multi.showMenu();
+      $("hCareer").onclick = () => Golf.Career.showSlots();
       this.accountChip();
       $("hPractice").onclick = () => this.showPractice();
       $("hSettings").onclick = () => this.showSettingsHub(false);
@@ -484,6 +493,18 @@
       $("pSettings").onclick = () => this.showSettingsHub(true);
       $("pQuit").onclick = () => this.g.quitToHome();
     },
+    /** Plain-language guide: swing meter, shot types, rules, career. */
+    showHowTo(back, home) {
+      const sec = (t, body) => `<div class="howSec"><h3>${t}</h3>${body}</div>`;
+      this.modal(`<h2>How to play</h2>
+        ${sec("The swing", `<p>Drag <b>down</b> to take the club back and push <b>up</b> to swing through. How far back sets power; the speed of the downswing sets <b>tempo</b>: <span style="color:#2e9b57">Perfect</span>, <span style="color:#e08a1e">Fast / Slow</span>, or <span style="color:#d32f2f">Very Fast / Very Slow</span> — the red ones carry a big hook or slice risk. Swinging straight up keeps the path on line.</p>`)}
+        ${sec("Shot types & shaping", `<p>Cycle shot types (Normal, Punch, Stinger, Flop, Chip, Splash…). Hold <b>Shift</b> to shape: draw/fade and height, and drag the strike dot for spin. Chips never spin back — at most they check and stop.</p>`)}
+        ${sec("Reading the course", `<p><b>Space</b> shows the landing zone (you can't swing in that view). The green read shows the slope; two-tier greens have a real step between levels.</p>`)}
+        ${sec("Penalties", `<p>Water uses real relief: stroke and distance, back-on-the-line, drop zones and — for red penalty areas — lateral relief within two club-lengths of where the ball crossed the <b>red line</b>, always on a hittable spot.</p>`)}
+        ${sec("Career", `<p>Create a pro, climb from the Mini Tour or Korn Ferry Tour to the PGA Tour. Each week: practice round (course knowledge), then four rounds — <b>Play it out</b>, <b>Key moments</b> or <b>Sim</b>. Sunday's back nine is played by hand unless you sim the round. The <b>pressure</b> meter tightens the perfect window, wobbles your tempo and can make spin shots come off spinless; composure and a good caddie soften it. Prize money buys equipment that actually changes the numbers (in Career only), and pays your coach, caddie and manager.</p>`)}
+        <div class="btns"><button class="btn alt" id="howBack">Back</button></div>`, home);
+      $("howBack").onclick = back;
+    },
     showPractice() {
       this.modal(`<h2>Practice</h2>
         <div class="homeBtns">
@@ -502,7 +523,6 @@
         ${row("QUALITY", "quality", [["low", "Low"], ["standard", "Medium"], ["high", "High"], ["ultra", "Ultra"]])}
         ${row("TIME OF DAY", "tod", [["morning", "Early morning"], ["midmorning", "Mid-morning"], ["afternoon", "Afternoon"], ["late", "Late afternoon"], ["sunset", "Sunset"]])}
         ${row("SHADOWS", "shadows", [["auto", "Auto"], ["off", "Off"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"]])}
-        ${row("GRASS DETAIL", "grass", [["auto", "Auto"], ["off", "Off"], ["normal", "Normal"], ["dense", "Dense"]])}
         ${row("RESOLUTION", "res", [["auto", "Auto"], ["0.75", "75%"], ["1", "100%"], ["1.5", "150%"]])}
         ${row("ANTI-ALIASING", "aa", [["on", "On"], ["off", "Off"]])}
         <div class="msub">Anti-aliasing changes apply the next time the game loads.</div>
@@ -512,7 +532,6 @@
         const k = b.dataset.gk, val = b.dataset.gv;
         if (k === "quality") g.savePrefs({ quality: val }); else g.savePrefs({ gfx: { ...(g.prefs.gfx || {}), [k]: val } });
         Golf.Scene.setGraphics(k === "quality" ? { quality: val } : { [k]: val });
-        if ((k === "grass" || k === "quality") && g.state.hole && g.state.ball) Golf.Scene.grassNear(g.state.ball, g.state.hole);
         paint();
       }));
       paint();
@@ -530,10 +549,11 @@
           <button class="hbtn" id="sAcct">Account &amp; stats</button>
           <button class="hbtn" id="sTut">Replay tutorial</button>
         </div>
-        <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button></div>
+        <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button><button class="hbtn" id="sHow">How to play</button></div>
         <div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, !inRound);
       void sub;
       $("sGfx").onclick = () => this.showGraphics(inRound);
+      $("sHow").onclick = () => this.showHowTo(() => this.showSettingsHub(inRound), !inRound);
       $("sControls").onclick = () => this.showHelp(true, false, () => this.showSettingsHub(inRound), !inRound);
       $("sCustom").onclick = () => this.showCustomize(inRound);
       $("sGame").onclick = () => this.showSettings(true, false, () => this.showSettingsHub(inRound), !inRound);
@@ -799,7 +819,8 @@
       const G = this.g.state;
       this.modal(`<h2>${title}</h2><div class="msub">Hole ${G.hi + 1} · Par ${G.hole.par} · ${strokes} strokes</div>${this.scorecardHTML(G.hi)}
         <div class="btns">${last ? `<button class="btn" id="mAgain">Play again</button><button class="btn alt" id="mCourses">Choose course</button>` : `<button class="btn" id="mNext">Next hole (Enter)</button>`}</div>`);
-      if (last) { $("mAgain").onclick = () => this.showSetup(G.courseIdx); $("mCourses").onclick = () => this.g.quitToHome(); }
+      if (last && G.career) { $("mAgain").textContent = "Finish practice round"; $("mCourses").remove(); $("mAgain").onclick = () => Golf.Career.endPractice(); }
+      else if (last) { $("mAgain").onclick = () => this.showSetup(G.courseIdx); $("mCourses").onclick = () => this.g.quitToHome(); }
       else $("mNext").onclick = () => this.g.nextHole();
     },
   };

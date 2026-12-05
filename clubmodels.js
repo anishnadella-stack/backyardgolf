@@ -19,7 +19,7 @@
       name: "Titleist",
       wood:   { crown: 0x17191c, sole: 0x9ea5ac, face: 0x2c2f33, accent: 0xb5121b, pear: 0.28, depth: 1.0 },
       hybrid: { crown: 0x17191c, sole: 0xa9afb5, face: 0x34373b, accent: 0xb5121b },
-      iron:   { finish: 0xd6dade, rough: 0.22, cavity: 0x1d2024, accent: 0xb5121b, topline: 1.0, offset: 0.004 },
+      iron:   { finish: 0xd3d7db, rough: 0.28, cavity: 0x2a2e33, accent: 0xb5121b, topline: 0.72, offset: 0.0015 },   // T100-style tour iron: thin line, short blade
       wedge:  { finish: 0xdadde1, rough: 0.2, badge: 0x1d2024, accent: 0xb5121b, toe: 1.0 },
       putter: { finish: 0xc8ccd1, rough: 0.32, sight: 0xf2f2f2, dots: 0xc8102e, grip: 0x2a2b2d, gripAccent: 0xb5121b },
       shaft:  { graphite: 0x1a1c1f, band: 0xd8dde2, steel: 0xd0d5da },
@@ -105,7 +105,7 @@
   }
   function ironHead(B, loft, wedge) {
     const g = new T.Group(), blade = new T.Group(); g.add(blade);
-    const len = wedge ? 0.082 : 0.078 - (loft - 20) * 0.00008, hHeel = wedge ? 0.034 : 0.031, hToe = (wedge ? 0.062 : 0.05 + (loft - 20) * 0.00022) * (wedge ? B.toe || 1 : 1);
+    const len = wedge ? 0.082 : 0.072 - (loft - 20) * 0.00008, hHeel = wedge ? 0.034 : 0.031, hToe = (wedge ? 0.062 : 0.047 + (loft - 20) * 0.0002) * (wedge ? B.toe || 1 : 1);
     const chrome = mat("chrome", B.finish, 1, B.rough);
     const shape = bladeShape(len, hHeel, hToe, wedge ? 1.6 : 1);
     const t = 0.009 * (B.topline || 1);
@@ -116,13 +116,15 @@
     const gm = new T.MeshStandardMaterial({ map: grooves(1 / 0.0034), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, side: T.DoubleSide });
     add(blade, gm, face);
     if (!wedge) {
-      // cavity: thick muscle low behind the face with a dark badge and an accent stripe
-      const m = new T.Shape(); m.moveTo(-len * 0.46, 0); m.lineTo(len * 0.48, 0); m.quadraticCurveTo(len * 0.53, hToe * 0.3, len * 0.42, hToe * 0.44);
-      m.lineTo(-len * 0.44, hHeel * 0.5); m.lineTo(-len * 0.46, 0);
-      add(blade, chrome, new T.ExtrudeGeometry(m, { depth: 0.012, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.0015, bevelSegments: 2 }), 0, 0, t);
-      const badge = add(blade, mat("cav", B.cavity, 0.4, 0.35), new T.BoxGeometry(len * 0.62, hToe * 0.18, 0.0015), len * 0.02, hToe * 0.22, t + 0.0145);
-      badge.rotation.z = 0.12;
-      add(blade, mat("acc", B.accent, 0.3, 0.4), new T.BoxGeometry(len * 0.22, 0.0025, 0.0018), len * 0.2, hToe * 0.3, t + 0.015).rotation.z = 0.12;
+      // T100-style back: a slim, shallow muscle band low down (reads as a blade at address), a small
+      // two-tone badge and a thin accent line — no deep cavity or chunky slab
+      const m = new T.Shape(); m.moveTo(-len * 0.45, 0); m.lineTo(len * 0.47, 0); m.quadraticCurveTo(len * 0.52, hToe * 0.22, len * 0.4, hToe * 0.36);
+      m.quadraticCurveTo(0, hHeel * 0.42, -len * 0.43, hHeel * 0.4); m.lineTo(-len * 0.45, 0);
+      add(blade, chrome, new T.ExtrudeGeometry(m, { depth: 0.0055, bevelEnabled: true, bevelThickness: 0.0016, bevelSize: 0.0012, bevelSegments: 3, curveSegments: 10 }), 0, 0, t);
+      const satin = mat("satin", 0x9aa1a8, 0.85, 0.5);
+      const badge = add(blade, satin, new T.BoxGeometry(len * 0.42, hToe * 0.12, 0.0012), len * 0.08, hToe * 0.19, t + 0.0073); badge.rotation.z = 0.1;
+      add(blade, mat("cav", B.cavity, 0.4, 0.35), new T.BoxGeometry(len * 0.18, hToe * 0.08, 0.0013), len * 0.2, hToe * 0.2, t + 0.0076).rotation.z = 0.1;
+      add(blade, mat("acc", B.accent, 0.3, 0.4), new T.BoxGeometry(len * 0.5, 0.0016, 0.0012), len * 0.04, hToe * 0.31, t + 0.0072).rotation.z = 0.1;
     } else {
       // wide, cambered sole (bounce) and a small back badge
       const sole = new T.Shape(); sole.moveTo(-len * 0.45, 0); sole.lineTo(len * 0.44, 0); sole.quadraticCurveTo(len * 0.52, 0.008, len * 0.4, 0.014); sole.lineTo(-len * 0.42, 0.012); sole.lineTo(-len * 0.45, 0);
