@@ -107,6 +107,7 @@
       // five tempo verdicts; the "Very" ones (red) carry a big hook/slice risk (see shot.js)
       // pressure (career): the tempo wobbles — the stadium pulse gets into your hands
       if (this.pressure > 0.02 && !this.putting) r.tempoErr = U.clamp(r.tempoErr + U.gaussFrom(Math.random) * 0.24 * this.pressure, -1, 1);
+      if (r.tempoErr < 0) r.tempoErr *= 0.78;   // quick hands are common with a mouse/trackpad: "Very Fast" needs a genuinely rushed swing
       const te = r.tempoErr;
       r.tempoText = te < -0.6 ? "Very Fast" : te < -0.15 ? "Fast" : te > 0.6 ? "Very Slow" : te > 0.15 ? "Slow" : "Perfect";
       r.pathText = r.pathErr < -0.15 ? "Pulled" : r.pathErr > 0.15 ? "Pushed" : "On line";

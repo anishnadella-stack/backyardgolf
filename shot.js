@@ -116,11 +116,14 @@
 
     // direction: face error + path error; curvature from shape + path relative to face
     const faceSd = (club.dispersion * (1.15 - consistency) + lie.disp) * (1.25 - q) * (1 - 0.35 * forgiveness) * (M ? M.disp : 1);
-    const faceDeg = slopeFace + sw.pathErr * 4.0 + sw.tempoErr * -1.6 + gauss() * faceSd + (sw.overswing > 0 ? gauss() * 2.5 * sw.overswing / 0.08 : 0);
+    const missF = { D: 1 }[club.id] ?? (club.type === "wood" ? 0.95 : club.type === "hybrid" ? 0.8 : club.type === "wedge" ? 0.5 : club.loft >= 34 ? 0.55 : 0.7);
+    const faceDeg = slopeFace + (sw.pathErr * 4.0 + sw.tempoErr * -1.6) * missF + gauss() * faceSd + (sw.overswing > 0 ? gauss() * 2.5 * sw.overswing / 0.08 : 0);
     // a "Very Fast"/"Very Slow" tempo usually turns into a real hook (fast) or slice (slow)
     let tempoMiss = 0;
     if (Math.abs(sw.tempoErr || 0) > 0.6 && !ctx.deterministic) { const k = (Math.abs(sw.tempoErr) - 0.6) / 0.4; if (rng() < 0.55 + 0.35 * k) tempoMiss = Math.sign(sw.tempoErr) * (12 + 14 * k + rng() * 8); }
-    let tilt = tempoMiss + slopeTilt + shape.curve * 19 + sw.pathErr * 15 + sw.tempoErr * 8 + gauss() * faceSd * 2.2;
+    // mishit severity scales with the club: big curve off a driver, a short-iron miss stays near the green
+    const missK = { D: 1 }[club.id] ?? (club.type === "wood" ? 0.9 : club.type === "hybrid" ? 0.7 : club.type === "wedge" ? 0.28 : club.loft >= 34 ? 0.36 : club.loft >= 26 ? 0.5 : 0.62);
+    let tilt = (tempoMiss + sw.pathErr * 15 + sw.tempoErr * 8) * missK + slopeTilt + shape.curve * 19 + gauss() * faceSd * 2.2;
     tilt *= (T.name === "Chip" ? 0.4 : 1);
     // overswing: a chance of losing the club face — a random big hook or slice (no warning, it just happens)
     let faceExtra = 0;

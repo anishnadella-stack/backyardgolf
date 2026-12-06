@@ -98,6 +98,7 @@
       if (G.career && Golf.Career) Golf.Career.beforeHole(i, H);     // sims skipped holes, pressure, major setup
       Golf.Scene.buildHole(H);
       Golf.Scene.setPin(H.pin);
+      Golf.Scene.showPuttPreview && Golf.Scene.showPuttPreview(null); G.previewOn = false; G.previewUsed = null;
       Object.assign(G, { ball: { ...H.tee }, lie: "tee", strokes: 0, lastShot: null, lastSwing: null, lastTrail: null, view: "auto", greenRead: false, pred: null, shapeMenu: false, reliefOpts: null });
       if (G.career && Golf.Career) Golf.Career.placeBall(i, H);     // spotlight shots start mid-hole
       Golf.Scene.showDebug(null);
@@ -310,6 +311,7 @@
       Golf.Audio.impact(sw.quality, club.putter);
       Golf.Golfer.startFollow(sw.power);
       let launch, factors = null;
+      if (G.previewOn) this.puttPreview(false);
       if (club.putter) launch = Golf.Putting.launch({ pos: { ...G.ball }, aim: G.aim, power: sw.power, swing: sw, scaleYd: G.puttScale });
       else ({ launch, factors } = Golf.Shot.computeLaunch({ ...this.shotCtx(), swing: sw }));
       const mpSeed = G.mode === "mp" ? Golf.Multi.shotSeed() : null;
@@ -565,6 +567,7 @@
       Golf.Golfer.resetAddress();
       Golf.Scene.setBall(G.ball, G.lie === "tee");
       Golf.Scene.clearTracer();
+      if (G.career && Golf.Career) Golf.Career.shotPressure();   // tricky lies / standings raise the heart rate
       this.autoPlan();
       G.state = "address";
       Golf.Camera.user = { yaw: 0, pitch: 0, zoom: 1 };
@@ -854,7 +857,9 @@
           case "g": this.toggleGreenRead(); break;
           case "f": this.toggleFlag(); break;
           case "m": Golf.UI.toggleMap(); break;
-          case "r": this.resetShape(true); break;   // back to stock shot settings (replay is the ⟲ button)
+          case "r":
+            if (this.club().putter) { if (!e.repeat) this.puttPreview(true); break; }   // hold R: one full putt preview per hole
+            this.resetShape(true); break;   // back to stock shot settings (replay is the ⟲ button)
           default:
             if (/^[1-7]$/.test(k)) { const keys = Object.keys(Golf.SHOT_TYPES); this.setType(keys[+k - 1]); }
         }
@@ -862,9 +867,22 @@
       window.addEventListener("keyup", (e) => {
         if (e.key === " ") G.fast = false;
         if (e.key === "Shift") this.openShapeMenu(false);
+        if (e.key.toLowerCase() === "r" && G.previewOn) this.puttPreview(false);
         const m = MOVE[e.key.toLowerCase()]; if (m) G.keys.delete(m);
       });
       window.addEventListener("blur", () => { G.keys.clear(); this.openShapeMenu(false); });
+    },
+
+    /** Hold R while putting: show where this putt goes on the current line at the meter's intended pace (once per hole). */
+    puttPreview(on) {
+      if (!on) { G.previewOn = false; Golf.Scene.showPuttPreview(null); return; }
+      if (G.state !== "address" || !G.pred || G.pred.power == null) return;
+      if (G.previewUsed === G.hi && G.mode !== "putting") { Golf.UI.toast("Putt preview already used on this hole", 1600); return; }
+      const L = Golf.Putting.launch({ pos: { ...G.ball }, aim: G.aim, power: G.pred.power, scaleYd: G.puttScale, deterministic: true });
+      const sim = Golf.Physics.simulate(L, G.hole, { noObstacles: true, rng: () => 0.5 });
+      G.previewUsed = G.hi; G.previewOn = true;
+      Golf.Scene.showPuttPreview(sim.frames);
+      Golf.UI.toast(sim.result === "holed" ? "Preview: that line and pace drops" : "Putt preview (hold R)", 1400);
     },
 
     /** Smoothly move the target with held keys (screen-relative to the aim line). */

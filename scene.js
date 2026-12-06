@@ -1335,6 +1335,22 @@
     },
     showGreenGrid(x) { if (!x) this.showPuttGrid(null); },
 
+    /** Putt preview: the full roll of the ball on the current line and intended pace. */
+    showPuttPreview(frames) {
+      if (this.puttPrev) { this.scene.remove(this.puttPrev); this.puttPrev.traverse((o) => o.geometry && o.geometry.dispose()); this.puttPrev = null; }
+      if (!frames || frames.length < 2) return;
+      const g = new T.Group(), pts = [];
+      for (let i = 0; i < frames.length; i += Math.max(1, Math.floor(frames.length / 160))) { const f = frames[i]; pts.push(V(f.x, f.y, (f.z ?? this.holeHeight(f.x, f.y)) + 0.035)); }
+      const last = frames[frames.length - 1]; pts.push(V(last.x, last.y, (last.z ?? this.holeHeight(last.x, last.y)) + 0.035));
+      const line = new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineDashedMaterial({ color: 0xfff2a8, dashSize: 0.12, gapSize: 0.08, depthTest: false, transparent: true, opacity: 0.95 }));
+      line.computeLineDistances(); line.renderOrder = 20; g.add(line);
+      const dots = new T.Points(new T.BufferGeometry().setFromPoints(pts.filter((_, i) => i % 6 === 0)), new T.PointsMaterial({ color: 0xffffff, size: 4, sizeAttenuation: false, depthTest: false }));
+      dots.renderOrder = 21; g.add(dots);
+      const end = new T.Mesh(new T.RingGeometry(0.05, 0.08, 20), new T.MeshBasicMaterial({ color: 0xffd35c, depthTest: false, side: T.DoubleSide }));
+      end.rotation.x = -Math.PI / 2; end.position.copy(pts[pts.length - 1]); end.renderOrder = 22; g.add(end);
+      this.puttPrev = g; this.scene.add(g);
+    },
+
     showDebug(sim) {
       while (this.debugGroup.children.length) this.debugGroup.remove(this.debugGroup.children[0]);
       if (!sim) return;

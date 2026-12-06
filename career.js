@@ -168,10 +168,10 @@
       else m -= (this.st.knowledge[e.course] || 0) * 0.6;
       return m;
     },
-    simHoles(m, pars) {
+    simHoles(m, pars, sd = 0.66) {
       const base = m / 18 / 0.95 + 0.078;   // calibrated so the 18-hole mean comes out at m
       return pars.map((par) => {
-        const x = base + (par === 5 ? -0.3 : par === 3 ? 0.12 : 0.04) + gauss() * 0.66;
+        const x = base + (par === 5 ? -0.3 : par === 3 ? 0.12 : 0.04) + gauss() * sd;
         let d = x < -1.55 ? -2 : x < -0.5 ? -1 : x < 0.55 ? 0 : x < 1.6 ? 1 : x < 2.6 ? 2 : 3;
         if (par === 3 && d < -1) d = rnd() < 0.02 ? -2 : -1;
         return par + d;
@@ -325,7 +325,16 @@
     /** Fill my simulated holes up to (not including) hole i. */
     simMyHoles(upto) {
       const ev = this.ev, S = ev.R[ev.round - 1].me;
-      const m = this.mRound(this.st.world.me, ev), sim = this.simHoles(m, ev.pars);
+      let m = this.mRound(this.st.world.me, ev), sd = 0.66;
+      // momentum: how you've played the hand-played holes carries into the simulated ones
+      // (e.g. -4 through 4 key holes -> ~68; +4 -> ~78), with steadier scoring but a small chance it still unravels
+      const hand = (ev.hand && ev.hand[ev.round]) || [];
+      if (hand.length) {
+        const dev = hand.reduce((a, i) => a + (S[i] - ev.pars[i]) - m / 18, 0);
+        m += dev * 0.35 * 18 / 14 * Math.min(1, hand.length / 4);
+        sd = 0.58;
+      }
+      const sim = this.simHoles(m, ev.pars, sd);
       const G = Golf.Game.state;
       for (let k = 0; k < Math.min(18, upto); k++) if (S[k] == null) { S[k] = sim[k]; if (G.career && G.scores) G.scores[k] = sim[k]; }
     },
@@ -347,6 +356,7 @@
       if (cc.kind === "match") return this.matchHole(G.hi, strokes);
       if (cc.kind === "playoff") return this.playoffHole(strokes);
       const ev = this.ev; ev.R[ev.round - 1].me[G.hi] = strokes;
+      ev.hand = ev.hand || {}; (ev.hand[ev.round] = ev.hand[ev.round] || []).push(G.hi);
       if (strokes === 1) this.st.stats.holeIn1++;
       this.hud(true);
       // SPOTLIGHT: in key-moments mode, if the 18th decides the cut or the tournament, you play it
@@ -469,7 +479,7 @@
     },
 
     // ================================================================== pressure
-    pressure(i) {
+    pressure(i, withLie) {
       const st = this.st, G = Golf.Game.state, cc = G.career;
       let P = 0;
       if (cc.kind === "playoff") P = 0.8;
@@ -485,15 +495,46 @@
         if (ev.round === nr && i >= 9) P += 0.12;
         if (ev.round === nr && i >= 15 && gap <= 2) P += 0.12;
         if (cc.spotlight && i === 17) P += 0.15;
-        if (ev.round === 2 && ev.cutLine == null && !ev.noCut) { const cl = b[Math.min(ev.cutTop, b.length) - 1].tot; if (Math.abs(me.tot - cl) <= 1 && i >= 12) P += 0.2; }
+        if (ev.round >= 2 && gap <= 2 && !late) P += 0.12;                 // near the top early: the cameras find you
+        if (gap <= 0) P += 0.05;                                              // leading
+        if (ev.round === 2 && ev.cutLine == null && !ev.noCut && ev.kind !== "ncaa") {   // the cut line
+          const cl = b[Math.min(ev.cutTop, b.length) - 1].tot, d = Math.abs(me.tot - cl);
+          if (d <= 2) P += 0.1; if (d <= 1 && i >= 12) P += 0.15;
+        }
+        if (ev.tour === "college") {                                          // your team chasing the title
+          const tb = this.teamBoard(b), mt = tb.find((t) => t.mine);
+          if (mt && tb[0]) { const tg = tb[0] === mt ? 0 : mt.tot - tb[0].tot; if (tg <= 3) P += late ? 0.18 : 0.1; }
+        }
+        if (ev.kind === "qschool") {                                          // the card line
+          const line = b[Math.min(ev.stage === "final" ? 5 : 20, b.length) - 1].tot;
+          if (Math.abs(me.tot - line) <= 2) P += late ? 0.25 : 0.12;
+        }
         P *= 1 - 0.2 * (st.knowledge[ev.course] || 0);
       }
+      if (withLie) P += this.lieStress();
       P *= this.diffCfg().pressure;
       P *= U.clamp(1 - (st.attrs.comp - 50) * 0.008, 0.45, 1.2);
       P *= 1 - 0.08 * st.staff.caddie;
       return U.clamp(P, 0, 1);
     },
 
+    /** Tricky spots raise the heart rate: deep rough, sand (worst greenside), sidehill lies, water in the way, knee-knocker putts. */
+    lieStress() {
+      const G = Golf.Game.state, H = G.hole, b = G.ball; if (!H || !b) return 0;
+      let s = 0; const pin = H.pin, d = Math.hypot(pin.x - b.x, pin.y - b.y);
+      if (G.lie === "deep") s += 0.14; else if (G.lie === "rough") s += 0.04;
+      if (G.lie === "bunker") s += d < 45 ? 0.18 : 0.1;
+      try { const sl = Golf.Shot.lieSlope(H, b, G.aim); if (Math.abs(sl.sideDeg) > 6 || Math.abs(sl.alongDeg) > 7) s += 0.08; } catch (e) { /* */ }
+      if (G.lie !== "green" && d < 240) { for (let k = 1; k < 12; k++) { const x = b.x + (pin.x - b.x) * k / 12, y = b.y + (pin.y - b.y) * k / 12; if (H.waterAt(x, y)) { s += 0.1; break; } } }
+      if (G.lie === "green" && d * 3 >= 3 && d * 3 <= 8) s += 0.06;
+      if ((H.trees || []).some((t) => Math.hypot(t.x - b.x, t.y - b.y) < (t.r || 3) + 2)) s += 0.06;
+      return s;
+    },
+    /** Game hook at every address: pressure for this shot (hole situation + the lie). */
+    shotPressure() {
+      const G = Golf.Game.state, cc = G.career; if (!cc || cc.kind === "practice") return;
+      G.pressure = this.pressure(G.hi, true); Golf.Swing.pressure = G.pressure; this.hud(true);
+    },
     /** Equipment + attribute effects on a shot (career only). */
     mods(club) {
       const st = this.st, a = st.attrs, e = st.equip, ball = D.EQUIP.balls[e.ball] || D.EQUIP.balls.distance;
