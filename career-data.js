@@ -93,7 +93,25 @@
     { id: "mini", name: "Mini Tour", tier: 0, field: 60, purse: 120000, owgr: 1.5, fee: 1200, promote: 5, promoteTo: "kft", cutTop: 30 },
     { id: "kft", name: "Korn Ferry Tour", tier: 1, field: 72, purse: 1000000, owgr: 14, fee: 0, promote: 20, promoteTo: "pga", keep: 75, cutTop: 50 },
     { id: "pga", name: "PGA Tour", tier: 2, field: 78, purse: 9000000, owgr: 40, fee: 0, keep: 100, cutTop: 50 },
+    { id: "college", name: "NCAA / PGA Tour University", tier: -1, field: 75, purse: 0, owgr: 2, fee: 0, cutTop: 999 },
   ];
+  // Q-School (2025+ format): Second Stage -> Final Stage. Final: top 5 & ties = PGA Tour cards, next 40 = Korn Ferry Tour
+  const QSCHOOL = { second: { name: "PGA Tour Q-School — Second Stage", fee: 4500, advance: 20 }, final: { name: "PGA Tour Q-School — Final Stage", fee: 5500, pga: 5, kft: 45 } };
+
+  // colleges: tier 1 (powerhouse) -> 5 (small program). Better school = bigger NIL, stronger teammates,
+  // better coaching and invites to the strongest fields (more PGA Tour U points). Programs listed by
+  // general reputation only — tiers are a game simplification.
+  const COLLEGES = [
+    ["Oklahoma State", 1], ["Vanderbilt", 1], ["Stanford", 1], ["Texas", 1], ["Auburn", 1], ["Arizona State", 1], ["Florida", 1], ["Georgia Tech", 1], ["North Carolina", 1],
+    ["Alabama", 2], ["Georgia", 2], ["LSU", 2], ["Arkansas", 2], ["Illinois", 2], ["Pepperdine", 2], ["Texas Tech", 2], ["Ole Miss", 2], ["Virginia", 2], ["Tennessee", 2], ["Oklahoma", 2], ["Duke", 2], ["Arizona", 2],
+    ["Florida State", 3], ["Ohio State", 3], ["Notre Dame", 3], ["Clemson", 3], ["TCU", 3], ["Wake Forest", 3], ["SMU", 3], ["Missouri", 3], ["Purdue", 3], ["BYU", 3], ["San Diego State", 3], ["Louisville", 3],
+    ["Saint Louis University", 4], ["Kent State", 4], ["UNLV", 4], ["Liberty", 4], ["Kansas", 4], ["Iowa State", 4], ["Colorado", 4], ["New Mexico", 4],
+    ["Missouri State", 5], ["Eastern Kentucky", 5], ["Southern Utah", 5], ["Lipscomb", 5], ["UT Martin", 5], ["Little Rock", 5],
+  ];
+  // per tier: NIL collective money per year, teammate rating range, growth bonus, field strength
+  const COLLEGE_TIERS = { 1: { nil: 150000, lo: 70, hi: 76, growth: 1.15 }, 2: { nil: 80000, lo: 68, hi: 74, growth: 1.08 }, 3: { nil: 40000, lo: 65, hi: 72, growth: 1.02 }, 4: { nil: 15000, lo: 62, hi: 69, growth: 0.97 }, 5: { nil: 5000, lo: 59, hi: 66, growth: 0.92 } };
+  const COLLEGE_EVENTS = ["The Carmel Cup", "Jones Cup Invitational", "Southern Highlands Collegiate", "Valspar Collegiate", "Western Intercollegiate", "Jerry Pate Invitational", "The Prestige", "Calusa Cup", "Fighting Illini Invitational", "Golf Club of Georgia Collegiate"];
+  const NIL_BRANDS = [["Raising Cane's", 0.6], ["Dick's Sporting Goods", 0.8], ["Bojangles", 0.5], ["Smoothie King", 0.5], ["Local car dealership", 0.4], ["Titleist (NIL)", 1.0], ["Oakley", 0.8], ["Bose", 0.7], ["Dollar Shave Club", 0.5], ["Celsius", 0.7]];
 
   // season: 14 events — 8 regular, 4 majors, 2 playoffs
   const SLOTS = ["reg", "reg", "reg", "masters", "reg", "reg", "pgachamp", "reg", "usopen", "reg", "open", "reg", "play1", "play2"];
@@ -125,8 +143,8 @@
 
   // starting paths
   const PATHS = {
-    phenom: { name: "High School Phenom", desc: "Raw talent, huge ceiling. Starts on the Mini Tour with sponsor exemptions, lowest ratings, fastest growth.", tour: "mini", base: 62, growth: 1.45, money: 15000, age: 18 },
-    college: { name: "College / PGA Tour U", desc: "Accelerated status from a top college career. Starts on the Korn Ferry Tour with solid ratings.", tour: "kft", base: 70, growth: 1.15, money: 40000, age: 22 },
+    phenom: { name: "High School Phenom", desc: "Skips college. Mini Tour start, 2-3 PGA Tour sponsor invites a year, more and bigger sponsor offers, fastest growth.", tour: "mini", base: 62, growth: 1.45, money: 15000, age: 18 },
+    college: { name: "College / PGA Tour U", desc: "Pick a school. One senior season of college events and NIL deals, then the NCAA Championships and the PGA Tour U ranking: No. 1 = PGA Tour card, 2-5 = Korn Ferry card.", tour: "college", base: 68, growth: 1.1, money: 3000, age: 21 },
     grinder: { name: "Mini Tour Grinder", desc: "Seasoned and tough. Mini Tour start, better ratings and composure, slower growth.", tour: "mini", base: 68, growth: 0.95, money: 25000, age: 26, composure: 8 },
   };
 
@@ -172,5 +190,5 @@
     { id: "bmw", name: "BMW", cat: "auto", shape: "circle", col: "#1c69d4", col2: "#ffffff", base: 120000, need: 3 },
   ];
 
-  Golf.CareerData = { PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
+  Golf.CareerData = { QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
 })();

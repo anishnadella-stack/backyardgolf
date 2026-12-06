@@ -99,6 +99,7 @@
       Golf.Scene.buildHole(H);
       Golf.Scene.setPin(H.pin);
       Object.assign(G, { ball: { ...H.tee }, lie: "tee", strokes: 0, lastShot: null, lastSwing: null, lastTrail: null, view: "auto", greenRead: false, pred: null, shapeMenu: false, reliefOpts: null });
+      if (G.career && Golf.Career) Golf.Career.placeBall(i, H);     // spotlight shots start mid-hole
       Golf.Scene.showDebug(null);
       Golf.UI.result(null);
       this.autoPlan();
