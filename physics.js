@@ -118,7 +118,7 @@
           const q = g2();
           for (const tr of (opts.noObstacles ? [] : hole.treesNear ? hole.treesNear(q.x, q.y) : hole.trees)) {
             const dx = q.x - tr.x, dy = q.y - tr.y, d2 = dx * dx + dy * dy;
-            const trunkR = tr.kind === "palm" ? 0.2 : tr.kind === "cactus" ? 0.45 : 0.28;
+            const trunkR = tr.kind === "palm" ? 0.17 : tr.kind === "cactus" ? 0.4 : 0.22;
             const crownLo = tr.base + tr.h * (tr.lo ?? 0.25);
             if (d2 < trunkR * trunkR && p.z < crownLo + 0.5 && p.z >= tr.base) {
               // trunk: reflect the horizontal velocity about the trunk's surface normal
@@ -131,8 +131,12 @@
                 events.push({ type: "tree", t, x: q.x, y: q.y, z: p.z, trunk: true });
                 break;
               }
-            } else if (d2 < tr.r * tr.r && p.z > crownLo && p.z < tr.base + tr.h) {
-              const depth = 1 - Math.sqrt(d2) / tr.r;                 // deeper into the crown = denser
+            } else if (p.z > crownLo && p.z < tr.base + tr.h && (() => {
+              // leaf hitbox: an ellipsoid inside the visible crown (the ragged outer leaves don't stop the ball)
+              const R = tr.r * (tr.kind === "cactus" ? 1 : 0.72), zc = (crownLo + tr.base + tr.h) / 2, hz = (tr.base + tr.h - crownLo) / 2;
+              const k = 1 - ((p.z - zc) / hz) ** 2; return k > 0 && d2 < R * R * k;
+            })()) {
+              const depth = 1 - Math.sqrt(d2) / (tr.r * 0.72);                 // deeper into the crown = denser
               if (rng() < 0.25 + 0.5 * depth) {
                 if (rng() < 0.18 + 0.3 * depth) {
                   // caught a branch: knocked down and sideways, most of the pace gone
@@ -373,14 +377,14 @@
           if (dc >= C.cupRadius && dc < C.cupRadius + 0.009) {   // dying ball hanging on the edge catches the lip
             const sp0 = Math.hypot(v.x, v.y), rx0 = (pin.x - q2.x) * YD, ry0 = -(pin.y - q2.y) * YD;
             const off0 = sp0 > 1e-4 ? Math.abs(rx0 * v.y - ry0 * v.x) / sp0 : 0;
-            if (sp0 < 0.3 && off0 > C.cupRadius * 0.95 && rng() < 0.4) { lipIn(sp0, 0.9 + rng() * 1.3); break; }
+            if (sp0 < 0.4 && off0 > C.cupRadius * 0.85 && rng() < 0.65) { lipIn(sp0, 0.9 + rng() * 1.3); break; }
           }
           if (dc < C.cupRadius) {
             const s = Math.hypot(v.x, v.y);
             // closest-approach offset of the ball's line from the cup center (m)
             const rx = (pin.x - q2.x) * YD, ry = -(pin.y - q2.y) * YD;
             const off = s > 1e-4 ? Math.abs(rx * v.y - ry * v.x) / s : 0;
-            const vcap = (C.cupCaptureSpeed * Math.sqrt(Math.max(0, 1 - (off / C.cupRadius) ** 2)) + 0.12) * (hole.flagIn === false ? 1 : 1.2);   // flag in: a firm putt can hit the stick and drop
+            const vcap = (C.cupCaptureSpeed * (0.32 + 0.68 * Math.sqrt(Math.max(0, 1 - (off / C.cupRadius) ** 2))) + 0.2) * (hole.flagIn === false ? 1 : 1.2);   // flag in: a firm putt can hit the stick and drop
             if (s < vcap) {
               events.push({ type: "holed", t, x: pin.x, y: pin.y });
               p = v3(pin.x, -pin.y, pin.z - 0.05); result = "holed"; record(true); break;
@@ -389,7 +393,7 @@
               // too firm, dead center: hops the back edge and keeps going (slower)
               v = v3(v.x * 0.8, v.y * 0.8, 0);
               events.push({ type: "lip", t, x: q2.x, y: q2.y, over: true });
-            } else if (s < vcap * 1.7 && rng() < Math.min(0.9, (1.7 - s / vcap) / 0.7) * (1.15 - 0.5 * off / C.cupRadius)) {
+            } else if (s < vcap * 2.1 && rng() < Math.min(0.95, (2.1 - s / vcap) / 0.9) * (1.25 - 0.4 * off / C.cupRadius)) {
               // a touch too firm on the edge: spins round the lip and drops
               lipIn(s, 1.3 + (s / vcap - 1) * 4 + rng() * 1.2); break;
             } else {

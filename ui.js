@@ -549,10 +549,11 @@
           <button class="hbtn" id="sAcct">Account &amp; stats</button>
           <button class="hbtn" id="sTut">Replay tutorial</button>
         </div>
-        <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button><button class="hbtn" id="sHow">How to play</button></div>
+        <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button><button class="hbtn" id="sHow">How to play</button><button class="hbtn" id="sAnn">Announcer: ${this.g.prefs.announcer === false ? "Off" : "On"}</button></div>
         <div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, !inRound);
       void sub;
       $("sGfx").onclick = () => this.showGraphics(inRound);
+      $("sAnn").onclick = () => { const on = this.g.prefs.announcer === false; this.g.savePrefs({ announcer: on }); $("sAnn").textContent = `Announcer: ${on ? "On" : "Off"}`; if (on) Golf.Announcer.say("Welcome to the broadcast.", 2); else speechSynthesis && speechSynthesis.cancel(); };
       $("sHow").onclick = () => this.showHowTo(() => this.showSettingsHub(inRound), !inRound);
       $("sControls").onclick = () => this.showHelp(true, false, () => this.showSettingsHub(inRound), !inRound);
       $("sCustom").onclick = () => this.showCustomize(inRound);

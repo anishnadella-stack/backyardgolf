@@ -78,19 +78,19 @@
       const cfg = S();
       const dtDown = (t - this.tTop) / 1000;
       const sc = this.putting ? cfg.puttTempoScale : 1;
-      const dif = Math.max(1, this.difficulty || 1);           // >1 = harder lie/club: tighter windows
+      const dif = this.putting ? 1 : Math.max(1, this.difficulty || 1);           // >1 = harder lie/club: tighter windows (never on putts)
       const mid = (cfg.tempoIdealLo + cfg.tempoIdealHi) / 2, half = (cfg.tempoIdealHi - cfg.tempoIdealLo) / 2 / (dif * 1.15);   // a touch tighter than before
-      const lo = (mid - half) * sc, hi = (mid + half) * sc;
+      const lo = (mid - half * (this.putting ? 1.8 : 1)) * sc, hi = (mid + half * (this.putting ? 1.8 : 1)) * sc;   // putts: forgiving timing
       let tempoErr = 0;
       if (dtDown < lo) tempoErr = -U.clamp((lo - dtDown) / ((cfg.tempoIdealLo - cfg.tempoFast) * sc + 0.03), 0, 1);
       else if (dtDown > hi) tempoErr = U.clamp((dtDown - hi) / ((cfg.tempoSlow - cfg.tempoIdealHi) * sc), 0, 1);
       const ang = Math.atan2(x - this.xTop, Math.max(1, this.maxY - y));
       let pathErr = 0;
-      const tol = cfg.pathTolerance / (dif * 1.12);
+      const tol = this.putting ? cfg.pathTolerance * 1.25 : cfg.pathTolerance / (dif * 1.12);
       if (Math.abs(ang) > tol) pathErr = U.clamp((ang - Math.sign(ang) * tol) / (cfg.pathMax - tol), -1, 1);
       const backDrift = this.maxDx / Math.max(40, this.maxY - this.y0);
       const over = Math.max(0, this.power - 1);
-      let quality = 1 - 0.45 * Math.abs(tempoErr) - 0.5 * Math.abs(pathErr) - 0.25 * U.clamp(backDrift - 0.25, 0, 1) - over * 2 - (dif - 1) * 0.03;
+      let quality = 1 - (this.putting ? 0.1 : 0.45) * Math.abs(tempoErr) - 0.5 * Math.abs(pathErr) - 0.25 * U.clamp(backDrift - 0.25, 0, 1) - over * 2 - (dif - 1) * 0.03;
       quality = U.clamp(quality, 0, 1);
       this.finish({ power: this.power, tempoErr, pathErr, quality, overswing: over, downswingTime: dtDown });
     },

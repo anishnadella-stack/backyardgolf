@@ -321,3 +321,10 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - Two-tier greens (real 2–3 ft steps), sharper doglegs, bigger elevation (Augusta 2 drops ~100 ft, Augusta 10 ~110 ft).
 - 3–4 grandstands round every tour green (never in the line of play, on water or sand), low-poly spectators with legs, shirts, caps and hair, facing the action.
 - Fescue drifts and irregular gorse/brush; T100-style irons; red-line penalty relief on hittable ground; harder five-result swing meter; multiplayer up-to-hit banner and broadcast spectate camera; 5-message chat with scroll.
+
+## Putting, trees, formats & announcer
+- Fewer lip-outs (≈15% → ≈2% of near-misses in the test), putts judged on the stroke (drag length + straightness) far more than timing.
+- Tree canopies lifted (punch out under most broadleaf trees); leaf hitbox is an ellipsoid ~70% of the visible crown, thinner trunks.
+- Multiplayer: away player plays, honors on the tee, you watch every other shot (putts too). Formats: Stroke, Match play (1v1v1…), Four-ball 2v2, Scramble (team best ball). Matches end early when decided.
+- Gallery doubled; fans only crowd round the ball in deep rough, elsewhere they step back.
+- Announcer (Web Speech API) — Settings → Announcer On/Off.

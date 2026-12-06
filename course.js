@@ -605,6 +605,10 @@
       }
     }
     if (!opts.light) for (const tr of H.trees) tr.base = H.heightAt(tr.x, tr.y);
+    // crowns sit higher (lifted canopies): you can punch out under most broadleaf trees.
+    // lo = fraction of the height where the leaves start — matches the lifted render in scene.js
+    const LO = { oak: 0.55, round: 0.55, maple: 0.55, birch: 0.6, magnolia: 0.27, pine: course.theme && course.theme.loblolly ? 0.6 : 0.36, palm: 0.72, cactus: 0 };
+    for (const tr of H.trees) if (LO[tr.kind] != null) tr.lo = LO[tr.kind];
     // spatial hash for tree collisions (8-yard cells)
     const cells = new Map(); let treeTop = -Infinity;
     for (const tr of H.trees) {
@@ -618,7 +622,7 @@
     H.treesNear = (x, y) => cells.get(Math.floor(x / 8) + "," + Math.floor(y / 8)) || EMPTY;
     if (H.crowdPending) {
       const { hi, cr } = H.crowdPending; delete H.crowdPending;
-      const lowQ = H.crowdLow, rows = hi ? 4 : lowQ ? 1 : 2, gap = hi ? 1.05 : lowQ ? 3.4 : 2.4;
+      const lowQ = H.crowdLow, rows = hi ? 6 : lowQ ? 2 : 3, gap = hi ? 0.78 : lowQ ? 2.6 : 1.6;   // ~2x the old gallery
       const okSpot = (x, y) => {
         const s2 = H.surfaceAt(x, y); if (s2 !== "deep" && s2 !== "oob") return false;
         for (const tr of H.treesNear(x, y)) if (Math.hypot(x - tr.x, y - tr.y) < Math.max(1.2, tr.r * 0.5)) return false;
@@ -673,7 +677,7 @@
           if ((ux * toTee.x + uy * toTee.y) / tl > 0.35) continue;
           const st = { x: cx, y: cy, u: { x: -ux, y: -uy }, w: W2, d: D2, steps: STEPS, stepH: 0.55, base: lo };
           stands.push(st); H.stands.push(st);
-          const fill = hi ? 0.85 : lowQ ? 0.3 : 0.55, face = Math.atan2(-ux, -uy);
+          const fill = hi ? 0.97 : lowQ ? 0.55 : 0.92, face = Math.atan2(-ux, -uy);
           for (let k = 0; k < st.steps; k++) for (let w2 = -st.w / 2 + 0.6; w2 < st.w / 2; w2 += 0.72) {
             if (cr() > fill) continue;
             const back = -st.d / 2 + (k + 0.5) * (st.d / st.steps);   // front row nearest the green

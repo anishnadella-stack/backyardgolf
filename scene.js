@@ -459,6 +459,8 @@
         for (let i = 0; i < p.count; i++) { const y = p.getY(i); if (y < -0.4) { const f = 0.85 + r() * 0.3; p.setXYZ(i, p.getX(i) * f, y - r() * 0.12, p.getZ(i) * f); } }
         g.computeVertexNormals(); return g;
       };
+      // lifted canopies: crown pieces are squeezed toward the top of the tree (K) and trunks stretched to meet them
+      const K = 0.75, LY = (y) => 1 - (1 - y) * K, TR = 1.35;
       const varied = (t, k) => new T.Color(th.tree).lerp(new T.Color(th.treeHi), U.clamp(t.v * 0.8 + k * 0.12 + 0.05, 0, 1));
       const makeV = (geo, mat, list, fn, k = 0) => {
         if (!list.length) return;
@@ -475,26 +477,26 @@
         makeV(lb, crownMat, kinds.pine, (t, d) => { d.position.set(t.x - t.r * 0.35, t.base + t.h * 0.66, t.y - t.r * 0.25); d.scale.set(t.r * 0.55, t.h * 0.12, t.r * 0.55); d.rotation.set(0, t.v * 9, 0); }, 2);
       } else {
         // conifer: trunk + four ragged tiers
-        make(new T.CylinderGeometry(0.1, 0.2, 1, 6), trunkMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.2, t.y); d.scale.set(t.r * 0.55, t.h * 0.4, t.r * 0.55); d.rotation.set(0, 0, 0); });
+        make(new T.CylinderGeometry(0.1, 0.2, 1, 6), trunkMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * 0.2 * TR, t.y); d.scale.set(t.r * 0.55, t.h * 0.4 * TR, t.r * 0.55); d.rotation.set(0, 0, 0); });
         const tiers = [[0.36, 1.0, 0.42], [0.53, 0.8, 0.36], [0.69, 0.6, 0.3], [0.83, 0.38, 0.26]];
-        tiers.forEach(([y, w, hh], k) => makeV(tierCone(31 + k), crownMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * y, t.y); d.scale.set(t.r * w, t.h * hh, t.r * w); d.rotation.set(0, t.v * 6 + k, 0); }, k));
+        tiers.forEach(([y, w, hh], k) => makeV(tierCone(31 + k), crownMat, kinds.pine, (t, d) => { d.position.set(t.x, t.base + t.h * LY(y), t.y); d.scale.set(t.r * w, t.h * hh * K, t.r * w); d.rotation.set(0, t.v * 6 + k, 0); }, k));
       }
       // broadleaf: short trunk + 4 leafy clumps
-      make(new T.CylinderGeometry(0.13, 0.25, 1, 7), trunkMat, kinds.round, (t, d) => { d.position.set(t.x, t.base + t.h * 0.24, t.y); d.scale.set(t.r * 0.5, t.h * 0.48, t.r * 0.5); d.rotation.set(0, 0, 0); });
+      make(new T.CylinderGeometry(0.13, 0.25, 1, 7), trunkMat, kinds.round, (t, d) => { d.position.set(t.x, t.base + t.h * 0.24 * TR, t.y); d.scale.set(t.r * 0.5, t.h * 0.48 * TR, t.r * 0.5); d.rotation.set(0, 0, 0); });
       const leaf = lumpy(2, 0.38, 7);
       const lobes = [[0, 0.62, 0, 0.95, 0.4], [0.42, 0.72, 0.2, 0.62, 0.3], [-0.38, 0.7, -0.22, 0.6, 0.3], [0.05, 0.85, -0.05, 0.55, 0.26]];
-      lobes.forEach(([ox, y, oz, w, hh], k) => makeV(leaf, crownMat, kinds.round, (t, d) => { d.position.set(t.x + ox * t.r, t.base + t.h * y, t.y + oz * t.r); d.scale.set(t.r * w, t.h * hh, t.r * w); d.rotation.set(t.v * k, t.v * 5 + k, 0); }, k));
+      lobes.forEach(([ox, y, oz, w, hh], k) => makeV(leaf, crownMat, kinds.round, (t, d) => { d.position.set(t.x + ox * t.r, t.base + t.h * LY(y), t.y + oz * t.r); d.scale.set(t.r * w, t.h * hh * K, t.r * w); d.rotation.set(t.v * k, t.v * 5 + k, 0); }, k));
       // oak: thick short trunk, wide spreading crown of six clumps
-      make(new T.CylinderGeometry(0.16, 0.32, 1, 8), trunkMat, kinds.oak, (t, d) => { d.position.set(t.x, t.base + t.h * 0.2, t.y); d.scale.set(t.r * 0.55, t.h * 0.42, t.r * 0.55); d.rotation.set(0, 0, (t.v - 0.5) * 0.08); });
+      make(new T.CylinderGeometry(0.16, 0.32, 1, 8), trunkMat, kinds.oak, (t, d) => { d.position.set(t.x, t.base + t.h * 0.2 * TR, t.y); d.scale.set(t.r * 0.55, t.h * 0.42 * TR, t.r * 0.55); d.rotation.set(0, 0, (t.v - 0.5) * 0.08); });
       const oakLobes = [[0, 0.6, 0, 1.0, 0.34], [0.62, 0.56, 0.25, 0.7, 0.26], [-0.6, 0.55, -0.2, 0.7, 0.26], [0.2, 0.58, -0.62, 0.66, 0.25], [-0.25, 0.6, 0.6, 0.66, 0.25], [0, 0.78, 0, 0.7, 0.24]];
       const oakLeaf = lumpy(2, 0.45, 11);
-      oakLobes.forEach(([ox, y, oz, w, hh], k) => makeV(oakLeaf, crownMat, kinds.oak, (t, d) => { d.position.set(t.x + ox * t.r * 1.2, t.base + t.h * y, t.y + oz * t.r * 1.2); d.scale.set(t.r * w * 1.15, t.h * hh, t.r * w * 1.15); d.rotation.set(t.v * k, t.v * 7 + k, 0); }, k * 0.6));
+      oakLobes.forEach(([ox, y, oz, w, hh], k) => makeV(oakLeaf, crownMat, kinds.oak, (t, d) => { d.position.set(t.x + ox * t.r * 1.2, t.base + t.h * LY(y), t.y + oz * t.r * 1.2); d.scale.set(t.r * w * 1.15, t.h * hh * K, t.r * w * 1.15); d.rotation.set(t.v * k, t.v * 7 + k, 0); }, k * 0.6));
       // maple: rounded dense crown; the odd tree already turning
-      make(new T.CylinderGeometry(0.12, 0.22, 1, 7), trunkMat, kinds.maple, (t, d) => { d.position.set(t.x, t.base + t.h * 0.22, t.y); d.scale.set(t.r * 0.45, t.h * 0.44, t.r * 0.45); });
+      make(new T.CylinderGeometry(0.12, 0.22, 1, 7), trunkMat, kinds.maple, (t, d) => { d.position.set(t.x, t.base + t.h * 0.22 * TR, t.y); d.scale.set(t.r * 0.45, t.h * 0.44 * TR, t.r * 0.45); });
       if (kinds.maple.length) {
         const ml = lumpy(2, 0.3, 17), im = new T.InstancedMesh(ml, crownMat, kinds.maple.length * 2);
         const mc = [0x3f6a2c, 0x4a7631, 0x365e27, 0x56802f, 0x8a5a24, 0xa8472a];
-        kinds.maple.forEach((t, i) => { for (let k = 0; k < 2; k++) { dummy.position.set(t.x + (k ? 0.3 : -0.15) * t.r, t.base + t.h * (k ? 0.74 : 0.6), t.y + (k ? -0.2 : 0.15) * t.r); dummy.scale.set(t.r * (k ? 0.75 : 1), t.h * (k ? 0.3 : 0.38), t.r * (k ? 0.75 : 1)); dummy.rotation.set(0, t.v * 9 + k, 0); dummy.updateMatrix(); im.setMatrixAt(i * 2 + k, dummy.matrix); im.setColorAt(i * 2 + k, new T.Color(mc[Math.floor(t.v * 37) % (t.v > 0.85 ? 6 : 4)]).lerp(new T.Color(th.treeHi), k * 0.15)); } });
+        kinds.maple.forEach((t, i) => { for (let k = 0; k < 2; k++) { dummy.position.set(t.x + (k ? 0.3 : -0.15) * t.r, t.base + t.h * LY(k ? 0.74 : 0.6), t.y + (k ? -0.2 : 0.15) * t.r); dummy.scale.set(t.r * (k ? 0.75 : 1), t.h * (k ? 0.3 : 0.38) * K, t.r * (k ? 0.75 : 1)); dummy.rotation.set(0, t.v * 9 + k, 0); dummy.updateMatrix(); im.setMatrixAt(i * 2 + k, dummy.matrix); im.setColorAt(i * 2 + k, new T.Color(mc[Math.floor(t.v * 37) % (t.v > 0.85 ? 6 : 4)]).lerp(new T.Color(th.treeHi), k * 0.15)); } });
         im.castShadow = true; grp.add(im);
       }
       // birch: slender white trunk, airy light crown
@@ -503,7 +505,7 @@
         kinds.birch.forEach((t, i) => { dummy.position.set(t.x, t.base + t.h * 0.42, t.y); dummy.scale.set(t.r * 0.4, t.h * 0.84, t.r * 0.4); dummy.rotation.set(0, 0, (t.v - 0.5) * 0.18); dummy.updateMatrix(); bt.setMatrixAt(i, dummy.matrix); });
         bt.castShadow = true; grp.add(bt);
         const bl = lumpy(1, 0.5, 23);
-        [[0, 0.72, 0, 0.7, 0.3], [0.25, 0.86, 0.1, 0.5, 0.2], [-0.2, 0.62, -0.1, 0.55, 0.22]].forEach(([ox, y, oz, w, hh], k) => makeV(bl, crownMat, kinds.birch, (t, d) => { d.position.set(t.x + ox * t.r, t.base + t.h * y, t.y + oz * t.r); d.scale.set(t.r * w, t.h * hh, t.r * w); d.rotation.set(0, t.v * 4 + k, 0); }, 1.5 + k * 0.3));
+        [[0, 0.72, 0, 0.7, 0.3], [0.25, 0.86, 0.1, 0.5, 0.2], [-0.2, 0.62, -0.1, 0.55, 0.22]].forEach(([ox, y, oz, w, hh], k) => makeV(bl, crownMat, kinds.birch, (t, d) => { d.position.set(t.x + ox * t.r, t.base + t.h * LY(y), t.y + oz * t.r); d.scale.set(t.r * w, t.h * hh * K, t.r * w); d.rotation.set(0, t.v * 4 + k, 0); }, 1.5 + k * 0.3));
       }
       // palm: tall leaning trunk + fronds (7 per tree)
       const palmTrunk = new T.MeshLambertMaterial({ color: 0x8a7458 });
@@ -525,13 +527,13 @@
       // magnolia: short trunk, dense dark glossy dome, big white blossoms
       if (kinds.magnolia.length) {
         const mag = kinds.magnolia;
-        make(new T.CylinderGeometry(0.18, 0.3, 1, 6), trunkMat, mag, (t, d) => { d.position.set(t.x, t.base + t.h * 0.15, t.y); d.scale.set(t.r * 0.45, t.h * 0.3, t.r * 0.45); d.rotation.set(0, 0, 0); });
+        make(new T.CylinderGeometry(0.18, 0.3, 1, 6), trunkMat, mag, (t, d) => { d.position.set(t.x, t.base + t.h * 0.22, t.y); d.scale.set(t.r * 0.45, t.h * 0.44, t.r * 0.45); d.rotation.set(0, 0, 0); });
         const magMat = this.swayMat(new T.MeshLambertMaterial({ color: 0x1d3a1e }));
         const dome = new T.InstancedMesh(new T.IcosahedronGeometry(1, 2), magMat, mag.length);
-        mag.forEach((t, i) => { dummy.position.set(t.x, t.base + t.h * 0.5, t.y); dummy.scale.set(t.r, t.h * 0.55, t.r); dummy.rotation.set(0, t.v * 6, 0); dummy.updateMatrix(); dome.setMatrixAt(i, dummy.matrix); });
+        mag.forEach((t, i) => { dummy.position.set(t.x, t.base + t.h * 0.65, t.y); dummy.scale.set(t.r, t.h * 0.385, t.r); dummy.rotation.set(0, t.v * 6, 0); dummy.updateMatrix(); dome.setMatrixAt(i, dummy.matrix); });
         dome.castShadow = true; grp.add(dome);
         const blooms = []; const br = U.mulberry32(17);
-        for (const t of mag) for (let k = 0; k < 26; k++) { const a = br() * Math.PI * 2, e = (br() - 0.15) * 1.2; blooms.push({ x: t.x + Math.cos(a) * Math.cos(e) * t.r * 1.0, y: t.y + Math.sin(a) * Math.cos(e) * t.r * 1.0, z: t.base + t.h * 0.5 + Math.sin(e) * t.h * 0.55 }); }
+        for (const t of mag) for (let k = 0; k < 26; k++) { const a = br() * Math.PI * 2, e = (br() - 0.15) * 1.2; blooms.push({ x: t.x + Math.cos(a) * Math.cos(e) * t.r * 1.0, y: t.y + Math.sin(a) * Math.cos(e) * t.r * 1.0, z: t.base + t.h * 0.65 + Math.sin(e) * t.h * 0.385 }); }
         const bl = new T.InstancedMesh(new T.IcosahedronGeometry(0.32, 0), new T.MeshLambertMaterial({ color: 0xfdfbf2 }), blooms.length);
         blooms.forEach((b, i) => { dummy.position.set(b.x, b.z, b.y); dummy.scale.setScalar(1); dummy.rotation.set(0, 0, 0); dummy.updateMatrix(); bl.setMatrixAt(i, dummy.matrix); });
         grp.add(bl);
@@ -745,15 +747,16 @@
     /** A ball finished in the gallery: the nearest fans gather round in a horseshoe, leaving a clear lane
      *  from the ball toward the target (and room for the golfer). Anyone standing in that lane steps aside.
      *  The hole's crowd data moves with them so the physics matches what you see. */
-    poolCrowd(ball, target) {
+    poolCrowd(ball, target, huddle) {
       this.unpoolCrowd();
       const C = this.crowdData; if (!this.crowdMesh || !C || !ball) return false;
       const tgt = target || ball, aim = Math.atan2(tgt.y - ball.y, tgt.x - ball.x);
       const ux = Math.cos(aim), uy = Math.sin(aim);
       const inLane = (x, y) => { const dx = x - ball.x, dy = y - ball.y, al = dx * ux + dy * uy, ac = Math.abs(-dx * uy + dy * ux); return al > -2 && al < 45 && ac < 3 + al * 0.12; };
       const near = C.map((p, i) => ({ i, d: Math.hypot(p.x - ball.x, p.y - ball.y) })).filter((o) => o.d < 22 && !C[o.i].seat).sort((a, b) => a.d - b.d);
-      if (near.length < 4) return false;
-      const ring = near.slice(0, 26), ringSet = new Set(ring.map((o) => o.i));
+      if (huddle && near.length < 4) huddle = false;
+      const ring = huddle ? near.slice(0, 26) : [], ringSet = new Set(ring.map((o) => o.i));
+      const tooClose = huddle ? [] : near.filter((o) => o.d < 7).map((o) => o.i);
       // also clear anyone further out who stands in the lane
       const lane = C.map((p, i) => i).filter((i) => !ringSet.has(i) && !C[i].seat && inLane(C[i].x, C[i].y));
       const saved = [];
@@ -768,7 +771,10 @@
         const a = aim + (55 + (250 * (k + 0.5)) / ring.length) * Math.PI / 180, r = 4 + (k % 3) * 0.9;
         moveTo(o.i, ball.x + Math.cos(a) * r, ball.y + Math.sin(a) * r);
       });
+      // no huddle: anyone right on top of the ball steps back to a respectful 8 yards
+      tooClose.forEach((i) => { const p = C[i], a = Math.atan2(p.y - ball.y, p.x - ball.x); moveTo(i, ball.x + Math.cos(a) * 8, ball.y + Math.sin(a) * 8); });
       lane.forEach((i) => {
+        if (ringSet.has(i) || tooClose.includes(i)) return;
         const p = C[i], dx = p.x - ball.x, dy = p.y - ball.y, ac = -dx * uy + dy * ux, al = dx * ux + dy * uy;
         const side = ac >= 0 ? 1 : -1, push = 3.5 + al * 0.12 + 0.8;
         moveTo(i, ball.x + ux * al - uy * side * push, ball.y + uy * al + ux * side * push);

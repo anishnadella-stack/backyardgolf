@@ -417,6 +417,11 @@
       }
       if (shot.hb) setTimeout(() => Golf.UI.pulse(false), 900);
       if (G.mode === "range" || G.mode === "putting") { this.practiceRest(shot); return; }
+      if (Golf.Announcer) {   // the commentary box
+        const nm = (G.career && Golf.Career.st ? Golf.Career.st.name : G.player) || "the player";
+        const lieAfter = ["holed", "water", "oob"].includes(sim.result) ? null : H.surfaceAt(sim.rest.x, sim.rest.y);
+        try { Golf.Announcer.shot({ name: nm.split(" ")[0] === nm ? nm : nm.split(" ").slice(-1)[0], shot, sim, hole: H, lieAfter, startLie: G.shotStart && G.shotStart.lie, strokes: G.strokes, pressure: G.pressure }); } catch (e) { console.warn("announcer", e); }
+      }
       if (sim.result === "holed") {
         Golf.UI.toast(G.strokes === 1 ? "HOLE IN ONE!" : "In the hole!", 2500);
         if (!shot.putt && G.shotStart.lie !== "green") {   // holed from off the green: replay it until the player clicks
@@ -433,7 +438,7 @@
       G.ball = { x: sim.rest.x, y: sim.rest.y, z: H.heightAt(sim.rest.x, sim.rest.y) };
       G.lie = H.surfaceAt(G.ball.x, G.ball.y);
       // finished out among the gallery: the fans crowd round to have a look
-      if (G.lie === "deep" || G.lie === "oob" || G.lie === "rough") Golf.Scene.poolCrowd(G.ball, H.pin); else Golf.Scene.unpoolCrowd();
+      Golf.Scene.poolCrowd(G.ball, H.pin, G.lie === "deep");   // fans only gather round the ball in the deep rough; elsewhere they just step out of the way
       if (G.strokes >= 10) { G.state = "holed"; setTimeout(() => this.finishHole(10, true), 1200); return; }
       G.state = "rest"; G.restT = 0;
       if (G.debug) this.showDebug();

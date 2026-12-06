@@ -15,6 +15,14 @@
   const U = Golf.util;
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const COLORS = ["#ffd54a", "#4fc3f7", "#ff8a65", "#ba68c8", "#81c784", "#f06292"];
+  // game formats. Team formats use teams A (Blue) and B (Red)
+  const FORMATS = {
+    stroke: { name: "Stroke play", desc: "Lowest total wins", team: false },
+    match: { name: "Match play", desc: "Win holes, not strokes (1v1v1…)", team: false, match: true },
+    fourball: { name: "Four-ball (2v2)", desc: "Best ball of each team wins the hole", team: true, match: true },
+    scramble: { name: "Scramble (2v2)", desc: "Everyone hits, the team plays the best ball", team: true },
+  };
+  const TEAMS = { A: { name: "Blue", color: "#4fc3f7" }, B: { name: "Red", color: "#ff8a65" } };
 
   // ======================================================================== accounts
   const Online = {
@@ -140,6 +148,49 @@
       return ids.sort()[0] || r.host;
     },
     isHost() { return this.effectiveHost() === this.me; },
+    fmt(r = this.room) { return (r && r.setup && r.setup.format) || "stroke"; },
+    F(r = this.room) { return FORMATS[this.fmt(r)]; },
+    teamOf(id, r = this.room) { return (r.players[id] && r.players[id].team) || "A"; },
+    /** Sides of the competition: teams (team formats) or each player. */
+    sides(r = this.room) {
+      const ids = r.order || Object.keys(r.players || {});
+      if (!this.F(r).team) return ids.map((id) => ({ key: id, name: (r.players[id] || {}).name || "?", color: (r.players[id] || {}).color || "#fff", ids: [id] }));
+      return ["A", "B"].map((t) => ({ key: t, name: "Team " + TEAMS[t].name, color: TEAMS[t].color, ids: ids.filter((id) => this.teamOf(id, r) === t) })).filter((s) => s.ids.length);
+    },
+    /** A side's score on hole hi (null if not finished). Four-ball: best ball; scramble: the team ball. */
+    sideHole(r, side, hi) {
+      const sc = side.ids.map((id) => ((r.scores || {})[id] || {})[hi]).filter((v) => v != null);
+      if (!sc.length) return null;
+      return Math.min(...sc);
+    },
+    holesDone(r = this.room) {
+      const holes = this.holeOrder(r), pos = r.hole ? r.hole.pos : 0;
+      const allIn = (r.order || []).every((id) => (r.balls || {})[id] && r.balls[id].holed);
+      return holes.slice(0, Math.min(holes.length, pos + (allIn || r.status === "done" ? 1 : 0)));
+    },
+    /** Match-play table: holes won per side; with two sides, the classic "2 UP thru 7". */
+    matchTable(r = this.room) {
+      const sides = this.sides(r), done = this.holesDone(r), total = this.holeOrder(r).length;
+      const won = Object.fromEntries(sides.map((s) => [s.key, 0])); let halved = 0;
+      for (const hi of done) {
+        const v = sides.map((s) => this.sideHole(r, s, hi));
+        if (v.some((x) => x == null)) continue;
+        const m = Math.min(...v), w = sides.filter((s, i) => v[i] === m);
+        if (w.length === 1) won[w[0].key]++; else halved++;
+      }
+      const out = { sides, won, thru: done.length, total, halved };
+      if (sides.length === 2) {
+        const d = won[sides[0].key] - won[sides[1].key], left = total - done.length;
+        out.diff = d; out.left = left; out.decided = Math.abs(d) > left;
+        const lead = d > 0 ? sides[0] : sides[1];
+        out.text = d === 0 ? (left ? `All square thru ${done.length}` : "Halved") : out.decided || !left ? `${lead.name} wins ${Math.abs(d)}${left ? "&" + left : " up"}` : `${lead.name} ${Math.abs(d)} UP thru ${done.length}${Math.abs(d) === left ? " (dormie)" : ""}`;
+      } else {
+        const best = Math.max(...Object.values(won));
+        out.text = `Holes won thru ${done.length}: ` + sides.map((s) => `${s.name} ${won[s.key]}`).join(" · ");
+        out.leaders = sides.filter((s) => won[s.key] === best);
+      }
+      return out;
+    },
 
     // ---------------------------------------------------------------- menus
     showMenu() {
@@ -170,7 +221,7 @@
         code = Array.from({ length: 4 }, () => L[Math.floor(Math.random() * L.length)]).join("");
         if (!(await N.get(`rooms/${code}/host`))) break;
       }
-      await N.set(`rooms/${code}`, { host: this.me, status: "lobby", created: N.serverTime(), setup, players: { [this.me]: this.playerEntry(COLORS[0]) } });
+      await N.set(`rooms/${code}`, { host: this.me, status: "lobby", created: N.serverTime(), setup, players: { [this.me]: { ...this.playerEntry(COLORS[0]), team: "A" } } });
       this.enter(code);
     },
     async join(code) {
@@ -182,7 +233,7 @@
       if (!member && r.status !== "lobby") throw new Error("That game has already started.");
       if (!member && Object.keys(r.players || {}).length >= 4) throw new Error("That game is full (4 players).");
       if (member) await N.update(`rooms/${code}/players/${this.me}`, { connected: true });
-      else { const used = Object.values(r.players || {}).map((p) => p.color); await N.set(`rooms/${code}/players/${this.me}`, this.playerEntry(COLORS.find((c) => !used.includes(c)) || COLORS[5])); }
+      else { const used = Object.values(r.players || {}).map((p) => p.color); await N.set(`rooms/${code}/players/${this.me}`, { ...this.playerEntry(COLORS.find((c) => !used.includes(c)) || COLORS[5]), team: Object.keys(r.players || {}).length % 2 ? "B" : "A" }); }
       this.enter(code);
     },
     enter(code) {
@@ -214,9 +265,13 @@
       Golf.UI.modal(`<h2>Game lobby</h2>
         <div class="codeBig">${this.code}</div><div class="msub" style="text-align:center">Friends join with this code</div>
         <div class="msub" style="text-align:center">${esc(c.name)} · ${holes} · ${esc(Golf.Course.TEES[r.setup.tees].name)} tees · ${esc((Golf.Env.WEATHER[r.setup.weather] || Golf.Env.WEATHER.clear).name)}</div>
-        <div class="plist">${ids.map((id) => `<div class="pl"><i style="background:${r.players[id].color}"></i>${esc(r.players[id].name)}${id === r.host ? ' <small>host</small>' : ""}${id === this.me ? ' <small>you</small>' : ""}</div>`).join("")}</div>
+        <div class="setupRow"><div class="lbl">FORMAT</div><div class="opts">${Object.entries(FORMATS).map(([k, f]) => `<button class="opt ${this.fmt(r) === k ? "on" : ""}" data-fmt="${k}" ${host ? "" : "disabled"}><b>${f.name}</b><small>${f.desc}</small></button>`).join("")}</div></div>
+        <div class="plist">${ids.map((id) => { const tm = this.teamOf(id, r); return `<div class="pl"><i style="background:${r.players[id].color}"></i>${esc(r.players[id].name)}${id === r.host ? ' <small>host</small>' : ""}${id === this.me ? ' <small>you</small>' : ""}${this.F(r).team ? ` <button class="teamTag" data-team="${id}" style="background:${TEAMS[tm].color}" ${host || id === this.me ? "" : "disabled"}>${TEAMS[tm].name}</button>` : ""}</div>`; }).join("")}</div>
+        ${this.F(r).team ? '<div class="msub" style="text-align:center">Tap a team badge to switch teams</div>' : ""}
         <div class="btns">${host ? `<button class="btn" id="lbStart">Start (${ids.length} player${ids.length > 1 ? "s" : ""})</button>` : '<div class="msub">Waiting for the host to start…</div>'}<button class="btn alt" id="lbLeave">Leave</button></div>`, true);
       if (host) $("lbStart").onclick = () => this.start();
+      document.querySelectorAll("[data-fmt]").forEach((b) => (b.onclick = () => host && Golf.Net.update(`rooms/${this.code}/setup`, { format: b.dataset.fmt })));
+      document.querySelectorAll("[data-team]").forEach((b) => (b.onclick = () => { const id = b.dataset.team; Golf.Net.update(`rooms/${this.code}/players/${id}`, { team: this.teamOf(id, r) === "A" ? "B" : "A" }); }));
       $("lbLeave").onclick = () => this.leave();
     },
 
@@ -232,7 +287,12 @@
     seeds() { return { pinSeed: (Math.random() * 1e9) | 0, windSeed: (Math.random() * 1e9) | 0 }; },
     async start() {
       const N = Golf.Net, r = this.room;
-      const order = Object.keys(r.players).sort((a, b) => r.players[a].joined - r.players[b].joined);
+      let order = Object.keys(r.players).sort((a, b) => r.players[a].joined - r.players[b].joined);
+      if (this.F(r).team) {
+        const A = order.filter((id) => this.teamOf(id, r) === "A"), B = order.filter((id) => this.teamOf(id, r) === "B");
+        if (!A.length || !B.length) { Golf.UI.toast("Team formats need at least one player on each team", 2200); return; }
+        order = []; for (let i = 0; i < Math.max(A.length, B.length); i++) { if (A[i]) order.push(A[i]); if (B[i]) order.push(B[i]); }
+      } else if (this.fmt(r) === "match" && order.length < 2) { Golf.UI.toast("Match play needs at least 2 players", 2000); return; }
       const hi = this.holeOrder(r)[0];
       const balls = {}; for (const id of order) balls[id] = { x: 0, y: 0, z: 0, lie: "tee", strokes: 0, holed: false, atTee: true };
       await N.update(`rooms/${this.code}`, { status: "playing", order, hole: { pos: 0, hi, ...this.seeds() }, balls, turn: order[0], scores: null, shots: null });
@@ -297,7 +357,13 @@
       const G = Golf.Game.state, N = Golf.Net;
       this.pending = false; this.myTurnShown = false;
       const ball = { x: G.ball.x, y: G.ball.y, z: G.ball.z, lie: G.lie, strokes: G.strokes, holed: false, atTee: false };
-      const balls = { ...(this.room.balls || {}), [this.me]: ball };
+      let balls = { ...(this.room.balls || {}), [this.me]: ball };
+      if (this.fmt() === "scramble") {
+        ball.done = true;
+        const res = this.scrambleResolve(balls);
+        await N.update(`rooms/${this.code}`, { balls: res.balls, ...res.scores, turn: this.nextTurn(res.balls) });
+        return;
+      }
       await N.update(`rooms/${this.code}`, { [`balls/${this.me}`]: ball, turn: this.nextTurn(balls) });
     },
     async holed(strokes) {
@@ -306,12 +372,35 @@
       this.pending = false;
       const ball = { x: G.hole.pin.x, y: G.hole.pin.y, z: G.hole.pin.z, lie: "green", strokes, holed: true, atTee: false };
       const balls = { ...(this.room.balls || {}), [this.me]: ball };
+      if (this.fmt() === "scramble") {   // one holed ball holes the team
+        const sc = {};
+        for (const id of this.room.order || []) if (this.teamOf(id) === this.teamOf(this.me)) { balls[id] = { ...ball }; sc[`scores/${id}/${G.hi}`] = strokes; }
+        await N.update(`rooms/${this.code}`, { balls, ...sc, turn: this.nextTurn(balls) });
+        return;
+      }
       await N.update(`rooms/${this.code}`, { [`balls/${this.me}`]: ball, [`scores/${this.me}/${G.hi}`]: strokes, turn: this.nextTurn(balls) });
+    },
+    /**
+     * Scramble: once every (connected) teammate has hit this stroke, the team takes the best ball —
+     * fewest strokes (penalties count), then a holed ball, then the best lie, then closest to the hole —
+     * and every teammate plays the next stroke from there.
+     */
+    scrambleResolve(balls, r = this.room) {
+      const team = this.teamOf(this.me, r), pin = Golf.Game.state.hole.pin, scores = {};
+      const mates = (r.order || []).filter((id) => this.teamOf(id, r) === team && r.players[id] && r.players[id].connected !== false);
+      if (!mates.every((id) => balls[id] && (balls[id].done || balls[id].holed))) return { balls, scores };
+      const rank = { green: 0, fringe: 1, fairway: 1, firstCut: 2, tee: 2, rough: 3, deep: 4, bunker: 4 };
+      const best = mates.map((id) => balls[id]).sort((a, b) => (a.strokes - b.strokes) || ((b.holed ? 1 : 0) - (a.holed ? 1 : 0)) ||
+        ((rank[a.lie] ?? 3) - (rank[b.lie] ?? 3)) * 0.4 + (Math.hypot(a.x - pin.x, a.y - pin.y) - Math.hypot(b.x - pin.x, b.y - pin.y)) / 30)[0];
+      const out = { ...balls };
+      for (const id of mates) out[id] = { x: best.x, y: best.y, z: best.z, lie: best.lie, strokes: best.strokes, holed: !!best.holed, atTee: false, done: false };
+      if (best.holed) for (const id of mates) scores[`scores/${id}/${Golf.Game.state.hi}`] = best.strokes;
+      return { balls: out, scores };
     },
     /** Honor on the tee (order), then whoever is furthest from the hole. Skips holed / disconnected players. */
     nextTurn(balls, r = this.room) {
       const pin = Golf.Game.state.hole.pin;
-      const live = (r.order || []).filter((id) => balls[id] && !balls[id].holed && r.players[id] && r.players[id].connected !== false);
+      const live = (r.order || []).filter((id) => balls[id] && !balls[id].holed && !balls[id].done && r.players[id] && r.players[id].connected !== false);
       if (!live.length) return null;
       const onTee = live.filter((id) => balls[id].atTee);
       if (onTee.length) return onTee[0];
@@ -329,7 +418,8 @@
         setTimeout(async () => {
           try {
             const holes = this.holeOrder(r), pos = r.hole.pos;
-            if (pos + 1 >= holes.length) await N.update(`rooms/${this.code}`, { status: "done", turn: null });
+            const mt = this.F(r).match ? this.matchTable(r) : null;
+            if (pos + 1 >= holes.length || (mt && mt.decided)) await N.update(`rooms/${this.code}`, { status: "done", turn: null });
             else {
               const hi = r.hole.hi;
               const sc = (id) => (r.scores && r.scores[id] && r.scores[id][hi]) ?? 99;
@@ -381,9 +471,10 @@
     replayShot(s) {
       const H = Golf.Game.state.hole;
       const sim = Golf.Physics.simulate(s.launch, H, { rng: U.mulberry32(s.seed) });
-      const watched = this.watch && this.watch.uid === s.uid && !s.launch.putt;
+      const watched = this.watch && this.watch.uid === s.uid;   // putts too: you watch them stroke it
       // watching them: their golfer swings first (1.6 s), then the ball flies
-      this.anims.set(s.uid, { frames: sim.frames, sim, start: s.start, t: watched ? -1.6 : 0, swing: watched, putt: !!s.launch.putt, end: sim.frames.length ? sim.frames[sim.frames.length - 1].t : 0 });
+      const b0 = (this.room.balls || {})[s.uid] || {};
+      this.anims.set(s.uid, { frames: sim.frames, sim, start: s.start, t: watched ? -1.6 : 0, swing: watched, putt: !!s.launch.putt, end: sim.frames.length ? sim.frames[sim.frames.length - 1].t : 0, startLie: b0.atTee ? "tee" : b0.lie, strokes: (b0.strokes || 0) + 1 });
       if (watched) return;
       Golf.UI.toast(`${this.nameOf(s.uid)} hits`, 1200);
       Golf.Audio.impact && Golf.Audio.impact(0.9, false);
@@ -457,6 +548,11 @@
         g.grp.visible = true; g.grp.position.set(f.x, f.z + 0.06, f.y);
         const pts = []; for (let i = 0; i <= k; i += 2) pts.push(new THREE.Vector3(fr[i].x, fr[i].z + 0.05, fr[i].y));
         if (pts.length > 1) { g.trail.geometry.dispose(); g.trail.geometry = new THREE.BufferGeometry().setFromPoints(pts); g.trail.visible = true; }
+        if (!a.called && a.t > a.end + 0.2) {
+          a.called = true;
+          const H = Golf.Game.state.hole, rest = a.sim.rest;
+          try { Golf.Announcer && Golf.Announcer.shot({ name: this.nameOf(uid), other: null, shot: { start: a.start, putt: a.putt }, sim: a.sim, hole: H, lieAfter: ["holed", "water", "oob"].includes(a.sim.result) ? null : H.surfaceAt(rest.x, rest.y), startLie: a.startLie, strokes: a.strokes }); } catch (e) { /* */ }
+        }
         if (a.t > a.end + 1.2) { this.anims.delete(uid); g.trail.visible = false; this.syncGhosts(); }
       }
     },
@@ -516,10 +612,11 @@
       const rows = (r.order || []).map((id) => {
         const p = r.players[id] || { name: "?", color: "#fff" }, b = (r.balls || {})[id] || {};
         const tot = Object.entries((r.scores || {})[id] || {}).reduce((a, [hi, s]) => a + s - COURSES[r.setup.ci].holes[+hi].par, 0);
-        return `<div class="mpRow ${r.turn === id ? "turn" : ""} ${p.connected === false ? "off" : ""}"><i style="background:${p.color}"></i><span>${esc(p.name)}</span><small>${b.holed ? "✓" : b.strokes || 0}</small><b>${tot === 0 ? "E" : tot > 0 ? "+" + tot : tot}</b></div>`;
-      }).join("");
+        const tm = this.F(r).team ? `<em class="tmDot" style="background:${TEAMS[this.teamOf(id, r)].color}"></em>` : "";
+        return `<div class="mpRow ${r.turn === id ? "turn" : ""} ${p.connected === false ? "off" : ""}">${tm}<i style="background:${p.color}"></i><span>${esc(p.name)}</span><small>${b.holed ? "✓" : b.done ? "…" : b.strokes || 0}</small><b>${tot === 0 ? "E" : tot > 0 ? "+" + tot : tot}</b></div>`;
+      }).join("") + (this.F(r).match ? `<div class="mpMatch">${esc(this.matchTable(r).text)}</div>` : this.fmt(r) === "scramble" ? `<div class="mpMatch">${this.sides(r).map((s) => `${esc(s.name)} ${this.fmtTp(this.sideTotal(r, s))}`).join(" · ")}</div>` : "");
       const t = r.turn === this.me ? '<div class="mpTurn you">YOUR TURN</div>' : r.turn ? `<div class="mpTurn">${esc(this.nameOf(r.turn))} to play</div>` : '<div class="mpTurn">Hole finished</div>';
-      el.innerHTML = `${t}<div class="mpCode">Game ${this.code}</div>${rows}`;
+      el.innerHTML = `${t}<div class="mpCode">Game ${this.code} · ${esc(this.F(r).name)}</div>${rows}`;
       let up = $("mpUp");
       if (!up) { up = document.createElement("div"); up.id = "mpUp"; $("game").appendChild(up); }
       const done = !r.turn;
@@ -537,11 +634,16 @@
         return { name: p.name, color: p.color, scores: s, tot, tp };
       });
     },
+    fmtTp(v) { return v === 0 ? "E" : v > 0 ? "+" + v : String(v); },
+    sideTotal(r, s) { const defs = COURSES[r.setup.ci].holes; return this.holesDone(r).reduce((a, hi) => { const v = this.sideHole(r, s, hi); return v == null ? a : a + v - defs[hi].par; }, 0); },
     showFinal(r) {
       const rows = this.scorecardRows().sort((a, b) => a.tp - b.tp);
       const tp = (v) => (v === 0 ? "E" : v > 0 ? "+" + v : v);
       const c = COURSES[r.setup.ci];
-      Golf.UI.modal(`<h2>Final — ${esc(c.name)}</h2>
+      const F = this.F(r);
+      const head = F.match ? (() => { const m = this.matchTable(r); return `<div class="mpFinal">${esc(m.sides.length === 2 ? m.text : (m.leaders.length === 1 ? m.leaders[0].name + " wins" : "Tied") + " — " + m.text)}</div>`; })()
+        : F.team ? (() => { const s = this.sides(r).map((x) => ({ ...x, t: this.sideTotal(r, x) })).sort((a, b) => a.t - b.t); return `<div class="mpFinal">${s[0].t === s[1].t ? "Tied" : esc(s[0].name) + " wins"} · ${s.map((x) => `${esc(x.name)} ${tp(x.t)}`).join(" · ")}</div>`; })() : "";
+      Golf.UI.modal(`<h2>Final — ${esc(c.name)}</h2><div class="msub">${esc(F.name)}</div>${head}
         <div class="plist">${rows.map((x, i) => `<div class="pl big"><span class="pos">${i + 1}</span><i style="background:${x.color}"></i>${esc(x.name)}<b>${x.tot}</b><small>${tp(x.tp)}</small></div>`).join("")}</div>
         <div class="btns"><button class="btn" id="fnHome">Main menu</button></div>`);
       $("fnHome").onclick = () => this.leave();
