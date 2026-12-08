@@ -123,7 +123,7 @@
     if (Math.abs(sw.tempoErr || 0) > 0.6 && !ctx.deterministic) { const k = (Math.abs(sw.tempoErr) - 0.6) / 0.4; if (rng() < 0.55 + 0.35 * k) tempoMiss = Math.sign(sw.tempoErr) * (12 + 14 * k + rng() * 8); }
     // mishit severity scales with the club: big curve off a driver, a short-iron miss stays near the green
     const missK = { D: 1 }[club.id] ?? (club.type === "wood" ? 0.9 : club.type === "hybrid" ? 0.7 : club.type === "wedge" ? 0.28 : club.loft >= 34 ? 0.36 : club.loft >= 26 ? 0.5 : 0.62);
-    let tilt = (tempoMiss + sw.pathErr * 15 + sw.tempoErr * 8) * missK + slopeTilt + shape.curve * 19 + gauss() * faceSd * 2.2;
+    let tilt = (tempoMiss + sw.pathErr * 15 + sw.tempoErr * 8) * missK * (M && M.forg ? 1 - M.forg : 1) + slopeTilt + shape.curve * 19 + gauss() * faceSd * 2.2;
     tilt *= (T.name === "Chip" ? 0.4 : 1);
     // overswing: a chance of losing the club face — a random big hook or slice (no warning, it just happens)
     let faceExtra = 0;

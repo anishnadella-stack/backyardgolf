@@ -420,6 +420,7 @@
       }
       if (shot.hb) setTimeout(() => Golf.UI.pulse(false), 900);
       if (G.mode === "range" || G.mode === "putting") { this.practiceRest(shot); return; }
+      if (G.career && Golf.Career && G.career.kind !== "practice") Golf.Career.ballShot(sim, shot);   // balls wear out / get lost
       if (Golf.Announcer) {   // the commentary box
         const nm = (G.career && Golf.Career.st ? Golf.Career.st.name : G.player) || "the player";
         const lieAfter = ["holed", "water", "oob"].includes(sim.result) ? null : H.surfaceAt(sim.rest.x, sim.rest.y);

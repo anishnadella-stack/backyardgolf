@@ -447,3 +447,22 @@ body.atHome #mpUp { display: none; }
 .tmDot { display: inline-block; width: 4px; height: 14px; border-radius: 2px; margin-right: 3px; }
 .teamTag { border: 0; border-radius: 6px; padding: 2px 8px; font-weight: 900; font-size: 11px; color: #111; cursor: pointer; margin-left: 6px; }
 .teamTag:disabled { cursor: default; opacity: .9; }
+.arcWrap { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+#arc { border-radius: 10px; max-width: 100%; cursor: pointer; box-shadow: 0 0 0 2px rgba(255,213,74,.4); }
+.arcSide { flex: 1; min-width: 180px; }
+.arcRow { display: grid; grid-template-columns: 18px 1fr 40px; gap: 6px; font-size: 13px; padding: 3px 0; }
+.arcRow.me { color: var(--gold); font-weight: 900; } .arcRow i { font-style: normal; text-align: right; }
+.crShopBox { background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.crShopBox .btn { align-self: flex-start; }
+.crTab.dim { opacity: .55; }
+.btn.mini { padding: 4px 8px; font-size: 11px; margin: 2px 0; }
+.crChal { padding: 5px 8px; margin: 3px 0; background: rgba(69,212,131,.08); border-left: 3px solid var(--acc); border-radius: 0 6px 6px 0; font-size: 13px; }
+.crChal small { color: var(--mut); }
+.crRiv { display: grid; grid-template-columns: 1.3fr .6fr 1fr; gap: 10px; align-items: center; padding: 8px 10px; background: rgba(229,83,58,.08); border: 1px solid rgba(229,83,58,.3); border-radius: 10px; margin: 6px 0; font-size: 13px; }
+.crRiv small { color: var(--mut); } .crRivH2H { text-align: center; } .crRivH2H b { display: block; font-size: 20px; }
+.crGoals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.crGoal { display: grid; grid-template-columns: 1fr 80px 64px; gap: 8px; align-items: center; padding: 6px 8px; background: rgba(255,255,255,.04); border-radius: 8px; font-size: 12px; }
+.crGoal small { display: block; color: var(--mut); font-size: 10px; } .crGoal span { text-align: right; font-weight: 800; }
+.crGoal.done { background: rgba(240,200,60,.12); } .crGoal.done b { color: var(--gold); }
+.crGoalBar { height: 6px; background: rgba(255,255,255,.1); border-radius: 3px; overflow: hidden; } .crGoalBar i { display: block; height: 100%; background: var(--gold); }
+@media (max-width: 700px) { .crGoals { grid-template-columns: 1fr; } }

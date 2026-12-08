@@ -328,3 +328,13 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - Multiplayer: away player plays, honors on the tee, you watch every other shot (putts too). Formats: Stroke, Match play (1v1v1…), Four-ball 2v2, Scramble (team best ball). Matches end early when decided.
 - Gallery doubled; fans only crowd round the ball in deep rough, elsewhere they step back.
 - Announcer (Web Speech API) — Settings → Announcer On/Off.
+
+## Career: pro shop, training, LIV, birdie-fests
+- Pro shop modelled on PGA TOUR 2K25's equipment progression: club sets per type (driver, woods, hybrids, irons, wedges, putter) with levels 1–5, a fitting slot per level (putters from Lv 2), fittings (Power, Correction, Forgiveness, Spin, Launch; Putt Weight/Path/Rhythm/Contact), 5 gamer balls and consumable balls (one-event boost). Bought = owned forever.
+- Training tab: focus, weekly intensity (Light → Elite camp), one-time training aids, arcade range-challenge drill. Quick practice = the same arcade game vs 3 pros for course knowledge.
+- Caddies: higher wages per level plus 3–10% of winnings.
+- Weekly press releases; LIV Golf offers (signing bonus, 3-year deal, 54-hole no-cut events, return/re-sign when it ends).
+- Kapalua, Waialae, PGA West open each PGA Tour season (winners ≈ -25 to -35). Majors play harder (winners ≈ -7). Key-moments momentum: -4 through 4 ≈ 64.
+- Shop v2: every wood, hybrid and putter sold individually; irons split into long (2i–6i) and short (7i–9i) sets; wedges as a set. Balls sold by sleeve/dozen/box, wear out (~90 hits) or get lost (water/OB); equipment ball sponsors restock you weekly.
+- LIV salary scales with recent finishes and is re-set each season by standings.
+- Goals & Rivals tab: 29 career goals (18 majors, 83 wins, Grand Slam, No. 1, 683 weeks, sub-60…), record book, weekly challenges, nemesis rival + head-to-head tracking.

@@ -48,6 +48,20 @@
       trees: ["pine", "pine", "pine", "oak"], treeEvery: 7, deepLabel: "Sandy Waste",
       fescue: { color: "#b9a46a", color2: "#8f8a52", density: 0.6 }, shrub: "#6b7a3a", shrubEvery: 7,
     },
+    tropical: {
+      oob: "#2f5a2a", deep: "#4f8a38", rough: "#4d9a36", fairway: "#62b544", fairway2: "#76c458",
+      fringe: "#7fca5e", green: "#90d66e", bunker: "#f7f0de", bunkerEdge: "#d8cba8",
+      water: "#1b6fa0", waterEdge: "#58b1d6", tee: "#76c458", tree: "#2b5a2a", treeHi: "#3c7238",
+      trees: ["palm", "palm", "round"], treeEvery: 14, deepLabel: "Rough",
+      shrub: "#3a6a2e", flower: ["#ff6fa8", "#ffd84d"], shrubEvery: 9,
+    },
+    desert: {
+      oob: "#9b8a62", deep: "#c2ad7c", rough: "#6c9a42", fairway: "#66b246", fairway2: "#7cc25a",
+      fringe: "#82c660", green: "#93d46e", bunker: "#f2e6c8", bunkerEdge: "#cfbb90",
+      water: "#2d7da8", waterEdge: "#6db6d8", tee: "#7cc25a", tree: "#4b6a35", treeHi: "#5e8044",
+      trees: ["palm", "palm", "cactus"], treeEvery: 16, deepLabel: "Desert",
+      shrub: "#7a8a48", shrubEvery: 7,
+    },
     southern: {
       oob: "#24391f", deep: "#4a6b30", rough: "#3f7f2e", fairway: "#5aa83a", fairway2: "#6eb84e",
       fringe: "#79c057", green: "#8ad066", bunker: "#f5f1e6", bunkerEdge: "#d9cfb6",
@@ -174,5 +188,25 @@
         [4, 400, 10, "FL GR"], [4, 415, -8, "FR GL"], [5, 590, 10, "FL GR"], [4, 465, -10, "FR GL"], [3, 215, 0, "WGL GR"], [4, 395, 8, "FL GR"],
         [4, 445, -10, "FR GL"], [5, 580, 12, "WR FL GL"], [3, 215, 0, "WF GL"], [4, 465, -8, "WL FR GL"], [4, 440, 10, "FL GR"], [5, 590, -12, "WL FR GL TIER"]] }),
   ];
+  // birdie-fests: wide, soft and gettable — tour winners routinely go -25 to -35 here
+  const LOW = [
+    course({ id: "kapalua", name: "Kapalua (Plantation)", theme: "tropical", seed: 114, und: 14, frame: 6, firm: 0.9, roughW: 4, deepW: 24, wind: [8, 18],
+      desc: "Maui's mountain-side par 73: giant fairways, huge elevation swings and the downhill 663-yard closer. Scores go very low.",
+      holes: [[4, 520, -10, "FR GL E-30"], [3, 218, 0, "GL"], [4, 380, 8, "FL GR E+20"], [4, 382, -8, "FR GL"], [5, 528, 70, "WR FL GL E-35"], [4, 398, -10, "OR GL E-40"],
+        [4, 516, 8, "FL GR E-25"], [3, 203, 0, "GF GL"], [5, 549, -12, "FR GL E+30"], [4, 425, 10, "FL GR E-20"], [3, 164, 0, "GL GR"], [4, 424, -8, "FR GL"],
+        [4, 407, 10, "FL GR E-15"], [4, 305, -12, "GL GR E-25"], [5, 545, 12, "FL GR E+20"], [4, 371, -8, "FR GL"], [4, 548, 10, "FL GR E-30"], [5, 663, -14, "FR GL E-60"]] }),
+    course({ id: "waialae", name: "Waialae", theme: "tropical", seed: 115, und: 3, frame: 8, firm: 0.95, roughW: 6, deepW: 26, wind: [8, 16],
+      desc: "Flat, palm-lined Honolulu layout that plays short and soft — a birdie-fest when the trade winds drop.",
+      holes: [[4, 480, 8, "FL GR"], [4, 425, -8, "FR GL"], [4, 425, 10, "FL GR"], [3, 202, 0, "GL GR"], [4, 470, -10, "FR GL"], [4, 460, 12, "FL GR"],
+        [3, 176, 0, "GF GL"], [4, 454, -8, "FR GL"], [5, 506, 70, "FL GR"], [4, 351, -8, "GL GR"], [3, 194, 0, "GL GR"], [4, 450, 10, "FL GR"],
+        [4, 480, -8, "FR GL"], [4, 430, 8, "FL GR"], [4, 398, -10, "FR GL"], [4, 417, 8, "FL GR"], [3, 185, 0, "OR GL"], [5, 551, -72, "WL FR GL"]] }),
+    course({ id: "pgawest", name: "PGA West (Stadium)", theme: "desert", seed: 116, und: 6, frame: 6, firm: 1.0, roughW: 4, deepW: 22, wind: [2, 8],
+      desc: "Desert target golf under the Santa Rosa mountains, ending with the island-green 17th, Alcatraz. Soft conditions and low scores.",
+      holes: [[4, 451, 8, "FL GR"], [4, 380, -8, "FR GL"], [4, 395, 10, "FL GR"], [4, 467, -8, "FR GL"], [3, 196, 0, "WF GL"], [5, 532, 12, "WR FL GL"],
+        [4, 461, -10, "FR GL"], [3, 168, 0, "GL GR GF"], [5, 553, 10, "FL GR"], [4, 444, -8, "FR GL"], [5, 591, -12, "WL FR GL"], [4, 406, 8, "FL GR"],
+        [3, 227, 0, "GL GR"], [4, 422, -10, "FR GL"], [4, 470, 10, "FL GR"], [5, 543, -70, "GL GR XB"], [3, 168, 0, "WF WGL WGR"], [4, 439, -12, "WL FR GL"]] }),
+  ];
+  LOW.forEach((c2) => { c2.lowScore = true; c2.style = "Tour approximation · birdie-fest"; });
+  TOUR.push(...LOW);
   if (typeof COURSES !== "undefined") COURSES.push(...TOUR);
 })();

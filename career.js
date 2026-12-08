@@ -74,6 +74,8 @@
       st.world = this.buildWorld(st);
       st.season = this.newSeason(st);
       this.st = st; this.slot = slot;
+      this.gear();
+      this.makeNemesis();
       if (sch) this.news(`${name} signs with ${sch[0]}`, `Senior season at ${sch[0]}: college events, NIL deals, then the NCAA Championships and the PGA Tour University ranking.`, "press");
       else this.news(`${name} turns pro`, `${D.PATHS[path].name} ${name} (${nation}) begins life on the ${this.tourName(st.tour)}. "I've dreamed about this since I was a kid."`, "press");
       this.save();
@@ -124,9 +126,11 @@
         majors[k] = id; used.add(id);
       }
       const p1 = shuffle(D.PLAYOFFS.play1.venues.filter((id) => pool.includes(id) && !used.has(id)))[0] || "bayhill"; used.add(p1); used.add("eastlake");
-      const rest = shuffle(pool.filter((id) => !used.has(id)));
+      // January in Hawaii and the desert: The Sentry, Sony Open, The AmEx (the birdie-fests) open every season
+      const opener = ["kapalua", "waialae", "pgawest"].filter((id) => pool.includes(id) && !used.has(id));
+      const rest = shuffle(pool.filter((id) => !used.has(id) && !opener.includes(id)));
       if (rest.includes("stadium")) { rest.splice(rest.indexOf("stadium"), 1); rest.unshift("stadium"); }
-      const regs = shuffle(rest.slice(0, 8));
+      const regs = opener.concat(shuffle(rest.slice(0, 8 - opener.length)));
       let r = 0;
       ev.pga = D.SLOTS.map((slot, i) => {
         if (D.MAJORS[slot]) return { slot, kind: "major", key: slot, name: D.MAJORS[slot].name, course: majors[slot], purse: D.MAJORS[slot].purse, owgr: D.MAJORS[slot].owgr };
@@ -149,7 +153,9 @@
       });
       // High School Phenom: 2-3 PGA Tour sponsor invites a year (regular events) while off the PGA Tour
       const invites = st.path === "phenom" && st.tour !== "pga" ? shuffle(ev.pga.map((e, i) => (e.kind === "reg" ? i : -1)).filter((i) => i >= 0)).slice(0, 2 + (rnd() < 0.5 ? 1 : 0)) : [];
-      return { ev, pts: { pga: {}, kft: {}, mini: {}, college: {} }, results: [], winners: [], invites };
+      const season = { ev, pts: { pga: {}, kft: {}, mini: {}, college: {}, liv: {} }, results: [], winners: [], invites };
+      if (st.tour === "liv") ev.liv = this.livSchedule({ season });
+      return season;
     },
 
     // ================================================================== ratings
@@ -158,7 +164,11 @@
     owgrRank(id = "me") { return this.owgrList().findIndex((p) => p.id === id) + 1; },
     seasonList(tour) { const pts = this.st.season.pts[tour] || {}; return Object.values(this.st.world).filter((p) => p.tour === tour).map((p) => ({ ...p, sp: pts[p.id] || 0 })).sort((a, b) => b.sp - a.sp); },
     diffCfg() { return D.DIFFICULTY[this.st.diff] || D.DIFFICULTY.pro; },
-    courseDiff(e) { return (e.kind === "major" ? 1.9 : e.kind === "playoff" || e.kind === "flagship" ? 0.6 : 0) + (this.tourOf(e.tour) && this.tourOf(e.tour).tier < 2 ? -0.6 : 0); },
+    courseDiff(e) {
+      const C = COURSES[ci(e.course)] || {};
+      return (e.kind === "major" ? 2.3 : e.kind === "playoff" || e.kind === "flagship" ? 0.6 : 0) + (this.tourOf(e.tour) && this.tourOf(e.tour).tier < 2 ? -0.6 : 0)
+        + (C.lowScore ? -2.9 : 0);   // birdie-fests (Kapalua, Waialae, PGA West): winners around -25 to -35
+    },
     /** Expected round score vs par for a player. */
     mRound(p, e) {
       const isMe = p.id === "me";
@@ -181,12 +191,18 @@
     // ================================================================== week / events
     curEvent() {
       const st = this.st; if (st.week >= 14) return null;
-      const e = { ...st.season.ev[st.tour === "liv" ? "pga" : st.tour][st.week], tour: st.tour, week: st.week };
+      if (st.tour === "liv" && !st.season.ev.liv) st.season.ev.liv = this.livSchedule(st);
+      const e = { ...st.season.ev[st.tour][st.week], tour: st.tour, week: st.week };
       // a lower-tour player in the world top 50 (or exempt, e.g. NCAA champion) gets the major invite that week
       const pg = st.season.ev.pga[st.week];
-      if (st.tour !== "pga" && pg.kind === "major" && (this.owgrRank() <= 50 || this.exempt(pg.key))) return { ...pg, tour: "pga", week: st.week, invite: true };
+      if (st.tour !== "pga" && pg.kind === "major" && (this.owgrRank() <= 50 || this.exempt(pg.key) || (st.tour === "liv" && st.stats.majors > 0))) return { ...pg, tour: "pga", week: st.week, invite: true };
       if (st.tour !== "pga" && st.tour !== "college" && (st.season.invites || []).includes(st.week)) return { ...pg, tour: "pga", week: st.week, invite: true, sponsorInvite: true };
       return e;
+    },
+    livSchedule(st) {
+      const pg = st.season.ev.pga, pool = shuffle(POOL());
+      return pg.map((e, i) => (e.kind === "major" ? { ...e, livMajorWeek: true, kind: "liv", name: `LIV Golf ${pick(["Riyadh", "Adelaide", "Hong Kong", "Singapore", "Miami", "Mexico City", "Virginia", "Dallas", "Andalucía", "UK", "Chicago", "Indianapolis"])}`, course: pool[i % pool.length], purse: 25000000, owgr: 0, noCut: true }
+        : { slot: "liv", kind: "liv", name: i >= 12 ? "LIV Golf Team Championship" : `LIV Golf ${["Riyadh", "Adelaide", "Hong Kong", "Singapore", "Miami", "Mexico City", "Virginia", "Dallas", "Andalucía", "UK", "Chicago", "Indianapolis", "Michigan", "Korea"][i]}`, course: pool[i % pool.length], purse: i >= 12 ? 50000000 : 25000000, owgr: 0, noCut: true }));
     },
     exempt(key) { const x = this.st.exempt; return !!(x && x.year === this.st.year && x.keys.includes(key)); },
     /** College fields: similar-strength programs (powerhouses play the strongest fields). */
@@ -211,6 +227,7 @@
     fieldFor(e) {
       const W = this.st.world, all = Object.values(W);
       if (e.tour === "college") return this.collegeField(e);
+      if (e.tour === "liv") return this.livField();
       if (e.tour === "q") return e.qField;
       if (e.tour !== "pga") {
         const T = this.tourOf(e.tour);
@@ -246,7 +263,7 @@
       if (fee > st.money) { Golf.UI.toast(`Entry fee is ${money(fee)} — not enough money`, 2200); return false; }
       st.money -= fee;
       const wx = rnd(), weather = wx < 0.78 ? "clear" : wx < 0.88 ? "overcast" : wx < 0.97 ? "rain" : "holy";
-      const college = e.tour === "college", nr = college && e.kind !== "ncaa" ? 3 : 4;
+      const college = e.tour === "college", nr = (college && e.kind !== "ncaa") || e.tour === "liv" ? 3 : 4;
       const teams = {}; if (college) for (const id of field) { const s = st.world[id] && st.world[id].school; if (s) (teams[s] = teams[s] || []).push(id); }
       this.ev = { ...e, pars, par: pars.reduce((a, b) => a + b, 0), field, R: [], round: 1, nr, teams, keyUsed: [], cut: null, mc: [], weather,
         noCut: e.noCut || (college && e.kind !== "ncaa"), cutTop: e.noCut ? 999 : college ? 999 : e.tour === "pga" ? 50 : T ? T.cutTop : 999 };
@@ -331,12 +348,14 @@
       const hand = (ev.hand && ev.hand[ev.round]) || [];
       if (hand.length) {
         const dev = hand.reduce((a, i) => a + (S[i] - ev.pars[i]) - m / 18, 0);
-        m += dev * 0.35 * 18 / 14 * Math.min(1, hand.length / 4);
+        m += dev * (dev < 0 ? 1.2 : 0.35) * 18 / 14 * Math.min(1, hand.length / 4);   // a hot start can turn into a 64; a bad one rarely gets that much worse
         sd = 0.58;
       }
       const sim = this.simHoles(m, ev.pars, sd);
       const G = Golf.Game.state;
-      for (let k = 0; k < Math.min(18, upto); k++) if (S[k] == null) { S[k] = sim[k]; if (G.career && G.scores) G.scores[k] = sim[k]; }
+      let n = 0;
+      for (let k = 0; k < Math.min(18, upto); k++) if (S[k] == null) { S[k] = sim[k]; n++; if (G.career && G.scores) G.scores[k] = sim[k]; }
+      this.ballSimHoles(n);
     },
 
     /** Game hook: about to load hole i. */
@@ -536,17 +555,82 @@
       G.pressure = this.pressure(G.hi, true); Golf.Swing.pressure = G.pressure; this.hud(true);
     },
     /** Equipment + attribute effects on a shot (career only). */
+    /** Which shop slot a club belongs to (woods/hybrids individually, irons split long/short). */
+    gearCat(club) {
+      if (club.putter || club.type === "putter") return "putter";
+      if (club.id === "D") return "D";
+      if (club.type === "wood" || club.type === "hybrid") return D.GEAR.slots[club.id] ? club.id : club.type === "wood" ? "3W" : "3H";
+      if (club.type === "wedge") return "wedges";
+      return (club.loft || 30) <= 30 ? "longIrons" : "shortIrons";
+    },
+    slotFam(slot) { return D.GEAR.slots[slot][0]; },
+    modelCost(slot, m) { const S = D.GEAR.slots[slot]; return Math.round(m[2] * (S[0] === "irons" ? S[2] : 1)); },
+    levelCost(slot, lvl) { return Math.round(D.GEAR.levelCost[lvl] * D.GEAR.slots[slot][2] / 50) * 50; },
+    /** Summed effects of the model in this slot + its level + its fittings. */
+    gearFx(slot) {
+      const g = this.gear(), fam = this.slotFam(slot), fx = { speed: 0, disp: 0, spin: 0, forg: 0, putt: 0 }, add = (o, k = 1) => { for (const x in o) if (x in fx) fx[x] += o[x] * k; };
+      const mid = g.use[slot], m = D.GEAR.models[fam].find((x) => x[0] === mid) || D.GEAR.models[fam][0];
+      add(m[3]);
+      add(D.GEAR.levelFx, ((g.own[slot] || {})[mid] || 1) - 1);
+      for (const f of ((g.fit[slot] || {})[mid] || [])) { const F = D.GEAR.fittings.find((x) => x[0] === f); if (F) add(F[2]); }
+      return fx;
+    },
+    gear() {
+      const st = this.st, SL = Object.keys(D.GEAR.slots);
+      if (!st.gear) {   // very old saves: tiers -> levels
+        const e = st.equip || { owned: {} }, o = e.owned || {}, lv = (t) => 1 + (t || 0) * 2;
+        st.gear = { use: {}, own: {}, fit: {}, ball: e.ball || "distance", balls: o.ball || ["distance"], cons: {}, consActive: null };
+        for (const cat of ["driver", "woods", "hybrids", "irons", "wedges", "putter"]) { st.gear.use[cat] = "stk"; st.gear.own[cat] = { stk: lv(o[cat] != null ? o[cat] : (e[cat] || 0)) }; st.gear.fit[cat] = { stk: [] }; }
+      }
+      const g = st.gear;
+      if (!g.v2) {   // family categories -> per-club slots (keeps everything you'd bought)
+        const from = { D: "driver", "3W": "woods", "5W": "woods", "7W": "woods", "3H": "hybrids", "4H": "hybrids", "5H": "hybrids", longIrons: "irons", shortIrons: "irons", wedges: "wedges", putter: "putter" };
+        for (const s of SL) { const f = from[s]; g.use[s] = g.use[s] || g.use[f] || "stk"; g.own[s] = g.own[s] || JSON.parse(JSON.stringify(g.own[f] || { stk: 1 })); g.fit[s] = g.fit[s] || JSON.parse(JSON.stringify(g.fit[f] || { stk: [] })); }
+        g.stock = g.stock || {}; for (const b of g.balls || []) g.stock[b] = (g.stock[b] || 0) + 12;   // a dozen of each ball you owned
+        if (!Object.keys(g.stock).length) g.stock.distance = 12;
+        g.wear = g.wear || {}; g.v2 = true;
+      }
+      for (const s of SL) { g.use[s] = g.use[s] || "stk"; g.own[s] = g.own[s] || { stk: 1 }; g.fit[s] = g.fit[s] || { stk: [] }; }
+      return g;
+    },
+    /** The ball actually in play: your gamer ball if you have any left, else a scuffed generic one. */
+    ballInPlay() { const g = this.gear(); return (g.stock[g.ball] || 0) > 0 ? g.ball : null; },
+    /** A ball was hit (hand play): wear it, or lose it to water / OB. */
+    ballShot(sim, shot) {
+      const g = this.gear(), b = this.ballInPlay(); if (!b) return;
+      const lost = sim.result === "water" || sim.result === "oob";
+      g.wear[b] = (g.wear[b] || 0) + (shot && shot.putt ? 0.3 : 1);
+      if (lost || g.wear[b] >= D.GEAR.ballLife) { g.stock[b]--; g.wear[b] = 0; this.ballLow(b, lost); }
+    },
+    /** Simulated golf uses balls too (about 4 swings a hole, the odd one lost). */
+    ballSimHoles(n) {
+      const g = this.gear(), b = this.ballInPlay(); if (!b || !n) return;
+      g.wear[b] = (g.wear[b] || 0) + n * 3.5;
+      let lostN = 0; for (let k = 0; k < n; k++) if (rnd() < 0.025) lostN++;
+      while (g.wear[b] >= D.GEAR.ballLife) { g.wear[b] -= D.GEAR.ballLife; lostN++; }
+      if (lostN) { g.stock[b] = Math.max(0, g.stock[b] - lostN); this.ballLow(b); }
+    },
+    ballLow(b, lost) {
+      const g = this.gear(), n = g.stock[b] || 0, nm = (D.GEAR.balls.find((x) => x[0] === b) || [0, "ball"])[1];
+      if (lost && Golf.Game.state.career) Golf.UI.toast(`Ball lost — ${n} ${nm}${n === 1 ? "" : "s"} left`, 1800);
+      if (n === 0) { const alt = Object.keys(g.stock).find((k) => g.stock[k] > 0); if (alt) { g.ball = alt; const an = D.GEAR.balls.find((x) => x[0] === alt)[1]; this.news(`Out of ${nm}s`, `Switched to your ${an}s. Restock in the Pro Shop.`, "sponsor"); if (Golf.Game.state.career) Golf.UI.toast(`Out of ${nm}s — switching to ${an}s`, 2400); return; } }
+      if (n === 0) { this.news(`Out of ${nm}s`, "You're playing scuffed generic balls until you restock in the Pro Shop.", "sponsor"); if (Golf.Game.state.career) Golf.UI.toast(`Out of ${nm}s! Generic ball until you restock`, 2600); }
+    },
     mods(club) {
-      const st = this.st, a = st.attrs, e = st.equip, ball = D.EQUIP.balls[e.ball] || D.EQUIP.balls.distance;
-      const wood = club.type === "wood" || club.type === "hybrid", wedge = club.type === "wedge";
+      const st = this.st, a = st.attrs, g = this.gear(), cat = this.gearCat(club);
+      const fx = this.gearFx(cat);
+      const bip = this.ballInPlay(), ball = bip ? (D.GEAR.balls.find((b) => b[0] === bip) || D.GEAR.balls[0])[3] : D.GEAR.generic;
+      const cons = g.consActive ? (D.GEAR.consumables.find((x) => x[0] === g.consActive) || [0, 0, 0, {}])[3] : {};
+      const sum = (k) => (fx[k] || 0) + (cat === "putter" ? 0 : (ball[k] || 0) + (cons[k] || 0));
+      const fam = this.slotFam(cat), wood = fam === "driver" || fam === "woods" || fam === "hybrids", wedge = fam === "wedges";
       const P = Golf.Game.state.pressure || 0;
-      let disp = wood ? 1 - (a.acc - 75) * 0.012 - e.driver * 0.02 : wedge ? 1 - (a.sg - 75) * 0.011 - e.wedges * 0.04 : 1 - (a.app - 75) * 0.012 - e.irons * 0.07;
-      disp *= 1 + ball.disp;
+      const skill = wood ? 1 - (a.acc - 75) * 0.012 : wedge ? 1 - (a.sg - 75) * 0.011 : 1 - (a.app - 75) * 0.012;
       return {
-        speed: 1 + (wood ? (a.drive - 75) * 0.0022 + e.driver * 0.012 : (a.drive - 75) * 0.0009) + ball.speed,
-        disp: U.clamp(disp, 0.55, 1.5),
-        spin: 1 + (wedge ? e.wedges * 0.05 : 0) + ball.spin,
-        putt: U.clamp((1 - (a.putt - 75) * 0.012) * (1 - 0.08 * e.putter), 0.55, 1.5),
+        speed: 1 + (wood ? (a.drive - 75) * 0.0022 : (a.drive - 75) * 0.0009) + sum("speed"),
+        disp: U.clamp(skill * (1 + sum("disp")), 0.5, 1.5),
+        spin: 1 + sum("spin"),
+        forg: U.clamp(sum("forg"), -0.3, 0.45),
+        putt: U.clamp((1 - (a.putt - 75) * 0.012) * (1 + fx.putt), 0.5, 1.5),
         spinless: 0.4 * P,
         tempoWobble: 0.24 * P,
       };
@@ -564,8 +648,13 @@
         made.splice(made.indexOf(winner), 1); made.unshift(winner);
         ev.playoff = top.map((r) => r.id);
       }
-      const pay = this.payouts(made, ev.purse * (ev.tour === st.tour || ev.invite ? 1 : 1));
-      const res = { year: st.year, week: st.week, name: ev.name, course: ev.course, kind: ev.kind, tour: ev.tour, rows: [] };
+      const pay = ev.tour === "liv" ? made.map((r, i) => Math.round(ev.purse * (i === 0 ? 0.16 : Math.max(0.0048, 0.09 * Math.exp(-i / 7))))) : this.payouts(made, ev.purse);
+      const res = { year: st.year, week: st.week, name: ev.name, course: ev.course, kind: ev.kind, key: ev.key, tour: ev.tour, rows: [] };
+      // your week in numbers (for challenges / records)
+      const my = { birdies: 0, bogeyFree: 0, best: null, rounds: 0 };
+      for (const Rd of ev.R) { const S = Rd && Rd.me; if (!S || S.some((x) => x == null)) continue; my.rounds++; let bog = 0, tot = 0;
+        S.forEach((s, i) => { tot += s; if (s < ev.pars[i]) my.birdies++; if (s > ev.pars[i]) bog++; }); if (!bog) my.bogeyFree++; if (my.best == null || tot < my.best) my.best = tot; }
+      res.my = my;
       made.forEach((r, i) => {
         const pos = i === 0 ? 1 : (made[i - 1].tot === r.tot && i > 1 ? res.rows[i - 1].pos : i + 1);
         res.rows.push({ id: r.id, pos, tot: r.tot, money: pay[i] });
@@ -592,7 +681,8 @@
     applyResults(res, ev) {
       const st = this.st, W = st.world, n = res.rows.length;
       let spMul = ev.kind === "major" ? 1.5 : ev.kind === "playoff" ? 3 : ev.kind === "flagship" ? 1.4 : 1;
-      const ptsTour = ev.tour === "liv" ? null : ev.tour;
+      const ptsTour = ev.tour;
+      if (ptsTour && !st.season.pts[ptsTour]) st.season.pts[ptsTour] = {};
       if (ev.tour === "college") {   // PGA Tour U points: stronger fields and the NCAAs are worth more
         const avg = res.rows.reduce((a, r) => a + (W[r.id] ? (r.id === "me" ? this.ovr() : W[r.id].ovr) : 0), 0) / res.rows.length;
         spMul = U.clamp(0.5 + (avg - 62) / 14, 0.45, 1.3) * (ev.kind === "ncaa" ? 2.2 : ev.kind === "regional" ? 1.4 : ev.kind === "conf" ? 1.2 : 1);
@@ -631,7 +721,7 @@
     afterWeek(res, mine) {
       const st = this.st, W = st.world;
       // the other tours this week
-      for (const t of ["pga", "kft", "mini"].concat(st.tour === "college" ? ["college"] : [])) if (!res || res.tour !== t) {
+      for (const t of ["pga", "kft", "mini"].concat(st.tour === "college" ? ["college"] : [], st.tour === "liv" ? ["liv"] : [])) if (!res || res.tour !== t) {
         const e = { ...st.season.ev[t][st.week], tour: t };
         if (t === "college" && e.kind === "ncaamp") continue;
         this.simQuick(e);
@@ -639,7 +729,11 @@
       // world ranking decay
       for (const p of Object.values(W)) p.pts *= 0.975;
       let exp = this.expenses();
-      const inc = this.sponsorIncome(), won = mine ? mine.money : 0;
+      const livPay = this.livPay(), inc = this.sponsorIncome() + livPay.amount, won = mine ? mine.money : 0;
+      if (this.ballSponsor()) { const g = this.gear(); g.stock[g.ball] = Math.min(96, (g.stock[g.ball] || 0) + 24); }
+      const cut = Math.round(won * ((D.STAFF.caddie.tiers[st.staff.caddie] || [])[2] || 0));   // the caddie's percentage
+      exp += cut;
+      if (this.gear().consActive && mine) this.gear().consActive = null;   // consumable balls last one event
       let bal = st.money + inc + won - exp;
       const lines = [];
       // never below zero: staff you can't pay walk, and the family covers any travel shortfall
@@ -659,31 +753,52 @@
         S.events++; S.cutsPlayed += res.kind === "playoff" && res.name.startsWith("Tour") ? 0 : 1;
         S.earnings += mine.money;
         if (pos !== "MC") { S.cuts++; xp += 20 + Math.max(0, 60 - pos) * 0.9; if (pos <= 10) S.top10++; if (S.best == null || pos < S.best) S.best = pos; }
+        if (res.my && res.my.best != null && (S.lowRound == null || res.my.best < S.lowRound)) S.lowRound = res.my.best;
         if (pos === 1) {
           S.wins++; xp += 40;
-          if (res.kind === "major") S.majors++;
+          if (res.tour === "pga") S.pgaWins = (S.pgaWins || 0) + 1;
+          const prev = st.history[st.history.length - 1];
+          if (prev && prev.pos === 1 && prev.year === st.year && prev.week === st.week - 1) S.b2b = (S.b2b || 0) + 1;
+          if (res.kind === "major") {
+            S.majors++; S.majorSet = S.majorSet || {}; if (res.key) S.majorSet[res.key] = 1;
+            if (st.age < 22) S.youngMajor = 1;
+            const second = res.rows.find((r) => r.id !== "me" && r.pos !== "MC"); if (second) S.bestMajorMargin = Math.max(S.bestMajorMargin || 0, second.tot - mine.tot);
+          }
           st.trophies.push({ year: st.year, name: res.name, course: res.course, kind: res.kind, tour: res.tour, tot: mine.tot });
           this.news(`${st.name} wins the ${res.name}!`, `${st.name} closed it out at ${tp(mine.tot)} for ${res.kind === "major" ? "a first major title" : "the title"} and ${money(mine.money)}.${res.kind === "major" ? " A career-defining week." : ""}`, "win");
           this.press(`"I've worked my whole life for this. Thanks to my team, my family and everyone who believed in me."`);
         } else if (pos !== "MC" && pos <= 10) this.news(`${st.name} ${ord(pos)} at the ${res.name}`, `A ${tp(mine.tot)} week earns ${money(mine.money)} and ${Math.round(this.lastPts(res) || 0)} points.`, "result");
         else if (pos === "MC") this.news(`Missed cut for ${st.name}`, `${st.name} misses the weekend at the ${res.name}. "Back to work this week."`, "result");
-        st.history.push({ year: st.year, week: st.week, name: res.name, pos, tot: mine.tot, money: mine.money, kind: res.kind });
+        st.history.push({ year: st.year, week: st.week, name: res.name, pos, tot: mine.tot, money: mine.money, kind: res.kind, tour: res.tour });
+        S.bestTop10Season = Math.max(S.bestTop10Season || 0, st.history.filter((h) => h.year === st.year && h.kind !== "team" && h.pos !== "MC" && h.pos <= 10).length);
+        lines.push(...this.weeklyResult(res, mine));
         if (st.history.length > 300) st.history.shift();
         this.rivalryCheck(res);
         lines.push(`Finish: <b>${pos === "MC" ? "Missed cut" : ord(pos)}</b> · ${money(mine.money)}`);
       } else if (res) lines.push(`You weren't in the field for the ${res.name}.`);
       if (res && res.winner !== "me" && W[res.winner]) { const w = W[res.winner]; this.news(`${w.name} wins the ${res.name}`, `${w.name} finished at ${tp(res.rows[0].tot)}.${res.kind === "major" ? " Another major name on the list." : ""}`, "tour"); }
       this.storylines(res);
-      this.grow(xp);
+      this.grow(xp, st.drillBonus || 0); st.drillBonus = 0;
       if (st.tour === "college") this.nilOffers(mine); else this.sponsorOffers(mine);
-      lines.push(`${st.tour === "college" ? "NIL" : "Sponsors"} +${money(inc)} · Staff & travel -${money(exp)}`);
+      this.pressRelease(mine, res);
+      this.livCheck(mine);
+      lines.push(`${st.tour === "college" ? "NIL" : "Sponsors"} +${money(inc - livPay.amount)}${livPay.amount ? ` · LIV salary +${money(livPay.amount)} (performance x${livPay.f})` : ""} · Staff, training & travel -${money(exp)}${cut ? ` (incl. caddie's cut ${money(cut)})` : ""}`);
+      const rk = this.owgrRank(); if (rk === 1) st.stats.weeksNo1 = (st.stats.weeksNo1 || 0) + 1; st.stats.bestRank = Math.min(st.stats.bestRank || 9999, rk);
+      lines.push(...this.checkGoals());
+      st.weekly = null;
       st.week++;
       if (st.week >= 14) { this.save(); this.endSeason(lines); return; }
       this.save();
       this.showWeekSummary(res, mine, lines);
     },
     lastPts(res) { const pts = this.st.season.pts[res.tour] || {}; return pts.me; },
-    expenses() { const st = this.st; let s = 0; for (const k of ["coach", "caddie", "manager"]) s += (D.STAFF[k].tiers[st.staff[k]] || [0, 0])[1]; s += { mini: 800, kft: 2500, pga: 6000 }[st.tour] || 0; return s; },
+    expenses() {
+      const st = this.st; let s = 0;
+      for (const k of ["coach", "caddie", "manager"]) s += (D.STAFF[k].tiers[st.staff[k]] || [0, 0])[1];
+      s += (D.GEAR.intensity[st.intensity || "standard"] || [0, 0])[1];
+      s += { mini: 800, kft: 2500, pga: 6000, liv: 0 }[st.tour] || 0;   // LIV pays travel
+      return s;
+    },
     sponsorIncome() { const st = this.st; return st.tour === "college" ? (st.nil || []).reduce((a, s) => a + s.amount / 14, 0) : st.sponsors.reduce((a, s) => a + s.amount / 14, 0); },
     /** NIL (college only — no sponsorships until you graduate). */
     nilOffers(mine) {
@@ -723,12 +838,19 @@
     },
     collegeSchools() { const s = {}; for (const p of Object.values(this.st.world)) if (p.school && p.tour === "college") (s[p.school] = s[p.school] || []).push(p.id); return s; },
 
-    grow(xp) {
+    trainMul(k) {   // training aids + weekly intensity
+      const st = this.st, aids = st.aids || [];
+      let m = 1;
+      for (const id of aids) { const A = D.GEAR.aids.find((x) => x[0] === id); if (A) m += (A[3][k] || 0) + (A[3].all || 0); }
+      return m;
+    },
+    grow(xp, focusBonus = 0) {
       const st = this.st, a = st.attrs, mul = st.growth * (1 + 0.35 * st.staff.coach);
+      const I = D.GEAR.intensity[st.intensity || "standard"] || D.GEAR.intensity.standard;
       xp *= mul;
       const keys = ["drive", "acc", "app", "sg", "putt", "comp"];
       for (const k of keys) {
-        const share = k === st.focus ? 0.5 : 0.1;
+        const share = (k === st.focus ? 0.5 * I[2] + focusBonus : 0.1) * this.trainMul(k);
         const gain = (share * xp * 2) / (10 + Math.max(0, a[k] - 60) * 1.2) / 10;
         const cap = k === "comp" ? 99 : st.potential;
         a[k] = Math.min(cap, +(a[k] + gain * (a[k] > cap - 4 ? 0.4 : 1)).toFixed(2));
@@ -740,16 +862,24 @@
     news(title, body, type = "tour") { this.st.news.unshift({ y: this.st.year, w: this.st.week, title, body, type }); if (this.st.news.length > 80) this.st.news.length = 80; },
     press(quote) { this.news(`Press release: Team ${this.st.name}`, quote, "press"); },
     rivalryCheck(res) {
-      const st = this.st, mine = res.rows.find((r) => r.id === "me"); if (!mine || mine.pos === "MC" || mine.pos > 20) return;
+      const st = this.st, mine = res.rows.find((r) => r.id === "me"); if (!mine) return;
+      const P = (r) => (r.pos === "MC" ? 999 : r.pos);
+      for (const [id, R] of Object.entries(st.rivals)) {
+        if (!R.on) continue; const r = res.rows.find((x) => x.id === id); if (!r || !st.world[id]) continue;
+        if (P(r) < P(mine)) R.l++; else if (P(r) > P(mine)) R.w++;
+        if ((P(r) <= 10 || P(mine) <= 10) && rnd() < 0.6) this.news(`${P(r) < P(mine) ? st.world[id].name + " edges " + st.name : st.name + " beats " + st.world[id].name}`, `Rivalry head-to-head now ${R.w}-${R.l} (${st.name} first).`, "rival");
+      }
+      if (mine.pos === "MC" || mine.pos > 20) return;
       for (const r of res.rows) {
         if (r.id === "me" || r.pos === "MC" || !st.world[r.id] || !st.world[r.id].real) continue;
         if (Math.abs(r.pos - mine.pos) <= 3) {
           const R = st.rivals[r.id] = st.rivals[r.id] || { heat: 0, w: 0, l: 0, on: false };
-          R.heat++; if (r.pos < mine.pos) R.l++; else if (r.pos > mine.pos) R.w++;
-          if (!R.on && R.heat >= 2 && Object.values(st.rivals).filter((x) => x.on).length < 3) {
-            R.on = true;
-            this.news(`A rivalry is born: ${st.name} vs ${st.world[r.id].name}`, `They've traded blows near the top of leaderboards. Head-to-head: ${R.w}-${R.l}.`, "rival");
-          } else if (R.on) this.news(`${r.pos < mine.pos ? st.world[r.id].name + " edges" : st.name + " beats"} ${r.pos < mine.pos ? st.name : st.world[r.id].name} again`, `Rivalry head-to-head now ${R.w}-${R.l} (${st.name} first).`, "rival");
+          if (R.on) continue;
+          R.heat++;
+          if (R.heat >= 2 && Object.values(st.rivals).filter((x) => x.on).length < 4) {
+            R.on = true; R.w = r.pos > mine.pos ? 1 : 0; R.l = r.pos < mine.pos ? 1 : 0;
+            this.news(`A rivalry is born: ${st.name} vs ${st.world[r.id].name}`, `They've traded blows near the top of leaderboards.`, "rival");
+          }
         }
       }
     },
@@ -779,14 +909,142 @@
       }
     },
 
+    /** Occasional press releases and storylines between events. */
+    pressRelease(mine, res) {
+      const st = this.st, n = st.name.split(" ").slice(-1)[0];
+      if (rnd() > 0.28) return;
+      const form = st.history.slice(-3).filter((h) => h.pos !== "MC" && h.pos <= 10).length;
+      const gear = this.gear(), irons = (D.GEAR.models.irons.find((m) => m[0] === gear.use.irons) || [])[1];
+      const opts = [
+        [`${st.name} at the pre-tournament presser`, form >= 2 ? `"I'm swinging it as well as I ever have. The confidence is there." ${n} has ${form} top-10s in the last three starts.` : `"It's a long season. I'm just trying to stay patient and trust the work."`],
+        [`Inside the bag: ${st.name}`, `${n} is gaming ${irons ? irons.toLowerCase() : "a new set of irons"} this week${gear.ball ? ` and a ${(D.GEAR.balls.find((b) => b[0] === gear.ball) || [0, "new ball"])[1].toLowerCase()}` : ""}.`],
+        [`${st.name} hosts junior clinic`, `${n} spent Tuesday with local juniors before the event. "Somebody did this for me once."`],
+        [`${st.name} on the practice range`, `Spotted working on ${({ drive: "speed training", acc: "start lines off the tee", app: "iron distance control", sg: "wedge trajectories", putt: "start-line drills on the putting green", comp: "pre-shot routine" })[st.focus]} with ${st.staff.coach ? "the coach" : "nobody but a bucket of balls"}.`],
+        [`Charity pledge from ${st.name}`, `${n} will donate $1,000 per birdie this week to a children's hospital.`],
+      ];
+      const riv = Object.entries(st.rivals).filter(([, r]) => r.on);
+      if (riv.length) { const [id, r] = pick(riv); opts.push([`${st.name} on ${st.world[id].name}`, `"We push each other. ${r.w >= r.l ? "I like where the head-to-head is." : "I owe him one."}" (${r.w}-${r.l})`]); }
+      const [t, b] = pick(opts);
+      this.news(t, b, "press");
+    },
+    /** LIV Golf recruiting: big signing bonus to leave the PGA Tour. */
+    livCheck(mine) {
+      const st = this.st;
+      if (st.tour !== "pga" || st.livOffer || st.liv || rnd() > 0.05) return;
+      const rk = this.owgrRank();
+      if (rk > 60 && st.stats.wins < 1) return;
+      const bonus = Math.round(U.clamp(160e6 * Math.exp(-rk / 14), 8e6, 220e6) * (1 + 0.5 * st.stats.majors) / 1e6) * 1e6;
+      const team = pick(["Crushers GC", "Legion XIII", "Smash GC", "Fireballs GC", "Torque GC", "Stinger GC", "Majesticks GC", "RangeGoats GC", "4Aces GC", "HyFlyers GC", "Cleeks GC", "Ripper GC", "Southern Guards GC"]);
+      st.livOffer = { bonus, team, years: 3, wk: st.week, year: st.year };
+      this.news(`LIV Golf comes calling for ${st.name}`, `Reports: ${team} have offered a ${money(bonus)} signing bonus on a 3-year deal. 54-hole, no-cut events with $25M purses — but no PGA Tour membership. (This week tab)`, "sponsor");
+    },
+    acceptLiv() {
+      const st = this.st, o = st.livOffer;
+      st.liv = { team: o.team, years: o.years, bonus: o.bonus, salary: Math.round(U.clamp(o.bonus * 0.12, 2e6, 30e6) / 1e5) * 1e5 };
+      st.money += o.bonus; st.stats.earnings += 0;
+      st.tour = "liv"; st.world.me.tour = "liv"; st.livOffer = null;
+      this.news(`${st.name} joins LIV Golf`, `Signs with ${o.team} for a reported ${money(o.bonus)}. "It was the right decision for my family."`, "press");
+      this.save(); this.showHub();
+    },
+    declineLiv() {
+      const st = this.st; st.livOffer = { ...st.livOffer, declined: true };
+      this.news(`${st.name} turns down LIV`, `"I want to compete against the best, every week, on the PGA Tour."`, "press");
+      this.save(); this.showHub();
+    },
+    /** LIV events: 54 players, 54 holes, no cut. Fills the field with generated players if needed. */
+    livField() {
+      const W = this.st.world;
+      let ids = Object.values(W).filter((p) => p.tour === "liv" && !p.me).map((p) => p.id);
+      for (let k = 0; ids.length < 53; k++) {
+        const id = `gliv${k}`;
+        if (!W[id]) W[id] = { id, name: `${pick(D.FIRST)} ${pick(D.LAST)}`, team: pick(["US", "EU", "INT"]), tour: "liv", ovr: Math.round(72 + rnd() * 8), form: 0, pts: 20, wins: 0, majors: 0 };
+        if (!ids.includes(id)) ids.push(id);
+      }
+      return ids.slice(0, 53).concat(this.st.tour === "liv" ? ["me"] : []);
+    },
+
+    /** LIV weekly pay: guaranteed salary scaled by recent form (last 4 LIV events). */
+    livPay() {
+      const st = this.st; if (st.tour !== "liv" || !st.liv) return { amount: 0, f: 1 };
+      const h = st.history.filter((x) => x.kind === "liv").slice(-4), avg = h.length ? h.reduce((a, x) => a + (x.pos === "MC" ? 54 : x.pos), 0) / h.length : 25;
+      const f = avg <= 5 ? 1.5 : avg <= 10 ? 1.3 : avg <= 20 ? 1.1 : avg <= 35 ? 0.9 : 0.7;
+      return { amount: Math.round((st.liv.salary || 0) / 14 * f), f };
+    },
+    // ---- goals / stat chasing
+    goalVal(key) {
+      const st = this.st, S = st.stats;
+      return { proWins: S.wins, pgaWins: S.pgaWins || 0, majors: S.majors, slam: Object.keys(S.majorSet || {}).length, bestRank1: S.bestRank === 1 ? 1 : 0, weeksNo1: S.weeksNo1 || 0,
+        earnM: S.earnings / 1e6, fedex: S.fedex || 0, top10Season: S.bestTop10Season || 0, lowRound62: S.lowRound != null && S.lowRound <= 62 ? 1 : 0, lowRound59: S.lowRound != null && S.lowRound <= 59 ? 1 : 0,
+        aces: S.holeIn1, b2b: S.b2b || 0, cups: S.cups, youngMajor: S.youngMajor || 0, hof: st.hof ? 1 : 0, lowRound: S.lowRound, bestMajorMargin: S.bestMajorMargin || 0 }[key];
+    },
+    checkGoals() {
+      const st = this.st, out = []; st.goalsDone = st.goalsDone || {};
+      for (const [id, name, desc, key, target, reward] of D.GOALS) {
+        if (st.goalsDone[id] || (this.goalVal(key) || 0) < target) continue;
+        st.goalsDone[id] = st.year; st.money += reward;
+        this.news(`Milestone: ${name}`, `${desc}. Sponsors pay a ${money(reward)} bonus.`, "award");
+        out.push(`🏅 Goal complete: <b>${name}</b> (+${money(reward)})`);
+      }
+      return out;
+    },
+    // ---- weekly challenges
+    weeklyList() {
+      const st = this.st, key = st.year * 100 + st.week;
+      if (!st.weekly || st.weekly.key !== key) {
+        const hasRival = Object.values(st.rivals).some((r) => r.on), pool = D.WEEKLY.filter(([id]) => id !== "beatRival" || hasRival);
+        st.weekly = { key, ids: shuffle(pool).slice(0, 3).map((x) => x[0]) };
+      }
+      return st.weekly.ids.map((id) => D.WEEKLY.find((x) => x[0] === id));
+    },
+    weeklyReward(mult) { const base = { mini: 1500, kft: 6000, pga: 30000, liv: 30000, college: 0, q: 0 }[this.st.tour] || 0; return Math.round(base * mult / 100) * 100; },
+    weeklyResult(res, mine) {
+      const st = this.st; if (!st.weekly || st.weekly.key !== st.year * 100 + st.week) return [];
+      const my = res.my || {}, pos = mine.pos === "MC" ? 999 : mine.pos, out = [];
+      const ok = {
+        top10: pos <= 10, top25: pos <= 25, cut: pos < 999, win: pos === 1, birdies18: (my.birdies || 0) >= 18, round66: my.best != null && my.best <= 66,
+        noBogeyRound: (my.bogeyFree || 0) > 0, under4: mine.tot <= -4,
+        beatRival: Object.entries(st.rivals).some(([id, r]) => r.on && (() => { const x = res.rows.find((y) => y.id === id); return x && (x.pos === "MC" ? 999 : x.pos) > pos; })()),
+      };
+      for (const [id, txt, mult] of this.weeklyList()) {
+        if (!ok[id]) { out.push(`✗ Challenge missed: ${txt}`); continue; }
+        const r = this.weeklyReward(mult); st.money += r; st.drillBonus = (st.drillBonus || 0) + 0.08 * mult;
+        st.stats.challenges = (st.stats.challenges || 0) + 1;
+        out.push(`✓ Challenge: ${txt}${r ? ` (+${money(r)})` : ""} · extra focus growth`);
+      }
+      return out;
+    },
+    /** A rival from day one — a prospect your age who climbs the same ladder. */
+    makeNemesis() {
+      const st = this.st, W = st.world, id = "gnemesis";
+      const nm = `${pick(D.FIRST)} ${pick(D.LAST)}`;
+      W[id] = { id, name: nm, team: pick(["US", "EU", "INT"]), tour: st.tour, ovr: Math.round(this.ovr() + 1 + rnd() * 2), form: 0, pts: 0, wins: 0, majors: 0, nemesis: true, school: st.college ? pick(D.COLLEGES.filter((x) => x[0] !== st.college.school))[0] : null };
+      st.rivals[id] = { heat: 9, w: 0, l: 0, on: true, nemesis: true };
+      this.news(`Rival: ${nm}`, `${nm} came up through the same junior circuit — and has been one step ahead of ${st.name} ever since. Expect to see a lot of each other.`, "rival");
+    },
+    nemesisSeason() {
+      const st = this.st, n = st.world.gnemesis; if (!n) return;
+      n.ovr = Math.min(96, n.ovr + (st.age < 27 ? 1 + Math.round(rnd() * 2) : Math.round(gauss())));
+      if (n.tour !== "pga" && n.tour !== "liv" && (st.tour === "pga" || this.tourOf(st.tour).tier > this.tourOf(n.tour === "college" ? "mini" : n.tour).tier || n.tour === "college")) n.tour = st.tour === "college" ? "mini" : st.tour;
+    },
+
     // ================================================================== season end
     endSeason(lines) {
       const st = this.st, W = st.world, out = [];
       const tour = st.tour, list = this.seasonList(tour), pos = list.findIndex((p) => p.id === "me") + 1;
       out.push(`${tour === "college" ? "PGA Tour University ranking" : this.tourName(tour) + " season points"}: <b>${ord(pos)}</b>`);
       if (tour === "college") return this.graduate(lines, out, pos);
+      if (st.liv) {   // LIV salary moves with performance
+        const L = this.seasonList("liv"), lp = L.findIndex((p) => p.me) + 1, f = lp <= 3 ? 1.35 : lp <= 10 ? 1.15 : lp <= 25 ? 1 : lp <= 40 ? 0.85 : 0.7;
+        const old = st.liv.salary || 0; st.liv.salary = Math.round(old * f / 1e5) * 1e5; st.liv.rank = lp;
+        out.push(`LIV season: ${ord(lp)} — salary ${f >= 1 ? "up" : "down"} to ${money(st.liv.salary)}/yr`);
+        this.news(`LIV ${f >= 1 ? "raises" : "cuts"} ${st.name}'s salary`, `${ord(lp)} in the individual standings: ${money(old)} → ${money(st.liv.salary)} a year.`, "sponsor");
+      }
+      if (st.liv) { st.liv.years--; out.push(`LIV Golf with ${st.liv.team}: ${st.liv.years > 0 ? st.liv.years + " season(s) left on the deal" : "contract up — you can return to the PGA Tour or re-sign"}`); }
+      if (st.livOffer && st.livOffer.year < st.year) st.livOffer = null;
       // awards
       const pga = this.seasonList("pga"), poy = pga[0];
+      if (poy.id === "me") st.stats.fedex = (st.stats.fedex || 0) + 1;
+      this.nemesisSeason();
       st.awards.push({ year: st.year, name: "PGA Tour Player of the Year", who: poy.id, whoName: poy.name });
       if (poy.id === "me") this.news(`${st.name} named Player of the Year`, `A season to remember.`, "award");
       if (tour === "pga" && st.pgaSeasons === 0 && pos <= 60) { st.awards.push({ year: st.year, name: "Rookie of the Year", who: "me", whoName: st.name }); this.news(`${st.name} is Rookie of the Year`, `${ord(pos)} on the season list in a debut year.`, "award"); out.push("🏅 Rookie of the Year"); }
@@ -823,7 +1081,7 @@
       else if (pos <= 20) { st.qFinalExempt = true; out.push("🎓 Top 20 in PGA Tour University — exempt into Q-School Final Stage."); }
       else out.push("🎓 Graduated. Turning pro without status — Mini Tour, with Q-School as the way up.");
       if (st.exempt && st.exempt.year === st.year + 1) out.push("⛳ NCAA champion: invited to next year's Masters and U.S. Open.");
-      st.tour = to; W.me.tour = to;
+      st.tour = to; W.me.tour = to; this.nemesisSeason();
       this.news(`${st.name} turns pro`, `${C.school} graduate starts out on the ${this.tourName(to)}. Sponsorships are now open.`, "press");
       st.seasonSummary = { year: st.year, lines: lines.concat(out) };
       this.postSeason();
@@ -831,13 +1089,21 @@
     /** Q-School for anyone without a PGA Tour card, then the cups, then next season. */
     postSeason() {
       const st = this.st;
-      if (st.tour !== "pga" && !st.qDone) {
+      if (st.liv && st.liv.years <= 0 && !st.livDecided) { this.save(); return this.showLivRenew(); }
+      if (st.tour !== "pga" && st.tour !== "liv" && !st.qDone) {
         st.qPending = { stage: st.tour === "kft" || st.qFinalExempt ? "final" : "second" };
         this.save(); this.showQOffer(); return;
       }
       const cup = this.cupThisYear();
       this.save();
       if (cup) this.showCupIntro(cup); else this.startNextSeason();
+    },
+    showLivRenew() {
+      const st = this.st, lp = st.liv.rank || 30, re = Math.round(st.liv.bonus * (lp <= 5 ? 0.7 : lp <= 15 ? 0.45 : lp <= 30 ? 0.3 : 0.15) / 1e6) * 1e6;
+      Golf.UI.modal(`<h2>LIV contract is up</h2><p>${esc(st.liv.team)} want you back: ${money(re)} to re-sign for 2 more seasons. Or return to the PGA Tour (Returning Member Program).</p>
+        <div class="homeBtns"><button class="hbtn" id="lvRe"><b>Re-sign</b><small>${money(re)}</small></button><button class="hbtn" id="lvBack"><b>Return to the PGA Tour</b><small>Full status next season</small></button></div>`, true);
+      $("lvRe").onclick = () => { st.liv.years = 2; st.liv.bonus = re; st.money += re; st.livDecided = true; this.postSeason(); };
+      $("lvBack").onclick = () => { st.liv = null; st.tour = "pga"; st.world.me.tour = "pga"; st.livDecided = true; this.news(`${st.name} returns to the PGA Tour`, "Back with full status.", "press"); this.postSeason(); };
     },
     startQ(stage) {
       const st = this.st, Q = D.QSCHOOL[stage], W = st.world;
@@ -882,7 +1148,7 @@
     },
     startNextSeason() {
       const st = this.st;
-      st.year++; st.week = 0; st.age++; st.seasonNo++; st.qDone = false; st.qPending = null; st.qFinalExempt = false;
+      st.year++; st.week = 0; st.age++; st.seasonNo++; st.qDone = false; st.qPending = null; st.qFinalExempt = false; st.livDecided = false;
       st.season = this.newSeason(st);
       st.knowledge = {};
       this.news(`${st.year} season preview`, `${st.name} starts the year ${ord(this.owgrRank())} in the world, on the ${this.tourName(st.tour)}.`, "tour");
@@ -962,7 +1228,7 @@
       m.status += us < them ? 1 : us > them ? -1 : 0; m.played = i + 1;
       this.hud(true);
       Golf.UI.toast(`${us < them ? "Hole won" : us > them ? "Hole lost" : "Halved"} (${us} vs ${them}) · ${this.matchTxt(m)}`, 2400);
-      if (this.matchDecided()) { setTimeout(() => this.matchDone(), 1500); return true; }
+      if (this.matchDecided()) { if (!G.career.matchOver) { G.career.matchOver = true; setTimeout(() => this.matchDone(), 1500); } return true; }
       return false;
     },
     matchTxt(m) { const left = 18 - m.played; return m.status === 0 ? `All square thru ${m.played}` : `${Math.abs(m.status)} ${m.status > 0 ? "UP" : "DOWN"} thru ${m.played}${Math.abs(m.status) > left ? " — match over" : left && Math.abs(m.status) === left ? " (dormie)" : ""}`; },
@@ -976,6 +1242,7 @@
       this.matchDone();
     },
     matchDone() {
+      if (!Golf.Game.state.career) return;
       const m = Golf.Game.state.career.match;
       if (m.ncaa) { const r = this.matchResult(m.status, m.played); this.leaveGame(); this.ncaaRound(r); return; }
       const cup = this.st.cup, S = cup.sessions[cup.si];
@@ -1070,6 +1337,107 @@
         <div class="homeBtns"><button class="hbtn" id="poPlay"><b>Play the playoff</b><small>Hole 18, sudden death</small></button><button class="hbtn" id="poSim"><b>Sim it</b><small></small></button></div>`, true);
       $("poPlay").onclick = () => this.launch([17], { kind: "playoff", course: ev.course, weather: ev.weather });
       $("poSim").onclick = () => { ev.playoffWinner = [...ev.po.alive, "me"].sort((x, y) => this.mRound(W[x], ev) + gauss() - this.mRound(W[y], ev) - gauss())[0]; this.finishEvent(); };
+    },
+
+    // ================================================================== ARCADE RANGE CHALLENGE (quick practice / training drill)
+    arcade(mode) {
+      const st = this.st, e = this.curEvent(), W = st.world;
+      const pros = shuffle(Object.values(W).filter((p) => p.real)).slice(0, 3).map((p) => ({ name: p.name, ovr: p.ovr, score: 0 }));
+      Golf.UI.modal(`<div class="crKind">${mode === "drill" ? "TRAINING DRILL" : "QUICK PRACTICE"} · RANGE CHALLENGE</div><h2>Closest to the pin</h2>
+        <div class="arcWrap"><canvas id="arc" width="640" height="380"></canvas><div class="arcSide"><div class="lbl">PRACTICE GROUP</div><div id="arcLb"></div><div class="msub" id="arcHelp">Click / Space: start the power bar · click again to set power · click a third time to set accuracy (stop in the middle)</div></div></div>
+        <div class="btns"><button class="btn alt" id="arcQuit">Quit</button></div>`, true);
+      const cv = $("arc"), g = cv.getContext("2d"), Wd = cv.width, Ht = cv.height;
+      const S = { shot: 0, n: 6, phase: "idle", t: 0, power: 0, acc: 0, total: 0, msg: "", msgT: 0, fly: null, marks: [] };
+      const newTarget = () => { S.dist = Math.round(70 + rnd() * 140); S.lat = Math.round((rnd() - 0.5) * 30); S.wind = Math.round((rnd() - 0.5) * 30); };
+      newTarget();
+      const Y = (yd) => Ht - 34 - yd * 1.45, X = (yd) => Wd / 2 + yd * 1.45;
+      const lb = () => { $("arcLb").innerHTML = [{ name: st.name, score: S.total, me: 1 }, ...pros].sort((a, b) => b.score - a.score).map((p, i) => `<div class="arcRow ${p.me ? "me" : ""}"><span>${i + 1}</span><b>${esc(p.name)}</b><i>${p.score}</i></div>`).join(""); };
+      lb();
+      const shoot = () => {
+        const carry = S.power * 240, err = (S.acc - 0.5) * 2;
+        const lat = err * (12 + carry * 0.08) + S.wind * 0.45 * carry / 150 + gauss() * 1.2;
+        const dl = (Math.abs(err) > 0.75 ? -10 : 0) + gauss() * 2;
+        S.fly = { t: 0, x: lat, y: carry + dl };
+        S.phase = "fly";
+      };
+      const click = () => {
+        if (S.phase === "idle") { S.phase = "power"; S.t = 0; }
+        else if (S.phase === "power") { S.phase = "acc"; S.t = 0; }
+        else if (S.phase === "acc") shoot();
+      };
+      const land = () => {
+        const d = Math.hypot(S.fly.x - S.lat, S.fly.y - S.dist), pts = d < 1.5 ? 150 : Math.max(0, Math.round(100 - d * 5));
+        S.total += pts; S.marks.push({ x: S.fly.x, y: S.fly.y });
+        S.msg = d < 1.5 ? "JACKPOT!" : d < 4 ? "PIN SEEKER!" : d < 8 ? "NICE SHOT" : d < 15 ? "ON THE GREEN" : "MISS";
+        S.msg += ` +${pts}  (${(d * 3).toFixed(0)} ft)`; S.msgT = 1.6;
+        pros.forEach((p) => { const pd = Math.abs(gauss() * (16 - (p.ovr - 70) * 0.35)); p.score += pd < 1.5 ? 150 : Math.max(0, Math.round(100 - pd * 5)); });
+        lb(); S.shot++; S.phase = S.shot >= S.n ? "done" : "wait"; S.waitT = 1.4;
+      };
+      let last = performance.now(), raf;
+      const draw = (now) => {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        // range
+        g.fillStyle = "#3f8a35"; g.fillRect(0, 0, Wd, Ht);
+        for (let k = 0; k < 12; k++) { g.fillStyle = k % 2 ? "#469a3b" : "#3f8a35"; g.fillRect(0, Ht - 34 - k * 30, Wd, 30); }
+        g.fillStyle = "rgba(255,255,255,.35)"; g.font = "11px system-ui"; for (let yd = 50; yd <= 250; yd += 50) { g.fillRect(0, Y(yd), 14, 1); g.fillText(yd + "", 18, Y(yd) + 4); }
+        // target green + rings
+        const tx = X(S.lat), ty = Y(S.dist);
+        g.fillStyle = "#79c95a"; g.beginPath(); g.ellipse(tx, ty, 24 * 1.45 / 1.2, 18 * 1.45 / 1.2, 0, 0, 7); g.fill();
+        for (const [r, col] of [[15, "rgba(255,255,255,.25)"], [8, "rgba(255,230,120,.45)"], [3, "rgba(255,120,80,.7)"]]) { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); g.arc(tx, ty, r * 1.45, 0, 7); g.stroke(); }
+        g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx, ty - 26); g.stroke(); g.fillStyle = "#e53935"; g.fillRect(tx, ty - 26, 12, 8);
+        for (const m of S.marks) { g.fillStyle = "rgba(255,255,255,.5)"; g.beginPath(); g.arc(X(m.x), Y(m.y), 3, 0, 7); g.fill(); }
+        // golfers on the range
+        for (let k = -2; k <= 2; k++) { const gx = Wd / 2 + k * 70; g.fillStyle = k ? "#c9d4cd" : "#ffd54a"; g.beginPath(); g.arc(gx, Ht - 18, 6, 0, 7); g.fill(); g.fillStyle = k ? "#6b7a72" : "#f0a020"; g.fillRect(gx - 5, Ht - 12, 10, 10); }
+        // wind
+        g.fillStyle = "#fff"; g.font = "bold 13px system-ui"; g.fillText(`Wind ${Math.abs(S.wind)} mph ${S.wind < 0 ? "◀" : S.wind > 0 ? "▶" : ""}`, Wd - 150, 22);
+        g.fillText(`Shot ${Math.min(S.shot + 1, S.n)}/${S.n} · ${S.dist} yds · Score ${S.total}`, 14, 22);
+        // meters
+        if (S.phase === "power" || S.phase === "acc") {
+          S.t += dt;
+          if (S.phase === "power") S.power = Math.abs(((S.t * 0.75) % 2) - 1) * 0 + (1 - Math.abs(1 - ((S.t * 0.75) % 2)));
+          else S.acc = 1 - Math.abs(1 - ((S.t * 1.6) % 2));
+        }
+        const bx = 120, by = Ht - 64, bw = 400;
+        g.fillStyle = "rgba(0,0,0,.55)"; g.fillRect(bx - 6, by - 8, bw + 12, 38);
+        g.fillStyle = "#2e9b57"; g.fillRect(bx, by, bw * S.power, 10);
+        g.fillStyle = "#fff"; g.fillRect(bx + bw * (S.dist / 240) - 1, by - 3, 2, 16);
+        g.font = "10px system-ui"; g.fillText(`POWER ${Math.round(S.power * 240)} yds`, bx, by - 1 + 26);
+        g.fillStyle = "#555"; g.fillRect(bx, by + 14, bw, 6); g.fillStyle = "#d32f2f"; g.fillRect(bx + bw * 0.46, by + 14, bw * 0.08, 6);
+        if (S.phase === "acc" || S.phase === "fly") { g.fillStyle = "#4fc3f7"; g.fillRect(bx + bw * S.acc - 2, by + 11, 4, 12); }
+        // ball flight
+        if (S.phase === "fly") {
+          S.fly.t += dt / 1.1; const k = Math.min(1, S.fly.t), x = X(S.fly.x * k), y = Y(S.fly.y * k), h = Math.sin(k * Math.PI) * 60;
+          g.fillStyle = "rgba(0,0,0,.3)"; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill();
+          g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y - h, 4 + h / 40, 0, 7); g.fill();
+          if (k >= 1) land();
+        } else if (S.phase === "wait") { S.waitT -= dt; if (S.waitT <= 0) { newTarget(); S.phase = "idle"; S.power = 0; S.acc = 0; } }
+        if (S.msgT > 0) { S.msgT -= dt; g.font = "900 28px system-ui"; g.textAlign = "center"; g.fillStyle = "#ffd54a"; g.fillText(S.msg, Wd / 2, Ht / 2 - 40); g.textAlign = "left"; }
+        if (S.phase === "done") return finish();
+        raf = requestAnimationFrame(draw);
+      };
+      raf = requestAnimationFrame(draw);
+      const key = (ev) => { if (ev.code === "Space") { ev.preventDefault(); click(); } };
+      cv.onclick = click; window.addEventListener("keydown", key);
+      const close = () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", key); };
+      $("arcQuit").onclick = () => { close(); this.showHub(mode === "drill" ? "train" : "home"); };
+      const finish = () => {
+        close();
+        const frac = U.clamp(S.total / (S.n * 100), 0, 1.3), rank = [S.total, ...pros.map((p) => p.score)].sort((a, b) => b - a).indexOf(S.total) + 1;
+        let reward;
+        if (mode === "practice" && e) {
+          const know = (st.aids || []).includes("sim") ? 0.15 : 0;
+          const k = U.clamp(0.25 + 0.6 * frac + know, 0.25, 0.85 + know);
+          st.knowledge[e.course] = Math.max(st.knowledge[e.course] || 0, k);
+          reward = `Course knowledge for ${esc(e.name)}: ${Math.round(st.knowledge[e.course] * 100)}%`;
+        } else {
+          st.drillBonus = +(0.1 + 0.5 * Math.min(1, frac)).toFixed(2); st.drillWeek = st.week + st.year * 100;
+          reward = `Focus growth this week: +${Math.round(st.drillBonus * 200)}%`;
+        }
+        if (rank === 1) this.news(`${st.name} wins the range challenge`, `Beat ${pros.map((p) => p.name).join(", ")} in a closest-to-the-pin game on the range.`, "press");
+        this.save();
+        Golf.UI.modal(`<h2>Range challenge: ${ord(rank)} of 4</h2><p>Score <b>${S.total}</b></p><p>${reward}</p><div class="btns"><button class="btn" id="crOk">Continue</button></div>`, true);
+        $("crOk").onclick = () => this.showHub(mode === "drill" ? "train" : "home");
+      };
     },
 
     // ================================================================== practice rounds
@@ -1178,7 +1546,7 @@
       const UI = Golf.UI, st = this.st; this.tab = tab;
       const e = this.curEvent();
       const col = st.tour === "college";
-      const tabs = [["home", "This week"], ["sched", "Schedule"], ["stand", col ? "PGA Tour U" : "Standings"], ["owgr", "World Ranking"], ["gear", "Gear & Staff"], ["spons", col ? "NIL" : "Sponsors"], ["news", "News"], ["stats", "Career Stats"], ["troph", "Trophy Room"]];
+      const tabs = [["home", "This week"], ["sched", "Schedule"], ["stand", col ? "PGA Tour U" : "Standings"], ["owgr", "World Ranking"], ["gear", "Pro Shop & Staff"], ["train", "Training"], ["spons", col ? "NIL" : "Sponsors"], ["goals", "Goals & Rivals"], ["news", "News"], ["stats", "Career Stats"], ["troph", "Trophy Room"]];
       UI.modal(`<div class="crHead"><div><div class="crName">${esc(st.name)} ${st.hof ? '<span class="crHof">HALL OF FAME</span>' : ""}</div>
           <div class="meta">${esc(st.nation)} · ${col ? esc(st.college.school) + " · " : ""}${esc(this.tourName(st.tour))} · ${st.year} season, week ${Math.min(14, st.week + 1)} of 14 · Age ${st.age}</div></div>
           <div class="crHeadR"><div><small>WORLD</small><b>${ord(this.owgrRank())}</b></div><div><small>OVR</small><b>${Math.round(this.ovr())}</b></div><div><small>BANK</small><b class="${st.money < 0 ? "neg" : ""}">${money(st.money)}</b></div><div class="crBadges">${st.sponsors.map((s) => this.badge(s.id, 28)).join("")}</div></div></div>
@@ -1202,6 +1570,8 @@
           <div class="homeBtns">${alive ? '<button class="hbtn" id="crNcaa"><b>Go to the bracket</b><small>Your team is in the match play</small></button>' : '<button class="hbtn" id="crSkip"><b>Sim the week</b><small>Your team didn\'t make the bracket</small></button>'}</div>`;
       }
       const fee = this.entryFee(e), nr = e.tour === "college" && e.kind !== "ncaa" ? 3 : 4;
+      const lo = st.livOffer && !st.livOffer.declined && st.tour === "pga" ? `<div class="crEvent" style="background:linear-gradient(135deg,#3b1d0a,#0c0c0c)"><div class="crKind">LIV GOLF OFFER</div><h3>${esc(st.livOffer.team)}: ${money(st.livOffer.bonus)}</h3><div class="meta">3-year deal · 54-hole, no-cut events, $25M purses · you give up PGA Tour membership (majors only via world ranking or past wins)</div>
+          <div class="btns"><button class="btn" id="lvYes">Sign with LIV</button><button class="btn alt" id="lvNo">Turn it down</button></div></div>` : "";
       const ns = st.news.slice(0, 3).map((n) => `<div class="crNews ${n.type}"><b>${esc(n.title)}</b><span>${esc(n.body)}</span></div>`).join("");
       return `<div class="crEvent ${e.kind}" style="background:linear-gradient(135deg, ${C.theme.fairway}cc, ${C.theme.oob}ee)">
           <div class="crKind">${kind}${e.sponsorInvite ? " · SPONSOR INVITE" : e.invite ? " · INVITATION" : ""}</div><h3>${esc(e.name)}</h3>
@@ -1210,12 +1580,13 @@
         ${inField ? `<div class="homeBtns">
           <button class="hbtn" id="crPlay" ${fee > st.money ? "disabled" : ""}><b>Play tournament</b><small>${fee > st.money ? "Can't afford the entry fee" : nr === 3 ? "3 rounds, no cut" : e.kind === "ncaa" ? "4 rounds — after round 2, top 15 teams + 9 individuals" : "4 rounds, cut after round 2"}</small></button>
           <button class="hbtn" id="crPrac"><b>Practice round</b><small>Play the course — 9+ holes gives full course knowledge</small></button>
-          <button class="hbtn" id="crPracSim"><b>Quick practice</b><small>Sim a practice day: 50% knowledge</small></button>
+          <button class="hbtn" id="crPracSim"><b>Quick practice</b><small>Arcade range challenge vs the pros: up to 85% knowledge</small></button>
           <button class="hbtn" id="crSkip"><b>Skip this week</b><small>Rest and train — the event is simulated</small></button></div>`
         : `<p class="msub">You're not in this week's field (${e.kind === "major" ? "majors invite the world top 50, this season's PGA Tour winners and past champions" : e.kind === "ncaa" ? "your team didn't advance from regionals" : "playoff fields come from the season points list"}).</p>
            <div class="homeBtns"><button class="hbtn" id="crSkip"><b>Sim the week</b><small>Train at home while it's played</small></button></div>`}
         <div class="setupRow"><div class="lbl">TRAINING FOCUS</div><div class="opts">${[["drive", "Power"], ["acc", "Driving accuracy"], ["app", "Approach"], ["sg", "Short game"], ["putt", "Putting"], ["comp", "Composure"]].map(([k, n]) => `<button class="opt mini ${st.focus === k ? "on" : ""}" data-focus="${k}">${n} <small>${Math.round(st.attrs[k])}</small></button>`).join("")}</div></div>
-        <div class="lbl">LATEST</div>${ns}`;
+        ${inField ? `<div class="lbl">THIS WEEK'S CHALLENGES</div>${this.weeklyList().map(([id, t, m]) => `<div class="crChal">◎ ${t}${this.weeklyReward(m) ? ` <small>${money(this.weeklyReward(m))} + focus growth</small>` : " <small>focus growth</small>"}</div>`).join("")}` : ""}
+        ${lo}<div class="lbl">LATEST</div>${ns}`;
     },
     wire_home(e) {
       const go = (id, fn) => { const b = $(id); if (b) b.onclick = fn; };
@@ -1225,20 +1596,22 @@
       go("crPlay", () => { if (this.startEvent()) this.showEvent(); });
       go("crNcaa", () => this.showNcaaMP());
       go("crPrac", () => this.practice(false));
-      go("crPracSim", () => this.practice(true));
+      go("crPracSim", () => this.arcade("practice"));
+      go("lvYes", () => this.acceptLiv());
+      go("lvNo", () => this.declineLiv());
       go("crSkip", () => { this.afterWeek(null, null); });
       document.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => { this.st.focus = b.dataset.focus; this.save(); this.showHub("home"); }));
     },
     tab_sched() {
-      const st = this.st, evs = st.season.ev[st.tour === "liv" ? "pga" : st.tour];
+      const st = this.st; this.curEvent(); const evs = st.season.ev[st.tour];
       return `<table class="crTbl"><tr><th>Wk</th><th>Event</th><th>Course</th><th>Purse</th><th>Result</th></tr>${evs.map((e, i) => {
         const h = st.history.find((x) => x.year === st.year && x.week === i);
-        const res = st.season.results.find((r) => r.week === i && r.tour === (st.tour === "liv" ? "pga" : st.tour));
+        const res = st.season.results.find((r) => r.week === i && r.tour === st.tour);
         return `<tr class="${i === st.week ? "cur" : ""} ${e.kind}"><td>${i + 1}</td><td>${esc(e.name)}${e.kind === "major" ? ' <span class="tag maj">MAJOR</span>' : e.kind === "playoff" ? ' <span class="tag po">PLAYOFF</span>' : ""}</td><td>${esc((COURSES[ci(e.course)] || {}).name || e.course)}</td><td>${money(e.purse)}</td><td>${h ? (h.pos === "MC" ? "MC" : ord(h.pos)) : res ? "W: " + esc(st.world[res.winner].name) : ""}</td></tr>`;
       }).join("")}</table>`;
     },
     tab_stand() {
-      const st = this.st, t = st.tour === "liv" ? "pga" : st.tour, T = this.tourOf(t), L = this.seasonList(t), me = L.findIndex((p) => p.me);
+      const st = this.st, t = st.tour, T = this.tourOf(t), L = this.seasonList(t), me = L.findIndex((p) => p.me);
       const show = L.slice(0, 25); if (me >= 25) show.push(L[me]);
       if (t === "college") return `<div class="msub">PGA Tour University ranking: No. 1 = PGA Tour card · 2–5 = Korn Ferry Tour card · 6–20 = exempt into Q-School Final Stage</div>
         <table class="crTbl"><tr><th>#</th><th>Player</th><th>School</th><th>Points</th></tr>${show.map((p) => `<tr class="${p.me ? "me" : ""}"><td>${L.indexOf(p) + 1}</td><td>${esc(p.me ? st.name : p.name)}</td><td>${esc(p.me ? st.college.school : p.school || "")}</td><td>${Math.round(p.sp)}</td></tr>`).join("")}</table>`;
@@ -1250,32 +1623,103 @@
       return `<div class="msub">Official World Golf Ranking (game estimate). Top 50 at the time of a major get the invite.</div>
         <table class="crTbl"><tr><th>#</th><th>Player</th><th>Team</th><th>Tour</th><th>Points</th><th>Form</th></tr>${show.map((p) => `<tr class="${p.me ? "me" : ""}"><td>${L.indexOf(p) + 1}</td><td>${esc(p.me ? st.name : p.name)}${st.rivals[p.id] && st.rivals[p.id].on ? ' <span class="tag riv">RIVAL</span>' : ""}</td><td>${p.team}</td><td>${p.tour.toUpperCase()}</td><td>${(p.pts / 10).toFixed(2)}</td><td>${p.me ? "" : p.form > 0.8 ? "🔥" : p.form < -0.8 ? "❄" : "–"}</td></tr>`).join("")}</table>`;
     },
+    // ---------------------------------------------------------------- PRO SHOP (club sets, levels, fittings, balls)
     tab_gear() {
-      const st = this.st, E = D.EQUIP;
-      const cats = Object.entries(E.cats).map(([k, c]) => `<div class="setupRow"><div class="lbl">${c.name.toUpperCase()}</div><div class="opts">${E.tiers.map((t) => `<button class="opt ${st.equip[k] === t.id ? "on" : ""}" data-eq="${k}" data-tier="${t.id}"><b>${t.name}</b><small>${st.equip.owned[k] >= t.id ? (st.equip[k] === t.id ? "Owned · in the bag" : "Owned") : money(c.cost[t.id])}</small></button>`).join("")}</div></div>`).join("");
-      const balls = `<div class="setupRow"><div class="lbl">BALL</div><div class="opts">${Object.entries(E.balls).map(([k, b]) => `<button class="opt ${st.equip.ball === k ? "on" : ""}" data-ball="${k}"><b>${b.name}</b><small>${b.desc} ${st.equip.owned.ball.includes(k) ? "· Owned" : "· " + money(b.cost)}</small></button>`).join("")}</div></div>`;
-      const staff = Object.entries(D.STAFF).map(([k, s]) => `<div class="setupRow"><div class="lbl">${s.name.toUpperCase()} <small>${s.desc}</small></div><div class="opts">${s.tiers.map(([n, sal], i) => `<button class="opt ${st.staff[k] === i ? "on" : ""}" data-staff="${k}" data-i="${i}"><b>${n}</b><small>${sal ? money(sal) + "/week" : "Free"}</small></button>`).join("")}</div></div>`).join("");
-      return `<div class="msub">In Career, equipment changes the numbers (brands stay cosmetic). Bank: ${money(st.money)} · weekly costs ${money(this.expenses())}</div>${cats}${balls}<h3>Staff</h3>${staff}`;
+      const st = this.st, g = this.gear(), GR = D.GEAR, slot = this.shopCat && (GR.slots[this.shopCat] || this.shopCat === "balls") ? this.shopCat : "D";
+      const inBag = new Set((Golf.Clubs.clubs || []).map((cl) => this.gearCat(cl)));
+      const fxTxt = (fx) => Object.entries(fx).filter(([k]) => k !== "feel").map(([k, v]) => `${{ speed: "Distance", disp: "Accuracy", spin: "Spin", forg: "Forgiveness", putt: "Putting" }[k]} ${(k === "disp" || k === "putt" ? -v : v) > 0 ? "+" : ""}${Math.round((k === "disp" || k === "putt" ? -v : v) * 100)}%`).join(" · ") || "Baseline";
+      const tabs = Object.entries(GR.slots).map(([k, S]) => `<button class="crTab ${k === slot ? "on" : ""} ${inBag.has(k) ? "" : "dim"}" data-scat="${k}">${S[1]}</button>`).join("") + `<button class="crTab ${slot === "balls" ? "on" : ""}" data-scat="balls">Balls (${Object.values(g.stock).reduce((a, b) => a + b, 0)})</button>`;
+      let body = "";
+      if (slot === "balls") {
+        const free = this.ballSponsor();
+        body = `<div class="msub">Balls wear out after about ${GR.ballLife} hits and are gone if they find water or go OB. Run out and you play a scuffed generic ball (shorter, less spin, less accurate).${free ? ` <b>${esc(free)}</b> ship you 2 dozen of your gamer ball every week.` : ""}</div>
+          <table class="crTbl"><tr><th>Ball</th><th>In stock</th><th>Current ball</th><th>Buy</th></tr>${GR.balls.map(([id, n, doz, fx, d]) => `<tr class="${g.ball === id ? "me" : ""}"><td><b>${n}</b><br><small>${d} · ${fxTxt(fx)}</small></td><td>${g.stock[id] || 0}</td><td>${g.stock[id] ? `${Math.max(0, Math.round(100 - (g.wear[id] || 0) / GR.ballLife * 100))}% life` : "—"}</td>
+            <td>${GR.packs.map(([pk, pn, qty, mul]) => `<button class="btn mini" data-pack="${id}:${pk}">${pn} ${money(Math.round(doz * mul))}</button>`).join(" ")} ${g.ball === id ? '<span class="tag maj">GAMER</span>' : g.stock[id] ? `<button class="btn alt mini" data-ball="${id}">Play this</button>` : ""}</td></tr>`).join("")}</table>
+          ${!this.ballInPlay() ? '<p class="neg"><b>You have none of your gamer ball left.</b> Buy some or switch balls.</p>' : ""}
+          <div class="lbl">CONSUMABLE BALLS <small>(boost for one tournament)</small></div><div class="opts">${GR.consumables.map(([id, n, cost, fx]) => `<button class="opt ${g.consActive === id ? "on" : ""}" data-cons="${id}"><b>${n}</b><small>${fxTxt(fx)} · owned ${g.cons[id] || 0}<br>${money(cost)} each · tap again to use next event</small></button>`).join("")}</div>`;
+      } else {
+        const fam = this.slotFam(slot), own = g.own[slot] || {}, use = g.use[slot];
+        const m = GR.models[fam].find((x) => x[0] === use) || GR.models[fam][0], lvl = own[use] || 1, slots = fam === "putter" ? lvl - 1 : lvl, fits = (g.fit[slot] || {})[use] || [];
+        body = `${inBag.has(slot) ? "" : '<p class="msub">This club isn\'t in your current bag (change your bag in Settings).</p>'}
+          <div class="opts">${GR.models[fam].map((mm) => `<button class="opt ${use === mm[0] ? "on" : ""}" data-model="${mm[0]}"><b>${mm[1]}</b><small>${mm[4]} · ${fxTxt(mm[3])}<br>${own[mm[0]] ? `Owned · Lv ${own[mm[0]]}${use === mm[0] ? " · in the bag" : ""}` : money(this.modelCost(slot, mm))}</small></button>`).join("")}</div>
+          <div class="crShopBox"><div><b>${esc(GR.slots[slot][1])}: ${esc(m[1])}</b> · Level ${lvl}/5 · ${slots} fitting slot${slots === 1 ? "" : "s"}${fam === "putter" ? " (putters open their first slot at Lv 2)" : ""}</div>
+            <div class="msub">Total effect: ${fxTxt(this.gearFx(slot))}</div>
+            ${lvl < 5 ? `<button class="btn" id="gLvl">Level up to ${lvl + 1} — ${money(this.levelCost(slot, lvl))}</button>` : '<span class="tag maj">MAX LEVEL</span>'}
+            <div class="lbl">FITTINGS</div><div class="opts">${GR.fittings.filter((f) => f[3].includes(fam)).map(([id, n, fx]) => `<button class="opt mini ${fits.includes(id) ? "on" : ""}" data-fit="${id}">${n} <small>${fxTxt(fx)}${fits.includes(id) ? " · fitted (tap to remove)" : " · " + money(GR.fitCost)}</small></button>`).join("")}</div>
+            <div class="msub">${fits.length}/${slots} slots used. Removing a fitting frees the slot (fittings aren't refunded).</div></div>`;
+      }
+      const staff = Object.entries(D.STAFF).map(([k, s]) => `<div class="setupRow"><div class="lbl">${s.name.toUpperCase()} <small>${s.desc}</small></div><div class="opts">${s.tiers.map(([n, sal, pct], i) => `<button class="opt ${st.staff[k] === i ? "on" : ""}" data-staff="${k}" data-i="${i}"><b>${n}</b><small>${sal ? money(sal) + "/week" : "Free"}${pct ? ` + ${Math.round(pct * 100)}% of winnings` : ""}</small></button>`).join("")}</div></div>`).join("");
+      return `<div class="msub">Career only: every wood, hybrid and putter is its own purchase; irons come as long and short sets; wedges as a set. Sets level up and take fittings like in PGA TOUR 2K25 (brands stay cosmetic). Bank ${money(st.money)} · weekly costs ${money(this.expenses())}</div>
+        <div class="crTabs">${tabs}</div>${body}<h3>Staff</h3>${staff}`;
     },
+    /** An equipment sponsor that makes balls keeps you stocked. */
+    ballSponsor() { const s = this.st.sponsors.find((x) => ["titleist", "taylormade", "callaway", "srixon"].includes(x.id)); return s ? D.SPONSORS.find((x) => x.id === s.id).name : null; },
     wire_gear() {
-      const st = this.st, E = D.EQUIP;
-      document.querySelectorAll("[data-eq]").forEach((b) => (b.onclick = () => {
-        const k = b.dataset.eq, t = +b.dataset.tier, c = E.cats[k].cost[t];
-        if (t <= (st.equip.owned[k] || 0)) { st.equip[k] = t; }          // already bought: yours forever, switch freely
-        else if (st.money >= c) { st.money -= c; st.equip[k] = t; st.equip.owned[k] = t; this.news(`${st.name} upgrades: ${E.tiers[t].name} ${E.cats[k].name.toLowerCase()}`, `Spent ${money(c)}.`, "press"); }
-        else { Golf.UI.toast("Not enough money", 1600); return; }
-        this.save(); this.showHub("gear");
+      const st = this.st, g = this.gear(), GR = D.GEAR, slot = this.shopCat && GR.slots[this.shopCat] ? this.shopCat : "D";
+      const pay = (c) => { if (st.money < c) { Golf.UI.toast("Not enough money", 1600); return false; } st.money -= c; return true; };
+      const done = () => { this.save(); this.showHub("gear"); };
+      document.querySelectorAll("[data-scat]").forEach((b) => (b.onclick = () => { this.shopCat = b.dataset.scat; this.showHub("gear"); }));
+      document.querySelectorAll("[data-model]").forEach((b) => (b.onclick = () => {
+        const id = b.dataset.model, m = GR.models[this.slotFam(slot)].find((x) => x[0] === id);
+        if (!g.own[slot][id]) { const cost = this.modelCost(slot, m); if (!pay(cost)) return; g.own[slot][id] = 1; g.fit[slot][id] = []; this.news(`${st.name} adds a new ${GR.slots[slot][1].toLowerCase()}: ${m[1]}`, `Spent ${money(cost)}.`, "press"); }
+        g.use[slot] = id; done();   // bought once = yours for good; switch freely
       }));
-      document.querySelectorAll("[data-ball]").forEach((b) => (b.onclick = () => {
-        const k = b.dataset.ball, c = E.balls[k].cost;
-        if (!st.equip.owned.ball.includes(k)) { if (st.money < c) { Golf.UI.toast("Not enough money", 1600); return; } st.money -= c; st.equip.owned.ball.push(k); }
-        st.equip.ball = k; this.save(); this.showHub("gear");
+      const lv = $("gLvl"); if (lv) lv.onclick = () => { const id = g.use[slot], l = g.own[slot][id] || 1; if (l >= 5 || !pay(this.levelCost(slot, l))) return; g.own[slot][id] = l + 1; done(); };
+      document.querySelectorAll("[data-fit]").forEach((b) => (b.onclick = () => {
+        const id = g.use[slot], f = b.dataset.fit, fits = g.fit[slot][id] = g.fit[slot][id] || [];
+        const lvl = g.own[slot][id] || 1, slots = this.slotFam(slot) === "putter" ? lvl - 1 : lvl;
+        if (fits.includes(f)) { fits.splice(fits.indexOf(f), 1); return done(); }
+        if (fits.length >= slots) { Golf.UI.toast("No free fitting slot — level the club up", 1800); return; }
+        if (!pay(GR.fitCost)) return; fits.push(f); done();
+      }));
+      document.querySelectorAll("[data-pack]").forEach((b) => (b.onclick = () => {
+        const [id, pk] = b.dataset.pack.split(":"), B = GR.balls.find((x) => x[0] === id), P = GR.packs.find((x) => x[0] === pk);
+        if (!pay(Math.round(B[2] * P[3]))) return;
+        g.stock[id] = (g.stock[id] || 0) + P[2];
+        if (!this.ballInPlay()) g.ball = id;
+        Golf.UI.toast(`+${P[2]} ${B[1]}s`, 1200); done();
+      }));
+      document.querySelectorAll("[data-ball]").forEach((b) => (b.onclick = () => { g.ball = b.dataset.ball; done(); }));
+      document.querySelectorAll("[data-cons]").forEach((b) => (b.onclick = () => {
+        const k = b.dataset.cons, C = GR.consumables.find((x) => x[0] === k);
+        if (g.consActive === k) { g.consActive = null; return done(); }
+        if (!(g.cons[k] > 0)) { if (!pay(C[2])) return; g.cons[k] = (g.cons[k] || 0) + 1; return done(); }
+        g.cons[k]--; g.consActive = k; Golf.UI.toast(`${C[1]} loaded for your next event`, 1800); done();
       }));
       document.querySelectorAll("[data-staff]").forEach((b) => (b.onclick = () => {
         const k = b.dataset.staff, i = +b.dataset.i, sal = D.STAFF[k].tiers[i][1];
         if (i > st.staff[k] && st.money < sal * 2) { Golf.UI.toast(`You need at least ${money(sal * 2)} (two weeks' wages) to hire them`, 2400); return; }
         st.staff[k] = i; this.save(); this.showHub("gear");
       }));
+    },
+    // ---------------------------------------------------------------- TRAINING (focus, intensity, aids, drills)
+    tab_train() {
+      const st = this.st, GR = D.GEAR, aids = st.aids || [], I = st.intensity || "standard";
+      const attrs = [["drive", "Power"], ["acc", "Driving accuracy"], ["app", "Approach"], ["sg", "Short game"], ["putt", "Putting"], ["comp", "Composure"]];
+      return `<div class="msub">Your focus gets most of each week's growth. Speed it up with training intensity, training aids and the range-challenge drill (better score = bonus growth).</div>
+        <div class="setupRow"><div class="lbl">TRAINING FOCUS</div><div class="opts">${attrs.map(([k, n]) => `<button class="opt mini ${st.focus === k ? "on" : ""}" data-focus="${k}">${n} <small>${Math.round(st.attrs[k])} · x${this.trainMul(k).toFixed(2)}</small></button>`).join("")}</div></div>
+        <div class="setupRow"><div class="lbl">WEEKLY INTENSITY</div><div class="opts">${Object.entries(GR.intensity).map(([k, [n, cost, mul]]) => `<button class="opt ${I === k ? "on" : ""}" data-int="${k}"><b>${n}</b><small>Focus growth x${mul}${cost ? " · " + money(cost) + "/week" : " · free"}</small></button>`).join("")}</div></div>
+        <div class="setupRow"><div class="lbl">TRAINING AIDS <small>(one-time buys, permanent)</small></div><div class="opts">${GR.aids.map(([id, n, cost, fx]) => `<button class="opt ${aids.includes(id) ? "on" : ""}" data-aid="${id}"><b>${n}</b><small>${Object.entries(fx).map(([k, v]) => `${k === "all" ? "All" : k === "know" ? "Course knowledge" : ({ drive: "Power", acc: "Accuracy", app: "Approach", sg: "Short game", putt: "Putting", comp: "Composure" })[k]} +${Math.round(v * 100)}%`).join(", ")} · ${aids.includes(id) ? "Owned" : money(cost)}</small></button>`).join("")}</div></div>
+        <div class="homeBtns"><button class="hbtn" id="trDrill"><b>Range challenge</b><small>Arcade drill: bonus growth for your focus this week${st.drillWeek === st.week + st.year * 100 ? " (done this week)" : ""}</small></button></div>`;
+    },
+    wire_train() {
+      const st = this.st, GR = D.GEAR;
+      document.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => { st.focus = b.dataset.focus; this.save(); this.showHub("train"); }));
+      document.querySelectorAll("[data-int]").forEach((b) => (b.onclick = () => {
+        const k = b.dataset.int, cost = GR.intensity[k][1];
+        if (cost && st.money < cost * 2) { Golf.UI.toast(`You need ${money(cost * 2)} in the bank for that`, 2000); return; }
+        st.intensity = k; this.save(); this.showHub("train");
+      }));
+      document.querySelectorAll("[data-aid]").forEach((b) => (b.onclick = () => {
+        const id = b.dataset.aid, A = GR.aids.find((x) => x[0] === id); st.aids = st.aids || [];
+        if (st.aids.includes(id)) return;
+        if (st.money < A[2]) { Golf.UI.toast("Not enough money", 1600); return; }
+        st.money -= A[2]; st.aids.push(id); this.save(); this.showHub("train");
+      }));
+      const d = $("trDrill"); if (d) d.onclick = () => {
+        if (st.drillWeek === st.week + st.year * 100) { Golf.UI.toast("One drill per week", 1500); return; }
+        this.arcade("drill");
+      };
     },
     tab_spons() {
       const st = this.st, S = (id) => D.SPONSORS.find((s) => s.id === id);
@@ -1290,6 +1734,21 @@
       const st = this.st;
       document.querySelectorAll("[data-acc]").forEach((b) => (b.onclick = () => { const o = st.offers.splice(+b.dataset.acc, 1)[0]; if (o.nil) { st.nil.push(o); this.save(); this.showHub("spons"); return; } st.sponsors.push(o); this.press(`"Proud to join the ${D.SPONSORS.find((s) => s.id === o.id).name} family."`); this.save(); this.showHub("spons"); }));
       document.querySelectorAll("[data-dec]").forEach((b) => (b.onclick = () => { st.offers.splice(+b.dataset.dec, 1); this.save(); this.showHub("spons"); }));
+    },
+    tab_goals() {
+      const st = this.st, W = st.world, S = st.stats, done = st.goalsDone || {};
+      const rivals = Object.entries(st.rivals).filter(([, r]) => r.on && W[r.id || ""] !== null).map(([id, r]) => ({ id, r, p: W[id] })).filter((x) => x.p);
+      const riv = rivals.length ? rivals.map(({ id, r, p }) => `<div class="crRiv"><div><b>${esc(p.name)}</b>${r.nemesis ? ' <span class="tag riv">NEMESIS</span>' : ""}<br><small>${p.tour.toUpperCase()} · world ${ord(this.owgrRank(id))} · ${p.wins} wins · ${p.majors} majors</small></div>
+          <div class="crRivH2H"><b>${r.w}–${r.l}</b><small>head-to-head</small></div><div><small>You: ${S.wins} wins · ${S.majors} majors · world ${ord(this.owgrRank())}</small></div></div>`).join("") : '<p class="msub">No rivals yet — finish near the same pros a few times and it gets personal.</p>';
+      const goals = D.GOALS.map(([id, name, desc, key, target, reward]) => {
+        const v = Math.min(target, Math.floor((this.goalVal(key) || 0) * (key === "earnM" ? 10 : 1)) / (key === "earnM" ? 10 : 1)), pct = Math.round(v / target * 100);
+        return `<div class="crGoal ${done[id] ? "done" : ""}"><div><b>${done[id] ? "✓ " : ""}${name}</b><small>${desc} · reward ${money(reward)}${done[id] ? ` · done ${done[id]}` : ""}</small></div><div class="crGoalBar"><i style="width:${pct}%"></i></div><span>${key === "earnM" ? "$" + v + "M" : v}/${key === "earnM" ? "$" + target + "M" : target}</span></div>`;
+      }).join("");
+      const rec = D.RECORDS.map(([lbl, holder, key, val]) => { const v = this.goalVal(key); return `<tr><td>${lbl}</td><td>${holder}</td><td><b>${v == null ? "–" : key === "earnM" ? "$" + v.toFixed(1) + "M" : v}</b></td></tr>`; }).join("");
+      return `<h3>Rivals</h3>${riv}
+        <h3>Career goals <small class="msub">${Object.keys(done).length}/${D.GOALS.length}</small></h3><div class="crGoals">${goals}</div>
+        <h3>Record book</h3><table class="crTbl"><tr><th>Record</th><th>Holder</th><th>You</th></tr>${rec}</table>
+        <div class="msub">Weekly challenges completed: ${S.challenges || 0}</div>`;
     },
     tab_news() { return this.st.news.map((n) => `<div class="crNews ${n.type}"><small>${n.y} · wk ${n.w + 1}</small><b>${esc(n.title)}</b><span>${esc(n.body)}</span></div>`).join(""); },
     tab_stats() {

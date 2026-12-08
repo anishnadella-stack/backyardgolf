@@ -93,6 +93,7 @@
     { id: "mini", name: "Mini Tour", tier: 0, field: 60, purse: 120000, owgr: 1.5, fee: 1200, promote: 5, promoteTo: "kft", cutTop: 30 },
     { id: "kft", name: "Korn Ferry Tour", tier: 1, field: 72, purse: 1000000, owgr: 14, fee: 0, promote: 20, promoteTo: "pga", keep: 75, cutTop: 50 },
     { id: "pga", name: "PGA Tour", tier: 2, field: 78, purse: 9000000, owgr: 40, fee: 0, keep: 100, cutTop: 50 },
+    { id: "liv", name: "LIV Golf", tier: 2, field: 54, purse: 25000000, owgr: 0, fee: 0, cutTop: 999 },
     { id: "college", name: "NCAA / PGA Tour University", tier: -1, field: 75, purse: 0, owgr: 2, fee: 0, cutTop: 999 },
   ];
   // Q-School (2025+ format): Second Stage -> Final Stage. Final: top 5 & ties = PGA Tour cards, next 40 = Korn Ferry Tour
@@ -130,7 +131,7 @@
     harbour: "RBC Heritage", muirfield: "the Memorial Tournament", quail: "Truist Championship", cliffs: "AT&T Pebble Beach Pro-Am", bethpage: "Northeast Classic",
     pinehurst: "Sandhills Invitational", kiawah: "Lowcountry Classic", straits: "Lakeshore Championship", shinnecock: "Long Island Invitational",
     carnoustie: "Links Championship", oldlinks: "Old Course Classic", oaks: "Allegheny Open", eastlake: "Atlanta Classic", magnolia: "Augusta Invitational",
-    pine: "Pine Hollow Open", links: "Saltmarsh Classic",
+    pine: "Pine Hollow Open", links: "Saltmarsh Classic", kapalua: "The Sentry", waialae: "Sony Open in Hawaii", pgawest: "The American Express",
   };
 
   // prize-money split (share of the purse by finishing position, PGA Tour style, top 65)
@@ -171,9 +172,92 @@
   };
   const STAFF = {
     coach: { name: "Swing coach", tiers: [["None", 0], ["Club pro", 1500], ["Tour coach", 6000], ["Elite instructor", 15000]], desc: "Weekly skill growth." },
-    caddie: { name: "Caddie", tiers: [["Bag carrier", 0], ["Local looper", 1200], ["Tour caddie", 5000], ["Major-winning caddie", 12000]], desc: "Softens pressure and sharpens course knowledge." },
+    // caddies: weekly wage + a cut of prize money (tour caddies typically take 5-10%)
+    caddie: { name: "Caddie", tiers: [["Bag carrier", 0, 0], ["Local looper", 2500, 0.03], ["Tour caddie", 9000, 0.06], ["Veteran tour caddie", 18000, 0.08], ["Major-winning caddie", 32000, 0.1]], desc: "Softens pressure and sharpens course knowledge. Takes a cut of your winnings." },
     manager: { name: "Manager", tiers: [["Self-managed", 0], ["Agent", 2000], ["Top agency", 8000]], desc: "Better and more sponsor offers, appearance fees." },
   };
+  /**
+   * GEAR (Career only — inspired by PGA TOUR 2K25's equipment progression: club sets by type that level up,
+   * each level opening a fitting slot; fittings like Power / Correction / Forgiveness / Spin / Launch and
+   * putter-only Weight / Path / Rhythm / Contact; balls, plus consumable balls for a boost). Brands are cosmetic.
+   * fx: speed (ball speed), disp (dispersion), spin, forg (mishit forgiveness), putt (putt error)
+   */
+  const GEAR = {
+    // what you buy: woods, hybrids and the putter one club at a time; irons split into long and short sets; wedges as a set
+    slots: {
+      D: ["driver", "Driver", 1], "3W": ["woods", "3 Wood", 0.5], "5W": ["woods", "5 Wood", 0.5], "7W": ["woods", "7 Wood", 0.5],
+      "3H": ["hybrids", "3 Hybrid", 0.45], "4H": ["hybrids", "4 Hybrid", 0.45], "5H": ["hybrids", "5 Hybrid", 0.45],
+      longIrons: ["irons", "Long irons (2i–6i)", 0.6], shortIrons: ["irons", "Short irons (7i–9i)", 0.5], wedges: ["wedges", "Wedges (PW–64°)", 0.7], putter: ["putter", "Putter", 0.6],
+    },
+    models: {
+      driver: [["stk", "Stock driver", 0, {}, "Bag default"], ["lowspin", "Low-spin tour driver", 9000, { speed: 0.012, spin: -0.08, disp: 0.03, forg: -0.06 }, "Fastest, least forgiving"],
+        ["max", "MAX forgiveness driver", 7500, { speed: 0.004, disp: -0.07, forg: 0.18 }, "Straighter misses"], ["draw", "Draw-bias driver", 6500, { speed: 0.006, disp: -0.04, forg: 0.1 }, "Fights the slice"],
+        ["mini", "Mini driver", 5500, { speed: -0.012, disp: -0.13, forg: 0.08 }, "Shorter, much tighter"]],
+      woods: [["stk", "Stock fairway wood", 0, {}, "Bag default"], ["tour", "Tour fairway wood", 3400, { speed: 0.01, disp: 0.02, spin: -0.04 }, "Hot and low"],
+        ["hl", "High-launch fairway wood", 2800, { speed: 0.003, disp: -0.06, forg: 0.12, spin: 0.04 }, "Easy to get up"], ["mini", "Mini-driver-style wood", 3800, { speed: 0.014, disp: 0.04, forg: -0.04 }, "Off the tee"]],
+      hybrids: [["stk", "Stock hybrid", 0, {}, "Bag default"], ["tour", "Tour hybrid", 2600, { speed: 0.008, disp: -0.02 }, "Iron-like flight"], ["rescue", "Rescue max hybrid", 2300, { disp: -0.05, forg: 0.16 }, "Out of anything"],
+        ["utility", "Utility driving iron", 2900, { speed: 0.006, disp: -0.04, forg: -0.04, spin: -0.04 }, "Penetrating"]],
+      irons: [["stk", "Game-improvement irons", 0, { forg: 0.08 }, "Bag default"], ["pd", "Players distance irons", 9000, { speed: 0.015, spin: -0.05, forg: 0.04 }, "Hollow-body speed"],
+        ["t100", "Players cavity (T100-style)", 12000, { disp: -0.06, spin: 0.04, forg: -0.03 }, "Tour workhorse"], ["mb", "Muscle-back blades (620 MB-style)", 14000, { disp: -0.1, spin: 0.06, forg: -0.15 }, "Pure strikes only"],
+        ["sgi", "Super game-improvement", 6000, { speed: 0.01, disp: 0.02, forg: 0.22, spin: -0.04 }, "Max forgiveness"]],
+      wedges: [["stk", "Stock wedges", 0, {}, "Bag default"], ["tour", "Tour grind wedges", 4500, { spin: 0.08, disp: -0.04 }, "Bite and versatility"],
+        ["ht", "High-toe wedges", 5000, { spin: 0.1, forg: 0.06 }, "Open-face shots"], ["cav", "Cavity-back wedges", 3500, { disp: -0.02, forg: 0.14 }, "Forgiving"]],
+      putter: [["stk", "Stock blade putter", 0, {}, "Bag default"], ["mallet", "Mallet putter", 4500, { putt: -0.08 }, "Stable stroke"],
+        ["moi", "High-MOI mallet", 7500, { putt: -0.12 }, "Off-center forgiveness"], ["tour", "Tour milled blade", 9000, { putt: -0.07, feel: 1 }, "Speed control"],
+        ["armlock", "Arm-lock putter", 6000, { putt: -0.1 }, "Quiet hands"], ["broom", "Long (broomstick) putter", 5000, { putt: -0.06, forg: 0.05 }, "Pendulum stroke"]],
+    },
+    levelCost: [0, 2500, 6000, 12000, 22000],   // to reach levels 2..5; each level = one more fitting slot (putters: level - 1)
+    levelFx: { speed: 0.002, disp: -0.012, putt: -0.015 },
+    fittings: [
+      ["power", "Power fitting", { speed: 0.008 }, ["driver", "woods", "hybrids", "irons"]], ["correction", "Correction fitting", { disp: -0.05 }, ["driver", "woods", "hybrids", "irons", "wedges"]],
+      ["forgiveness", "Forgiveness fitting", { forg: 0.1 }, ["driver", "woods", "hybrids", "irons", "wedges"]], ["spinf", "Spin fitting", { spin: 0.05 }, ["woods", "hybrids", "irons", "wedges"]],
+      ["launch", "Launch fitting", { speed: 0.004, spin: -0.04 }, ["driver", "woods", "hybrids"]],
+      ["weight", "Putt Weight", { putt: -0.04 }, ["putter"]], ["path", "Putt Path", { putt: -0.04 }, ["putter"]], ["rhythm", "Putt Rhythm", { putt: -0.03 }, ["putter"]], ["contact", "Putt Contact", { putt: -0.03 }, ["putter"]],
+    ],
+    fitCost: 2500,
+    // balls: [id, name, price per DOZEN, fx, desc]. Sold as sleeves (3), dozens, 4-dozen boxes. A ball wears out after
+    // ~90 hits and is gone if it finds water or OB. Out of balls -> you play a scuffed generic ball until you restock.
+    balls: [["distance", "Distance ball", 30, { speed: 0.015, spin: -0.1, disp: 0.03 }, "Longer, less bite"], ["spin", "Tour spin ball", 55, { spin: 0.08 }, "More check around greens"],
+      ["control", "Control ball", 48, { speed: -0.006, spin: 0.02, disp: -0.06 }, "Tighter dispersion"], ["soft", "Soft-feel ball", 28, { speed: -0.003, forg: 0.06, spin: -0.02 }, "Forgiving feel"],
+      ["tourx", "Tour X ball", 58, { speed: 0.008, spin: 0.1, forg: -0.05 }, "Fast and spinny, demanding"]],
+    generic: { speed: -0.015, spin: -0.1, disp: 0.06, forg: -0.02 },
+    ballLife: 90,
+    packs: [["sleeve", "Sleeve (3)", 3, 0.29], ["dozen", "Dozen", 12, 1], ["box", "4-dozen box", 48, 3.7]],
+    // consumable balls: a boost for one tournament
+    consumables: [["c_forg", "Forgiveness balls", 1500, { forg: 0.12 }], ["c_flight", "Flight balls", 1500, { speed: 0.008 }], ["c_spin", "Spin balls", 1500, { spin: 0.08 }]],
+    // training aids: one-time buys that speed up growth (xp multipliers per attribute; all = every attribute)
+    aids: [["sticks", "Alignment sticks", 200, { acc: 0.1, app: 0.05 }], ["mirror", "Putting mirror & gate", 350, { putt: 0.15 }], ["speed", "Speed training sticks", 450, { drive: 0.15 }],
+      ["mental", "Mental game program", 2500, { comp: 0.2 }], ["gym", "Golf fitness program", 8000, { drive: 0.2, comp: 0.05 }], ["chip", "Backyard chipping green", 6000, { sg: 0.2 }],
+      ["lm", "Launch monitor", 20000, { all: 0.1 }], ["sim", "Home simulator", 45000, { all: 0.15, know: 0.15 }]],
+    intensity: { light: ["Light", 0, 0.75], standard: ["Standard", 0, 1], intense: ["Intense (extra coaching hours)", 2500, 1.35], camp: ["Elite camp", 8000, 1.7] },
+  };
+
+  /**
+   * CAREER GOALS — stat chasing. [id, name, desc, key, target, reward $]. key = what's counted (see Career.goalVal).
+   */
+  const GOALS = [
+    ["firstwin", "First professional win", "Win any pro event", "proWins", 1, 25000], ["pgawin", "PGA Tour winner", "Win on the PGA Tour", "pgaWins", 1, 100000],
+    ["w5", "Five-time winner", "5 PGA Tour wins", "pgaWins", 5, 250000], ["w10", "Double digits", "10 PGA Tour wins", "pgaWins", 10, 500000],
+    ["w25", "Legend status", "25 PGA Tour wins", "pgaWins", 25, 1000000], ["w50", "Fifty", "50 PGA Tour wins", "pgaWins", 50, 2000000],
+    ["w83", "The record", "83 PGA Tour wins — pass Sam Snead and Tiger Woods (82)", "pgaWins", 83, 10000000],
+    ["m1", "Major champion", "Win a major", "majors", 1, 500000], ["m5", "Five majors", "5 majors", "majors", 5, 1500000], ["m10", "Ten majors", "10 majors", "majors", 10, 3000000],
+    ["m18", "Catch Jack", "18 majors — tie Jack Nicklaus", "majors", 18, 8000000], ["m19", "Pass Jack", "19 majors — the most ever", "majors", 19, 15000000],
+    ["slam", "Career Grand Slam", "Win all four majors", "slam", 4, 5000000], ["no1", "World No. 1", "Reach No. 1 in the world ranking", "bestRank1", 1, 1000000],
+    ["wk100", "Long reign", "100 weeks at world No. 1", "weeksNo1", 100, 3000000], ["wk683", "Tiger's reign", "683 weeks at No. 1 — Tiger's record", "weeksNo1", 683, 20000000],
+    ["e10", "$10 million man", "$10M career earnings", "earnM", 10, 200000], ["e50", "$50 million", "$50M career earnings", "earnM", 50, 500000], ["e121", "All-time money", "$121M career earnings — past Tiger's PGA Tour total", "earnM", 121, 2000000],
+    ["fedex", "Season champion", "Finish No. 1 on the PGA Tour season points list", "fedex", 1, 1000000], ["t10s", "Mr. Consistent", "10 top-10s in one season", "top10Season", 10, 300000],
+    ["sub62", "Going low", "Shoot 62 or better", "lowRound62", 1, 100000], ["sub60", "Break 60", "Shoot 59 or better (the record is 58, Jim Furyk)", "lowRound59", 1, 1000000],
+    ["ace", "Hole in one", "Make an ace in competition", "aces", 1, 50000], ["ace5", "Ace machine", "5 career aces", "aces", 5, 250000],
+    ["b2b", "Back to back", "Win in consecutive weeks", "b2b", 1, 300000], ["cup5", "Team man", "5 Ryder/Presidents Cup appearances", "cups", 5, 500000],
+    ["young", "Prodigy", "Win a major before turning 22 (Tiger won the 1997 Masters at 21)", "youngMajor", 1, 2000000], ["hof", "Hall of Famer", "Get elected to the Hall of Fame", "hof", 1, 5000000],
+  ];
+  // record book: [label, record holder text, key, value]
+  const RECORDS = [["PGA Tour wins", "82 — Sam Snead, Tiger Woods", "pgaWins", 82], ["Major championships", "18 — Jack Nicklaus", "majors", 18], ["Weeks at world No. 1", "683 — Tiger Woods", "weeksNo1", 683],
+    ["Lowest round (strokes)", "58 — Jim Furyk, 2016 Travelers", "lowRound", 58], ["Largest major winning margin", "15 — Tiger Woods, 2000 U.S. Open", "bestMajorMargin", 15], ["Career earnings (PGA Tour)", "≈$121M — Tiger Woods", "earnM", 121]];
+  // weekly challenges: [id, text, reward multiplier]
+  const WEEKLY = [["top10", "Finish in the top 10", 1.2], ["top25", "Finish in the top 25", 0.6], ["cut", "Make the cut", 0.4], ["win", "Win the event", 3], ["birdies18", "Make 18+ birdies this week", 1],
+    ["round66", "Shoot a round of 66 or better", 1], ["noBogeyRound", "Shoot a round with no bogeys", 1.2], ["beatRival", "Finish ahead of your rival", 1], ["under4", "Finish 4 or more under par", 0.7]];
+
   // sponsors: real brand names, ORIGINAL badge artwork (initials in a shape — never the real logo)
   const SPONSORS = [
     { id: "titleist", name: "Titleist", cat: "equipment", shape: "shield", col: "#101010", col2: "#d7d7d7", base: 60000, need: 1 },
@@ -190,5 +274,5 @@
     { id: "bmw", name: "BMW", cat: "auto", shape: "circle", col: "#1c69d4", col2: "#ffffff", base: 120000, need: 3 },
   ];
 
-  Golf.CareerData = { QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
+  Golf.CareerData = { GOALS, RECORDS, WEEKLY, GEAR, QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
 })();
