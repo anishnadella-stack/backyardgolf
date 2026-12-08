@@ -85,7 +85,10 @@
     loadHole(i) {
       const def = G.course.holes[i];
       const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? ((q) => (q === "ultra" ? "high" : q))(this.prefs.quality || "standard") : null });
-      Golf.Course.setPin(H);
+      // pins vary by the day: Thursday generous -> Sunday tucked (career), a random mix otherwise
+      const pinTuck = G.career && Golf.Career && Golf.Career.pinTuck ? Golf.Career.pinTuck() : G.mode === "round" && G.course.tipsYds ? Math.random() * 0.8 : null;
+      Golf.Course.setPin(H, Math.random, pinTuck);
+      H.pinTuck = pinTuck;
       G.holes[i] = H; G.hole = H; G.hi = i;
       Golf.Scene.clearDivots && Golf.Scene.clearDivots();
       if (G.flagIn == null) G.flagIn = true;
@@ -166,7 +169,11 @@
       const lieSpeed = (Golf.SURFACES[G.lie].lie || { speed: 1 }).speed;
       if (G.lie === "green" || (G.lie === "fringe" && d < 14)) { ci = idx("P"); target = pin; }
       else if (G.lie === "bunker" && d < 60) { ci = idx("SW"); type = "splash"; target = pin; }
-      else if (d <= 30 && G.lie !== "deep") { ci = idx(d > 20 ? "PW" : "SW"); type = "chip"; target = pin; }
+      else if (d <= 30 && G.lie !== "deep") {
+        // chips: SW close, GW further out; PW only for long running chips with lots of green to work with
+        const roll = Math.hypot(pin.x - b.x, pin.y - b.y) - Math.max(0, Math.hypot(H.green.x - b.x, H.green.y - b.y) - H.green.r);
+        ci = idx(d > 26 && roll > 18 ? "PW" : d > 16 ? "GW" : "SW"); type = "chip"; target = pin;
+      }
       else if (d <= 72 && G.lie !== "deep") { ci = idx("SW"); type = "pitch"; target = pin; }
       else {
         ci = -1;
@@ -330,6 +337,8 @@
         }
         if (G.lastShot.hbT == null && sim.result === "holed") G.lastShot.hbT = sim.frames.length ? sim.frames[sim.frames.length - 1].t : 0;
       }
+      // bunker shots throw sand (more for splash/explosion shots)
+      if (G.lie === "bunker" && !club.putter) Golf.Scene.spawnSand(G.ball, G.aim, G.course.theme.bunker, G.type === "splash" ? 1 : 0.65);
       // full iron / wedge shots off turf take a divot (flies out ahead, leaves a scar)
       if ((club.type === "iron" || club.type === "wedge") && (sim.carry || 0) > 80 && ["fairway", "firstCut", "rough", "tee", "deep"].includes(G.lie))
         Golf.Scene.spawnDivot(G.ball, G.aim, U.clamp(0.8 + (club.loft - 20) / 40, 0.8, 1.6) * (G.lie === "tee" ? 0.7 : 1), G.course.theme.fairway);
@@ -398,7 +407,7 @@
       if (isReplay) cam.setMode("replay");
       else if (shot.putt) cam.setMode(G.playT < 0.6 ? "putt" : "follow");
       // shots over 40 yds: stay behind the golfer a moment so you see the strike, the divot and the ball climbing away
-      else if (G.playT < (!shot.putt && (sim.carry || 0) > 40 ? 1.8 : 0.5)) cam.setMode("hold", { at: { ...shot.start, z: shot.start.z ?? G.hole.heightAt(shot.start.x, shot.start.y) } });
+      else if (G.playT < (!shot.putt && ((sim.carry || 0) > 40 || shot.start.lie === "bunker") ? (shot.start.lie === "bunker" ? 1.3 : 1.8) : 0.5)) cam.setMode("hold", { at: { ...shot.start, z: shot.start.z ?? G.hole.heightAt(shot.start.x, shot.start.y) } });
       else if (sb && firstB && G.playT > firstB.t - 0.35) cam.setMode("spincam", { side: shot.landSide });
       else if (par3Tee && landT && G.playT > landT - 1.3) cam.setMode("flagView");
       else if (approach && landT && G.playT > landT - 1.1) cam.setMode("greenBird");
@@ -600,8 +609,31 @@
       Golf.UI.toast("Replay", 1500);
     },
     setReplayAngle(i) { G.replayAngle = i; Golf.UI.replayBar(true); },
+    // ---- saved replays (kept on this device)
+    savedReplays() { try { return JSON.parse(localStorage.getItem("backyard.replays") || "[]"); } catch (e) { return []; } },
+    saveReplay() {
+      const ls = G.lastShot; if (!ls) return;
+      const step = Math.max(1, Math.ceil(ls.frames.length / 450)), fr = ls.frames.filter((_, i) => i % step === 0 || i === ls.frames.length - 1).map((f) => ({ x: +f.x.toFixed(3), y: +f.y.toFixed(3), z: +f.z.toFixed(3), t: +f.t.toFixed(3) }));
+      const sim = { result: ls.sim.result, carry: ls.sim.carry, total: ls.sim.total, flightTime: ls.sim.flightTime, rest: ls.sim.rest, carryPoint: ls.sim.carryPoint, apex: ls.sim.apex, events: (ls.sim.events || []).filter((e) => ["holed", "lip", "lipin", "tree", "water"].includes(e.type)).slice(0, 12), frames: fr };
+      const rec = { id: Date.now(), name: `${G.course.name} · Hole ${G.hi + 1} · ${ls.clubName}${ls.sim.result === "holed" ? " · HOLED" : ""}`, courseId: G.course.id, hi: G.hi, tees: (G.setup || {}).tees || "tips", pin: { ...G.hole.pin },
+        shot: { frames: fr, sim, start: ls.start, aim: ls.aim, clubIdx: ls.clubIdx, clubName: ls.clubName, clubId: ls.clubId, putt: ls.putt, type: ls.type }, style: this.prefs.style };
+      const all = this.savedReplays(); all.unshift(rec);
+      try { localStorage.setItem("backyard.replays", JSON.stringify(all.slice(0, 25))); Golf.UI.toast("Shot saved — Settings › Saved shots", 1800); }
+      catch (e) { Golf.UI.toast("Couldn't save (storage full) — delete some saved shots", 2200); }
+    },
+    watchReplay(rec) {
+      const ci = COURSES.findIndex((c) => c.id === rec.courseId); if (ci < 0) return;
+      this.startRound(ci, { tees: rec.tees, wind: "calm", weather: "clear", start: rec.hi, holes: "all" }, { order: [rec.hi] });
+      this.endIntro();
+      const H = G.hole; H.pin = { ...rec.pin }; Golf.Scene.setPin(H.pin);
+      G.ball = { ...rec.shot.start }; G.lie = rec.shot.start.lie || "fairway";
+      G.lastShot = { ...rec.shot, fired: new Set(), launch: null, factors: {}, sw: {} };
+      G.viewingReplay = rec; G.state = "address";
+      this.replay();
+    },
     endReplay() {
       Golf.UI.replayBar(false);
+      if (G.viewingReplay) { G.viewingReplay = null; this.quitToHome(); Golf.UI.showSavedShots(); return; }
       G.state = G.prevState === "rest" ? "rest" : "address"; G.restT = 2;
       Golf.Scene.setBall(G.ball, G.lie === "tee");
       if (!G.lastShot.putt) Golf.Scene.updateTracer(G.lastShot.frames, G.lastShot.sim.flightTime || 0);

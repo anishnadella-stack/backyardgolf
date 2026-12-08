@@ -351,6 +351,8 @@
     //  ["tree1", at, off, r, h, kind]       one specific tree (Augusta's big oak, Pebble's 18th-fairway tree)
     //  visual: bridge, clubhouse, hotel, sheds, wall, road, leaderboard, bulkhead, sign
     H.roughSeverity = course.roughSeverity || 0;   // extra speed lost from the rough (0.1 = 10%)
+    // spin-back: firm links greens (Scotland, Saltmarsh) barely let a ball suck back; tour setups are firmer than the backyard
+    H.backMul = course.theme && course.theme.trees === "none" ? 0.45 : course.tipsYds ? 0.8 : 1;
     H.seas = []; H.bumps = []; H.marks = [];
     // cliff line in & out: coves and headlands every 30-60 yds
     H.seaEdge = (sea, s) => sea.edge + 5 * Math.sin(s * 0.075 + sea.ph) + 2.5 * Math.sin(s * 0.21 + sea.ph * 3) - 2;
@@ -780,17 +782,41 @@
 
   /** New pin position (within the safe part of the green). */
   /** New pin position: random, but on a puttable part of the green (< ~2.3% grade), like a real pin sheet. */
-  function setPin(H, rng = Math.random) {
+  /**
+   * Cup position. tuck 0 = generous (middle of the green), 1 = Sunday pin (tucked near an edge, ideally
+   * over a bunker or water, but always 3.5+ yds onto the green and on a puttable slope).
+   */
+  function setPin(H, rng = Math.random, tuck = null) {
     let best = null, bestPct = Infinity;
     const ok = [];
-    for (let k = 0; k < 40; k++) {
-      const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * H.green.r * 0.62;
+    const edgeInfo = (x, y) => {   // distance to the green edge and what's beyond it
+      let dMin = 99, haz = 0;
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        for (let r = 0.5; r < 30; r += 0.5) {
+          const s = H.surfaceAt(x + Math.cos(a) * r, y + Math.sin(a) * r);
+          if (s !== "green") { if (r < dMin) { dMin = r; haz = 0; for (let r2 = r; r2 < r + 6; r2 += 1) { const s2 = H.surfaceAt(x + Math.cos(a) * r2, y + Math.sin(a) * r2); if (s2 === "bunker" || H.waterAt(x + Math.cos(a) * r2, y + Math.sin(a) * r2)) { haz = 1; break; } } } break; }
+        }
+      }
+      return { dMin, haz };
+    };
+    for (let k = 0; k < (tuck == null ? 40 : 60); k++) {
+      const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * H.green.r * (tuck == null ? 0.62 : 0.88);
       const x = H.green.x + Math.cos(a) * rr, y = H.green.y + Math.sin(a) * rr;
       const n = H.normalAt(x, y), pct = (Math.hypot(n.x, n.y) / n.z) * 100;
       if (pct < 2.3) ok.push({ x, y });
       if (pct < bestPct) { bestPct = pct; best = { x, y }; }
     }
-    const p = ok.length ? ok[Math.floor(rng() * ok.length)] : best;
+    let p = ok.length ? ok[Math.floor(rng() * ok.length)] : best;
+    if (tuck != null && ok.length > 3) {
+      // score every legal spot: tucked pins want a short edge distance (and a hazard behind it); easy pins want the middle
+      let bs = -Infinity;
+      for (const q of ok) {
+        const e = edgeInfo(q.x, q.y); if (e.dMin < 3.5) continue;
+        const sc = tuck * (-(e.dMin) + e.haz * 4) + (1 - tuck) * e.dMin + rng() * 2.5;
+        if (sc > bs) { bs = sc; p = q; }
+      }
+    }
     H.pin = { x: p.x, y: p.y, z: H.heightAt(p.x, p.y) };
   }
 

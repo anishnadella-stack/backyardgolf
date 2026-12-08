@@ -74,12 +74,15 @@
     //  uphill: adds loft (higher, more spin, shorter) and pulls it left; downhill: delofts, lower, less spin, pushes right
     //  ball above the feet: face points left -> pull/draw; below the feet: face points right -> push/fade (and thinner)
     const hand = ctx.lefty ? -1 : 1;     // a left-hander's swing is the mirror image
-    const sl = ctx.ignoreSlope ? { alongDeg: 0, sideDeg: 0 } : lieSlope(ctx.hole, ctx.pos, ctx.aim);
+    // teeing grounds are level: the terrain slope under a tee box (elevated / downhill tees) never affects the strike
+    const sl = ctx.ignoreSlope || ctx.lie === "tee" ? { alongDeg: 0, sideDeg: 0 } : lieSlope(ctx.hole, ctx.pos, ctx.aim);
     sl.sideDeg *= hand;                 // 'ball above the feet' depends on which side you stand
     launch = U.clamp(launch + sl.alongDeg * 0.85, 1, 64);
     const loftR = Math.max(4, club.loft) * Math.PI / 180;
-    const slopeFace = -Math.atan(Math.tan(loftR) * Math.sin(sl.sideDeg * Math.PI / 180)) * 180 / Math.PI * 0.85 - sl.alongDeg * 0.2;
-    const slopeTilt = -sl.sideDeg * 0.8 - sl.alongDeg * 0.35;
+    // sidehill effect by club: full for long clubs, much less for wedges, tiny for chips/pitches (short, controlled swings)
+    const slopeK = (club.type === "wedge" ? 0.35 : club.loft >= 34 ? 0.6 : club.loft >= 26 ? 0.85 : 1) * (ctx.type === "chip" ? 0.25 : ctx.type === "pitch" || ctx.type === "flop" || ctx.type === "splash" ? 0.45 : 1);
+    const slopeFace = (-Math.atan(Math.tan(Math.min(loftR, 0.6)) * Math.sin(sl.sideDeg * Math.PI / 180)) * 180 / Math.PI * 0.85 - sl.alongDeg * 0.08) * slopeK;
+    const slopeTilt = (-sl.sideDeg * 0.8 - sl.alongDeg * 0.15) * slopeK;
     speed *= 1 - Math.abs(sl.sideDeg) * (sl.sideDeg < 0 ? 0.005 : 0.003) - Math.max(0, sl.alongDeg) * 0.004 - Math.max(0, -sl.alongDeg) * 0.003;
     // spin: scales with speed actually delivered, type, lie, shape
     const speedRatio = clubSpeed / club.clubSpeed;
@@ -117,7 +120,7 @@
     // direction: face error + path error; curvature from shape + path relative to face
     const faceSd = (club.dispersion * (1.15 - consistency) + lie.disp) * (1.25 - q) * (1 - 0.35 * forgiveness) * (M ? M.disp : 1);
     const missF = { D: 1 }[club.id] ?? (club.type === "wood" ? 0.95 : club.type === "hybrid" ? 0.8 : club.type === "wedge" ? 0.5 : club.loft >= 34 ? 0.55 : 0.7);
-    const faceDeg = slopeFace + (sw.pathErr * 4.0 + sw.tempoErr * -1.6) * missF + gauss() * faceSd + (sw.overswing > 0 ? gauss() * 2.5 * sw.overswing / 0.08 : 0);
+    const faceDeg = slopeFace + (sw.pathErr * 4.0 + sw.tempoErr * -1.6) * missF + gauss() * faceSd + (sw.overswing > 0 ? gauss() * 1.0 * Math.min(1, sw.overswing / 0.08) * missF : 0);
     // a "Very Fast"/"Very Slow" tempo usually turns into a real hook (fast) or slice (slow)
     let tempoMiss = 0;
     if (Math.abs(sw.tempoErr || 0) > 0.6 && !ctx.deterministic) { const k = (Math.abs(sw.tempoErr) - 0.6) / 0.4; if (rng() < 0.55 + 0.35 * k) tempoMiss = Math.sign(sw.tempoErr) * (12 + 14 * k + rng() * 8); }
@@ -127,10 +130,10 @@
     tilt *= (T.name === "Chip" ? 0.4 : 1);
     // overswing: a chance of losing the club face — a random big hook or slice (no warning, it just happens)
     let faceExtra = 0;
-    if (!ctx.deterministic && sw.overswing > 0.01 && rng() < U.clamp(sw.overswing / 0.08, 0, 1) * 0.6) {
+    if (!ctx.deterministic && sw.overswing > 0.03 && rng() < U.clamp((sw.overswing - 0.03) / 0.08, 0, 1) * 0.35) {
       const dirn = rng() < 0.5 ? -1 : 1;
-      tilt += dirn * (10 + rng() * 14);
-      faceExtra = dirn * (1.5 + rng() * 2.5);
+      tilt += dirn * (5 + rng() * 7) * missK;
+      faceExtra = dirn * (0.8 + rng() * 1.2) * missF;
     }
     const startDeg = faceDeg + faceExtra - shape.curve * 3.2;  // intentional shapes start the other way
     tilt *= hand;

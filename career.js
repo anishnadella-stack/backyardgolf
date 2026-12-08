@@ -166,7 +166,10 @@
     diffCfg() { return D.DIFFICULTY[this.st.diff] || D.DIFFICULTY.pro; },
     courseDiff(e) {
       const C = COURSES[ci(e.course)] || {};
-      return (e.kind === "major" ? 2.3 : e.kind === "playoff" || e.kind === "flagship" ? 0.6 : 0) + (this.tourOf(e.tour) && this.tourOf(e.tour).tier < 2 ? -0.6 : 0)
+      const HARD = { stadium: 0.7, oaks: 1.2, carnoustie: 1.0, bethpage: 1.0, shinnecock: 0.9, pinehurst: 0.8, kiawah: 0.8, torrey: 0.5, cliffs: 0.5, magnolia: 0.5, straits: 0.6, quail: 0.6, riviera: 0.4, muirfield: 0.4, oldlinks: 0.3 };
+      const WX = { clear: 0, overcast: 0.25, rain: 1.4, holy: 3.6 }[e.weather || "clear"] || 0;   // rain at Sawgrass is not a birdie-fest
+      const wind = C.wind ? Math.max(0, (C.wind[0] + C.wind[1]) / 2 - 8) * 0.07 : 0;
+      return (HARD[e.course] || 0) - 0.7 + WX + wind + (e.kind === "major" ? 2.3 : e.kind === "playoff" || e.kind === "flagship" ? 0.6 : 0) + (this.tourOf(e.tour) && this.tourOf(e.tour).tier < 2 ? -0.6 : 0)
         + (C.lowScore ? -2.9 : 0);   // birdie-fests (Kapalua, Waialae, PGA West): winners around -25 to -35
     },
     /** Expected round score vs par for a player. */
@@ -175,7 +178,7 @@
       const r = isMe ? this.ovr() : p.ovr;
       let m = this.courseDiff(e) - (r + (p.form || 0) - 80) * 0.17;
       if (!isMe) m -= this.diffCfg().field;
-      else m -= (this.st.knowledge[e.course] || 0) * 0.6;
+      else m -= (this.st.knowledge[e.course] || 0) * 0.6 + (this.restPts() - 2) * 0.08 - (e.nerves || 0) * 1.2;
       return m;
     },
     simHoles(m, pars, sd = 0.66) {
@@ -203,6 +206,13 @@
       const pg = st.season.ev.pga, pool = shuffle(POOL());
       return pg.map((e, i) => (e.kind === "major" ? { ...e, livMajorWeek: true, kind: "liv", name: `LIV Golf ${pick(["Riyadh", "Adelaide", "Hong Kong", "Singapore", "Miami", "Mexico City", "Virginia", "Dallas", "Andalucía", "UK", "Chicago", "Indianapolis"])}`, course: pool[i % pool.length], purse: 25000000, owgr: 0, noCut: true }
         : { slot: "liv", kind: "liv", name: i >= 12 ? "LIV Golf Team Championship" : `LIV Golf ${["Riyadh", "Adelaide", "Hong Kong", "Singapore", "Miami", "Mexico City", "Virginia", "Dallas", "Andalucía", "UK", "Chicago", "Indianapolis", "Michigan", "Korea"][i]}`, course: pool[i % pool.length], purse: i >= 12 ? 50000000 : 25000000, owgr: 0, noCut: true }));
+    },
+    /** Pin difficulty for the day: Thursday generous -> Sunday (and majors) tucked. */
+    pinTuck() {
+      const G = Golf.Game.state, cc = G.career; if (!cc) return null;
+      if (cc.kind === "match" || cc.kind === "practice") return 0.5;
+      const ev = this.ev; if (!ev) return 0.5;
+      return U.clamp(0.15 + 0.7 * (ev.round - 1) / Math.max(1, (ev.nr || 4) - 1) + (ev.kind === "major" ? 0.15 : 0), 0, 1);
     },
     exempt(key) { const x = this.st.exempt; return !!(x && x.year === this.st.year && x.keys.includes(key)); },
     /** College fields: similar-strength programs (powerhouses play the strongest fields). */
@@ -289,6 +299,15 @@
         R[id] = id === "me" ? Array(18).fill(null) : this.simHoles(this.mRound(W[id], ev) + gauss() * 0.9, ev.pars);
       }
       ev.R[ev.round - 1] = R;
+      // tee times: early rounds in two waves; on the weekend the leaders go out last (they've played fewer holes than you)
+      const off = {}, ids = Object.keys(R).filter((x) => x !== "me");
+      if (ev.round <= 2 || !ev.R[0]) ids.forEach((id) => (off[id] = Math.round((rnd() - 0.5) * 12)));
+      else {
+        ev.roundDone = true; const prevB = (() => { ev.round--; const b = this.board(); ev.round++; return b; })(); ev.roundDone = false;
+        const order = prevB.filter((r) => !r.mc).map((r) => r.id), me = Math.max(0, order.indexOf("me")), N = order.length;
+        order.forEach((id, i) => { if (id !== "me") off[id] = U.clamp(Math.round((i - me) / N * 14), -9, 9); });
+      }
+      ev.off = off;
     },
     myThru() { const r = this.ev.R[this.ev.round - 1]; return r && r.me ? r.me.filter((x) => x != null).length : 0; },
     /** Live standings. */
@@ -300,7 +319,8 @@
           const S = ev.R[r] && ev.R[r][id]; if (!S) continue;
           let s = 0, n = 0;
           const cur = r === ev.round - 1;
-          S.forEach((v, i) => { if (v == null) return; if (cur && id !== "me" && i >= thru && !ev.roundDone) return; s += v - ev.pars[i]; n++; });
+          const th2 = U.clamp(thru + ((ev.off && ev.off[id]) || 0), 0, 18);
+          S.forEach((v, i) => { if (v == null) return; if (cur && id !== "me" && i >= th2 && !ev.roundDone) return; s += v - ev.pars[i]; n++; });
           if (cur) th = n;
           tot += s; rounds.push(n === 18 ? S.reduce((a, b) => a + b, 0) : null);
         }
@@ -347,9 +367,10 @@
       // (e.g. -4 through 4 key holes -> ~68; +4 -> ~78), with steadier scoring but a small chance it still unravels
       const hand = (ev.hand && ev.hand[ev.round]) || [];
       if (hand.length) {
-        const dev = hand.reduce((a, i) => a + (S[i] - ev.pars[i]) - m / 18, 0);
-        m += dev * (dev < 0 ? 1.2 : 0.35) * 18 / 14 * Math.min(1, hand.length / 4);   // a hot start can turn into a 64; a bad one rarely gets that much worse
-        sd = 0.58;
+        // the rest of the round follows the pace you've shown by hand: even through 4 ~ 72-73, -4 ~ 63-64, +4 ~ 79-80
+        const n = hand.length, toPar = hand.reduce((a, i) => a + S[i] - ev.pars[i], 0), pace = toPar / n * 18;
+        const w = pace < m ? Math.min(0.42, 0.105 * n) : Math.min(0.2, 0.05 * n);
+        m = m * (1 - w) + pace * w; sd = 0.5;
       }
       const sim = this.simHoles(m, ev.pars, sd);
       const G = Golf.Game.state;
@@ -469,6 +490,12 @@
     },
     roundComplete() {
       const ev = this.ev, st = this.st, S = ev.R[ev.round - 1].me;
+      if (ev.round === (ev.nr || 4) && !ev.clubhouseDone && ev.kind !== "qschool") {
+        ev.clubhouseDone = true;
+        const b = this.board(), me = b.find((r) => r.me), others = b.filter((r) => !r.me && !r.mc);
+        const lead = others.length ? Math.min(...others.map((r) => r.tot)) : 99, chasers = others.filter((r) => r.thru < 18 && r.tot <= me.tot + 2);
+        if (me.tot <= lead && chasers.length) { if (Golf.Game.state.career) this.leaveGame(); this.save(); return this.showClubhouse(me, chasers); }
+      }
       st.stats.rounds++; st.stats.strokes += S.reduce((a, b) => a + b, 0); st.stats.parSum += ev.par;
       ev.roundDone = true;
       if (ev.round === 2 && !ev.noCut && ev.kind === "ncaa") {
@@ -501,7 +528,7 @@
     pressure(i, withLie) {
       const st = this.st, G = Golf.Game.state, cc = G.career;
       let P = 0;
-      if (cc.kind === "playoff") P = 0.8;
+      if (cc.kind === "playoff") P = 0.8 + ((this.ev && this.ev.nerves) || 0) * 0.25;
       else if (cc.kind === "match") {
         const m = cc.match, rem = 18 - i;
         P = 0.3 + (Math.abs(m.status) <= 1 ? 0.25 : 0.1) + (rem <= 4 ? 0.2 : 0) + (m.session === "singles" ? 0.1 : 0);
@@ -534,6 +561,7 @@
       P *= this.diffCfg().pressure;
       P *= U.clamp(1 - (st.attrs.comp - 50) * 0.008, 0.45, 1.2);
       P *= 1 - 0.08 * st.staff.caddie;
+      P *= 1 - 0.02 * (this.restPts() - 2) - ((this.life().extras || []).includes("psych") ? 0.08 : 0);
       return U.clamp(P, 0, 1);
     },
 
@@ -796,10 +824,22 @@
       const st = this.st; let s = 0;
       for (const k of ["coach", "caddie", "manager"]) s += (D.STAFF[k].tiers[st.staff[k]] || [0, 0])[1];
       s += (D.GEAR.intensity[st.intensity || "standard"] || [0, 0])[1];
-      s += { mini: 800, kft: 2500, pga: 6000, liv: 0 }[st.tour] || 0;   // LIV pays travel
+      s += this.lifeCost();
       return s;
     },
     sponsorIncome() { const st = this.st; return st.tour === "college" ? (st.nil || []).reduce((a, s) => a + s.amount / 14, 0) : st.sponsors.reduce((a, s) => a + s.amount / 14, 0); },
+    /** Travel & lifestyle: weekly cost (bigger for Hawaii / Scotland trips) and rest points. */
+    life() { const st = this.st; st.life = st.life || { travel: 1, lodging: 1, extras: [], owned: [] }; return st.life; },
+    lifeCost() {
+      const st = this.st, L = D.LIFE, l = this.life(), base = L.base[st.tour] || [0, 0];
+      const e = st.week < 14 ? this.curEventSafe() : null, far = e && ["kapalua", "waialae", "oldlinks", "carnoustie"].includes(e.course) ? 1.7 : 1;
+      let t = l.owned.includes("jet") && l.travel === 3 ? 2000 : base[0] * L.travel[l.travel][1] * far;
+      let h = l.owned.includes("rv") && l.lodging <= 1 && (st.tour === "mini" || st.tour === "kft") ? 200 : base[1] * L.lodging[l.lodging][1];
+      const x = l.extras.reduce((a, id) => a + (L.extras.find((q) => q[0] === id) || [0, 0, 0])[2], 0);
+      return Math.round(t + h + x);
+    },
+    curEventSafe() { try { return this.curEvent(); } catch (e) { return null; } },
+    restPts() { const l = this.life(), L = D.LIFE; return L.travel[l.travel][2] + L.lodging[l.lodging][2] + l.extras.reduce((a, id) => a + ((L.extras.find((q) => q[0] === id) || [])[3] || 0), 0); },
     /** NIL (college only — no sponsorships until you graduate). */
     nilOffers(mine) {
       const st = this.st, CT = D.COLLEGE_TIERS[st.college.tier];
@@ -847,7 +887,7 @@
     grow(xp, focusBonus = 0) {
       const st = this.st, a = st.attrs, mul = st.growth * (1 + 0.35 * st.staff.coach);
       const I = D.GEAR.intensity[st.intensity || "standard"] || D.GEAR.intensity.standard;
-      xp *= mul;
+      xp *= mul * (1 + 0.03 * (this.restPts() - 2));
       const keys = ["drive", "acc", "app", "sg", "putt", "comp"];
       for (const k of keys) {
         const share = (k === st.focus ? 0.5 * I[2] + focusBonus : 0.1) * this.trainMul(k);
@@ -1336,18 +1376,18 @@
         <p>You're tied at ${tp(top[0].tot)} with ${ev.po.alive.map((id) => `<b>${esc(W[id].name)}</b>`).join(", ")}. Sudden death on the 18th.</p>
         <div class="homeBtns"><button class="hbtn" id="poPlay"><b>Play the playoff</b><small>Hole 18, sudden death</small></button><button class="hbtn" id="poSim"><b>Sim it</b><small></small></button></div>`, true);
       $("poPlay").onclick = () => this.launch([17], { kind: "playoff", course: ev.course, weather: ev.weather });
-      $("poSim").onclick = () => { ev.playoffWinner = [...ev.po.alive, "me"].sort((x, y) => this.mRound(W[x], ev) + gauss() - this.mRound(W[y], ev) - gauss())[0]; this.finishEvent(); };
+      $("poSim").onclick = () => { ev.playoffWinner = [...ev.po.alive, "me"].sort((x, y) => this.mRound(W[x], ev) + gauss() - this.mRound(W[y], ev) - gauss())[0]; this.finishEvent(); };   // mRound(me) includes range nerves
     },
 
     // ================================================================== ARCADE RANGE CHALLENGE (quick practice / training drill)
-    arcade(mode) {
+    arcade(mode, onDone) {
       const st = this.st, e = this.curEvent(), W = st.world;
       const pros = shuffle(Object.values(W).filter((p) => p.real)).slice(0, 3).map((p) => ({ name: p.name, ovr: p.ovr, score: 0 }));
-      Golf.UI.modal(`<div class="crKind">${mode === "drill" ? "TRAINING DRILL" : "QUICK PRACTICE"} · RANGE CHALLENGE</div><h2>Closest to the pin</h2>
+      Golf.UI.modal(`<div class="crKind">${mode === "drill" ? "TRAINING DRILL" : mode === "nerves" ? "WAITING ON THE FIELD" : "QUICK PRACTICE"} · RANGE</div><h2>${mode === "nerves" ? "Stay loose" : "Closest to the pin"}</h2>
         <div class="arcWrap"><canvas id="arc" width="640" height="380"></canvas><div class="arcSide"><div class="lbl">PRACTICE GROUP</div><div id="arcLb"></div><div class="msub" id="arcHelp">Click / Space: start the power bar · click again to set power · click a third time to set accuracy (stop in the middle)</div></div></div>
         <div class="btns"><button class="btn alt" id="arcQuit">Quit</button></div>`, true);
       const cv = $("arc"), g = cv.getContext("2d"), Wd = cv.width, Ht = cv.height;
-      const S = { shot: 0, n: 6, phase: "idle", t: 0, power: 0, acc: 0, total: 0, msg: "", msgT: 0, fly: null, marks: [] };
+      const S = { shot: 0, n: mode === "nerves" ? 5 : 6, phase: "idle", t: 0, power: 0, acc: 0, total: 0, msg: "", msgT: 0, fly: null, marks: [] };
       const newTarget = () => { S.dist = Math.round(70 + rnd() * 140); S.lat = Math.round((rnd() - 0.5) * 30); S.wind = Math.round((rnd() - 0.5) * 30); };
       newTarget();
       const Y = (yd) => Ht - 34 - yd * 1.45, X = (yd) => Wd / 2 + yd * 1.45;
@@ -1419,10 +1459,14 @@
       const key = (ev) => { if (ev.code === "Space") { ev.preventDefault(); click(); } };
       cv.onclick = click; window.addEventListener("keydown", key);
       const close = () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", key); };
-      $("arcQuit").onclick = () => { close(); this.showHub(mode === "drill" ? "train" : "home"); };
+      $("arcQuit").onclick = () => { close(); if (onDone) onDone(S.total / (S.n * 100)); else this.showHub(mode === "drill" ? "train" : "home"); };
       const finish = () => {
         close();
         const frac = U.clamp(S.total / (S.n * 100), 0, 1.3), rank = [S.total, ...pros.map((p) => p.score)].sort((a, b) => b - a).indexOf(S.total) + 1;
+        if (onDone) {
+          Golf.UI.modal(`<h2>${frac > 0.6 ? "Calm and dialed in" : frac > 0.3 ? "A few loose ones" : "Nerves are showing"}</h2><p>Range score ${S.total}. ${frac > 0.6 ? "You're ready if it goes extra holes." : "That could carry into a playoff."}</p><div class="btns"><button class="btn" id="crOk">Back to the leaderboard</button></div>`, true);
+          $("crOk").onclick = () => onDone(frac); return;
+        }
         let reward;
         if (mode === "practice" && e) {
           const know = (st.aids || []).includes("sim") ? 0.15 : 0;
@@ -1438,6 +1482,15 @@
         Golf.UI.modal(`<h2>Range challenge: ${ord(rank)} of 4</h2><p>Score <b>${S.total}</b></p><p>${reward}</p><div class="btns"><button class="btn" id="crOk">Continue</button></div>`, true);
         $("crOk").onclick = () => this.showHub(mode === "drill" ? "train" : "home");
       };
+    },
+
+    showClubhouse(me, chasers) {
+      const ev = this.ev, W = this.st.world;
+      Golf.UI.modal(`<div class="crKind">${esc(ev.name)}</div><h2>Clubhouse leader at ${tp(me.tot)}</h2>
+        <p>${chasers.slice(0, 4).map((r) => `<b>${esc(W[r.id].name)}</b> ${tp(r.tot)} thru ${r.thru}`).join(" · ")} — still on the course.</p>
+        <p class="msub">Head to the range and stay loose. Bad range shots = more nerves if it goes to a playoff.</p>
+        <div class="btns"><button class="btn" id="chRange">Go to the range (5 balls)</button></div>`, true);
+      $("chRange").onclick = () => this.arcade("nerves", (frac) => { ev.nerves = +U.clamp(1 - frac, 0, 1).toFixed(2); this.save(); this.roundComplete(); });
     },
 
     // ================================================================== practice rounds
@@ -1632,24 +1685,24 @@
       let body = "";
       if (slot === "balls") {
         const free = this.ballSponsor();
-        body = `<div class="msub">Balls wear out after about ${GR.ballLife} hits and are gone if they find water or go OB. Run out and you play a scuffed generic ball (shorter, less spin, less accurate).${free ? ` <b>${esc(free)}</b> ship you 2 dozen of your gamer ball every week.` : ""}</div>
-          <table class="crTbl"><tr><th>Ball</th><th>In stock</th><th>Current ball</th><th>Buy</th></tr>${GR.balls.map(([id, n, doz, fx, d]) => `<tr class="${g.ball === id ? "me" : ""}"><td><b>${n}</b><br><small>${d} · ${fxTxt(fx)}</small></td><td>${g.stock[id] || 0}</td><td>${g.stock[id] ? `${Math.max(0, Math.round(100 - (g.wear[id] || 0) / GR.ballLife * 100))}% life` : "—"}</td>
+        body = `<div class="msub">~${GR.ballLife} hits per ball · water/OB = lost${free ? ` · ${esc(free)} restock you weekly` : ""}</div>
+          <table class="crTbl"><tr><th>Ball</th><th>In stock</th><th>Current ball</th><th>Buy</th></tr>${GR.balls.map(([id, n, doz, fx, d]) => `<tr class="${g.ball === id ? "me" : ""}"><td title="${esc(d + " · " + fxTxt(fx))}"><b>${n}</b></td><td>${g.stock[id] || 0}</td><td>${g.stock[id] ? `${Math.max(0, Math.round(100 - (g.wear[id] || 0) / GR.ballLife * 100))}% life` : "—"}</td>
             <td>${GR.packs.map(([pk, pn, qty, mul]) => `<button class="btn mini" data-pack="${id}:${pk}">${pn} ${money(Math.round(doz * mul))}</button>`).join(" ")} ${g.ball === id ? '<span class="tag maj">GAMER</span>' : g.stock[id] ? `<button class="btn alt mini" data-ball="${id}">Play this</button>` : ""}</td></tr>`).join("")}</table>
           ${!this.ballInPlay() ? '<p class="neg"><b>You have none of your gamer ball left.</b> Buy some or switch balls.</p>' : ""}
-          <div class="lbl">CONSUMABLE BALLS <small>(boost for one tournament)</small></div><div class="opts">${GR.consumables.map(([id, n, cost, fx]) => `<button class="opt ${g.consActive === id ? "on" : ""}" data-cons="${id}"><b>${n}</b><small>${fxTxt(fx)} · owned ${g.cons[id] || 0}<br>${money(cost)} each · tap again to use next event</small></button>`).join("")}</div>`;
+          <div class="lbl">ONE-EVENT BOOST BALLS</div><div class="opts">${GR.consumables.map(([id, n, cost, fx]) => `<button class="opt mini ${g.consActive === id ? "on" : ""}" data-cons="${id}" title="${fxTxt(fx)} · tap again to load for next event">${n} <small>×${g.cons[id] || 0} · ${money(cost)}</small></button>`).join("")}</div>`;
       } else {
         const fam = this.slotFam(slot), own = g.own[slot] || {}, use = g.use[slot];
         const m = GR.models[fam].find((x) => x[0] === use) || GR.models[fam][0], lvl = own[use] || 1, slots = fam === "putter" ? lvl - 1 : lvl, fits = (g.fit[slot] || {})[use] || [];
         body = `${inBag.has(slot) ? "" : '<p class="msub">This club isn\'t in your current bag (change your bag in Settings).</p>'}
-          <div class="opts">${GR.models[fam].map((mm) => `<button class="opt ${use === mm[0] ? "on" : ""}" data-model="${mm[0]}"><b>${mm[1]}</b><small>${mm[4]} · ${fxTxt(mm[3])}<br>${own[mm[0]] ? `Owned · Lv ${own[mm[0]]}${use === mm[0] ? " · in the bag" : ""}` : money(this.modelCost(slot, mm))}</small></button>`).join("")}</div>
+          <div class="opts">${GR.models[fam].map((mm) => `<button class="opt ${use === mm[0] ? "on" : ""}" data-model="${mm[0]}" title="${esc(mm[4] + " · " + fxTxt(mm[3]))}"><b>${mm[1]}</b><small>${own[mm[0]] ? `Lv ${own[mm[0]]}${use === mm[0] ? " · in bag" : ""}` : money(this.modelCost(slot, mm))}</small></button>`).join("")}</div>
           <div class="crShopBox"><div><b>${esc(GR.slots[slot][1])}: ${esc(m[1])}</b> · Level ${lvl}/5 · ${slots} fitting slot${slots === 1 ? "" : "s"}${fam === "putter" ? " (putters open their first slot at Lv 2)" : ""}</div>
-            <div class="msub">Total effect: ${fxTxt(this.gearFx(slot))}</div>
+            <div class="msub">${fxTxt(this.gearFx(slot))}</div>
             ${lvl < 5 ? `<button class="btn" id="gLvl">Level up to ${lvl + 1} — ${money(this.levelCost(slot, lvl))}</button>` : '<span class="tag maj">MAX LEVEL</span>'}
-            <div class="lbl">FITTINGS</div><div class="opts">${GR.fittings.filter((f) => f[3].includes(fam)).map(([id, n, fx]) => `<button class="opt mini ${fits.includes(id) ? "on" : ""}" data-fit="${id}">${n} <small>${fxTxt(fx)}${fits.includes(id) ? " · fitted (tap to remove)" : " · " + money(GR.fitCost)}</small></button>`).join("")}</div>
-            <div class="msub">${fits.length}/${slots} slots used. Removing a fitting frees the slot (fittings aren't refunded).</div></div>`;
+            <div class="lbl">FITTINGS</div><div class="opts">${GR.fittings.filter((f) => f[3].includes(fam)).map(([id, n, fx]) => `<button class="opt mini ${fits.includes(id) ? "on" : ""}" data-fit="${id}" title="${fxTxt(fx)}">${n.replace(" fitting", "")} <small>${fits.includes(id) ? "✓" : money(GR.fitCost)}</small></button>`).join("")}</div>
+            <div class="msub">${fits.length}/${slots} slots</div></div>`;
       }
-      const staff = Object.entries(D.STAFF).map(([k, s]) => `<div class="setupRow"><div class="lbl">${s.name.toUpperCase()} <small>${s.desc}</small></div><div class="opts">${s.tiers.map(([n, sal, pct], i) => `<button class="opt ${st.staff[k] === i ? "on" : ""}" data-staff="${k}" data-i="${i}"><b>${n}</b><small>${sal ? money(sal) + "/week" : "Free"}${pct ? ` + ${Math.round(pct * 100)}% of winnings` : ""}</small></button>`).join("")}</div></div>`).join("");
-      return `<div class="msub">Career only: every wood, hybrid and putter is its own purchase; irons come as long and short sets; wedges as a set. Sets level up and take fittings like in PGA TOUR 2K25 (brands stay cosmetic). Bank ${money(st.money)} · weekly costs ${money(this.expenses())}</div>
+      const staff = Object.entries(D.STAFF).map(([k, s]) => `<div class="setupRow"><div class="lbl">${s.name.toUpperCase()}</div><div class="opts">${s.tiers.map(([n, sal, pct], i) => `<button class="opt mini ${st.staff[k] === i ? "on" : ""}" data-staff="${k}" data-i="${i}" title="${esc(s.desc)}">${n} <small>${sal ? money(sal) + "/wk" : "Free"}${pct ? ` +${Math.round(pct * 100)}%` : ""}</small></button>`).join("")}</div></div>`).join("");
+      return `<div class="msub">Bank ${money(st.money)} · weekly ${money(this.expenses())}</div>
         <div class="crTabs">${tabs}</div>${body}<h3>Staff</h3>${staff}`;
     },
     /** An equipment sponsor that makes balls keeps you stocked. */
@@ -1700,10 +1753,29 @@
         <div class="setupRow"><div class="lbl">TRAINING FOCUS</div><div class="opts">${attrs.map(([k, n]) => `<button class="opt mini ${st.focus === k ? "on" : ""}" data-focus="${k}">${n} <small>${Math.round(st.attrs[k])} · x${this.trainMul(k).toFixed(2)}</small></button>`).join("")}</div></div>
         <div class="setupRow"><div class="lbl">WEEKLY INTENSITY</div><div class="opts">${Object.entries(GR.intensity).map(([k, [n, cost, mul]]) => `<button class="opt ${I === k ? "on" : ""}" data-int="${k}"><b>${n}</b><small>Focus growth x${mul}${cost ? " · " + money(cost) + "/week" : " · free"}</small></button>`).join("")}</div></div>
         <div class="setupRow"><div class="lbl">TRAINING AIDS <small>(one-time buys, permanent)</small></div><div class="opts">${GR.aids.map(([id, n, cost, fx]) => `<button class="opt ${aids.includes(id) ? "on" : ""}" data-aid="${id}"><b>${n}</b><small>${Object.entries(fx).map(([k, v]) => `${k === "all" ? "All" : k === "know" ? "Course knowledge" : ({ drive: "Power", acc: "Accuracy", app: "Approach", sg: "Short game", putt: "Putting", comp: "Composure" })[k]} +${Math.round(v * 100)}%`).join(", ")} · ${aids.includes(id) ? "Owned" : money(cost)}</small></button>`).join("")}</div></div>
+        ${this.lifeUI()}
         <div class="homeBtns"><button class="hbtn" id="trDrill"><b>Range challenge</b><small>Arcade drill: bonus growth for your focus this week${st.drillWeek === st.week + st.year * 100 ? " (done this week)" : ""}</small></button></div>`;
     },
+    lifeUI() {
+      const st = this.st, L = D.LIFE, l = this.life(), base = L.base[st.tour] || [0, 0];
+      return `<div class="setupRow"><div class="lbl">TRAVEL & LIFESTYLE <small>· ${money(this.lifeCost())}/wk · rest ${this.restPts()}</small></div>
+        <div class="opts">${L.travel.map(([n, m, r], i) => `<button class="opt mini ${l.travel === i ? "on" : ""}" data-trav="${i}">${n} <small>${l.owned.includes("jet") && i === 3 ? "$2,000" : money(base[0] * m)}</small></button>`).join("")}</div>
+        <div class="opts">${L.lodging.map(([n, m, r], i) => `<button class="opt mini ${l.lodging === i ? "on" : ""}" data-lodg="${i}">${n} <small>${money(base[1] * m)}</small></button>`).join("")}</div>
+        <div class="opts">${L.extras.map(([id, n, cost]) => `<button class="opt mini ${l.extras.includes(id) ? "on" : ""}" data-ext="${id}">${n} <small>${money(cost)}/wk</small></button>`).join("")}
+          ${L.buys.map(([id, n, cost]) => `<button class="opt mini ${l.owned.includes(id) ? "on" : ""}" data-lbuy="${id}">${n} <small>${l.owned.includes(id) ? "Owned" : money(cost)}</small></button>`).join("")}</div></div>`;
+    },
     wire_train() {
-      const st = this.st, GR = D.GEAR;
+      const st = this.st, GR = D.GEAR, l = this.life();
+      const re = () => { this.save(); this.showHub("train"); };
+      document.querySelectorAll("[data-trav]").forEach((b) => (b.onclick = () => { l.travel = +b.dataset.trav; re(); }));
+      document.querySelectorAll("[data-lodg]").forEach((b) => (b.onclick = () => { l.lodging = +b.dataset.lodg; re(); }));
+      document.querySelectorAll("[data-ext]").forEach((b) => (b.onclick = () => { const id = b.dataset.ext; l.extras = l.extras.includes(id) ? l.extras.filter((x) => x !== id) : l.extras.concat([id]); re(); }));
+      document.querySelectorAll("[data-lbuy]").forEach((b) => (b.onclick = () => {
+        const id = b.dataset.lbuy, B = D.LIFE.buys.find((x) => x[0] === id); if (l.owned.includes(id)) return;
+        if (st.money < B[2]) { Golf.UI.toast("Not enough money", 1500); return; }
+        st.money -= B[2]; l.owned.push(id); if (id === "jet") l.travel = 3;
+        this.news(`${st.name} buys ${B[1].toLowerCase().replace("your own ", "a ")}`, B[3], "press"); re();
+      }));
       document.querySelectorAll("[data-focus]").forEach((b) => (b.onclick = () => { st.focus = b.dataset.focus; this.save(); this.showHub("train"); }));
       document.querySelectorAll("[data-int]").forEach((b) => (b.onclick = () => {
         const k = b.dataset.int, cost = GR.intensity[k][1];

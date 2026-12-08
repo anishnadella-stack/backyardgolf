@@ -232,6 +232,15 @@
     intensity: { light: ["Light", 0, 0.75], standard: ["Standard", 0, 1], intense: ["Intense (extra coaching hours)", 2500, 1.35], camp: ["Elite camp", 8000, 1.7] },
   };
 
+  /** Travel & lifestyle. Weekly costs scale with the tour; rest points make you fresher (better scores, less pressure, faster growth). */
+  const LIFE = {
+    base: { mini: [600, 500], kft: [1800, 1200], pga: [4500, 3000], liv: [0, 0], college: [0, 0] },   // [travel, lodging] per week
+    travel: [["Economy flights / driving", 0.6, 0], ["Business class", 1, 1], ["First class", 1.8, 2], ["Private jet charter", 6, 3]],
+    lodging: [["Budget motel", 0.5, 0], ["Hotel", 1, 1], ["Rental house near the course", 1.8, 2], ["Luxury suite", 3, 3]],
+    extras: [["physio", "Physio & massage", 1500, 1], ["chef", "Private chef & nutritionist", 2500, 1], ["psych", "Sports psychologist", 3000, 0]],
+    buys: [["rv", "Tour RV", 180000, "Free motel-level lodging on the Mini Tour / Korn Ferry Tour"], ["jet", "Your own private jet", 12000000, "Private-jet travel for fuel only ($2,000/week)"]],
+  };
+
   /**
    * CAREER GOALS — stat chasing. [id, name, desc, key, target, reward $]. key = what's counted (see Career.goalVal).
    */
@@ -274,5 +283,5 @@
     { id: "bmw", name: "BMW", cat: "auto", shape: "circle", col: "#1c69d4", col2: "#ffffff", base: 120000, need: 3 },
   ];
 
-  Golf.CareerData = { GOALS, RECORDS, WEEKLY, GEAR, QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
+  Golf.CareerData = { LIFE, GOALS, RECORDS, WEEKLY, GEAR, QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
 })();

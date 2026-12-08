@@ -74,7 +74,7 @@
     let result = "timeout", restSurface = null, treeCool = 0, cupCool = 0, shrubHit = null;
     // rolling state
     let rollDir = null, wb = 0, sliding = false, maxBack = 1.5;
-    const backAllow = L.spinBack ?? 1;   // 0 = ball checks but never spins backward
+    const backAllow = (L.spinBack ?? 1) * (hole && hole.backMul != null ? hole.backMul : 1);   // 0 = ball checks but never spins backward; firm links greens cut it
     // Earned spin-back: the ball skips forward a few times before the spin bites
     const skips = backAllow > 0.05 && L.spinBack != null ? (backAllow > 0.55 && !(L.bite > 1.3) ? 3 : 2) : 0;
     let contactN = 0, movedBack = false, spinRec = 0;

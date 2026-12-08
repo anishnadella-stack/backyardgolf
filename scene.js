@@ -991,7 +991,41 @@
       const sp = 7 + Math.random() * 3, side = (Math.random() - 0.5) * 1.5;
       (this.divots = this.divots || []).push({ m: chunk, v: new T.Vector3(ux * sp + uy * side, 4.2 + Math.random() * 1.5, uy * sp - ux * side), w: new T.Vector3(8 + Math.random() * 6, Math.random() * 4, Math.random() * 3), done: false, rest: 0 });
     },
-    clearDivots() { if (this.dynGroup) { for (const c of [...this.dynGroup.children]) { this.dynGroup.remove(c); c.geometry && c.geometry.dispose(); } } this.divots = []; },
+    /** A spray of sand out of the bunker (explosion shots). */
+    spawnSand(ball, aim, color, power = 1) {
+      const N = 220, pos = new Float32Array(N * 3), vel = [];
+      const ux = Math.sin(aim), uy = -Math.cos(aim), z = this.holeHeight(ball.x, ball.y);
+      for (let i = 0; i < N; i++) {
+        pos[i * 3] = ball.x + (Math.random() - 0.5) * 0.25; pos[i * 3 + 1] = z + 0.03; pos[i * 3 + 2] = ball.y + (Math.random() - 0.5) * 0.25;
+        const sp = (2 + Math.random() * 5) * power, side = (Math.random() - 0.5) * 3.2 * power;
+        vel.push(new T.Vector3(ux * sp + uy * side, (2.5 + Math.random() * 5.5) * power, uy * sp - ux * side));
+      }
+      const g = new T.BufferGeometry(); g.setAttribute("position", new T.BufferAttribute(pos, 3));
+      const c = new T.Color(color || "#efe4cb").multiplyScalar(0.86);
+      const pts = new T.Points(g, new T.PointsMaterial({ color: c, size: 0.11, transparent: true, opacity: 0.95, depthWrite: false }));
+      this.dynGroup = this.dynGroup || (() => { const gg = new T.Group(); this.scene.add(gg); return gg; })();
+      this.dynGroup.add(pts);
+      (this.sands = this.sands || []).push({ pts, vel, t: 0 });
+      // a crater where the club entered the sand
+      const scar = new T.Mesh(new T.CircleGeometry(1, 16), new T.MeshLambertMaterial({ color: new T.Color(color || "#efe4cb").multiplyScalar(0.78), transparent: true, opacity: 0.85, depthWrite: false }));
+      scar.rotation.x = -Math.PI / 2; scar.rotation.z = -aim; scar.scale.set(0.22, 0.4, 1); scar.position.set(ball.x, z + 0.012, ball.y); this.dynGroup.add(scar);
+    },
+    updateSand(dt) {
+      for (const s of this.sands || []) {
+        if (s.done) continue;
+        s.t += dt; const a = s.pts.geometry.attributes.position;
+        for (let i = 0; i < s.vel.length; i++) {
+          const v = s.vel[i]; v.y -= 9.8 * dt; v.multiplyScalar(1 - 0.6 * dt);
+          let y = a.getY(i) + v.y * dt / 0.9144; const g = this.holeHeight(a.getX(i), a.getZ(i)) + 0.02;
+          if (y < g) { y = g; v.set(0, 0, 0); }
+          a.setXYZ(i, a.getX(i) + v.x * dt / 0.9144, y, a.getZ(i) + v.z * dt / 0.9144);
+        }
+        a.needsUpdate = true;
+        s.pts.material.opacity = Math.max(0, 0.95 - Math.max(0, s.t - 1.2) * 0.8);
+        if (s.t > 2.6) { s.done = true; this.dynGroup.remove(s.pts); s.pts.geometry.dispose(); }
+      }
+    },
+    clearDivots() { if (this.dynGroup) { for (const c of [...this.dynGroup.children]) { this.dynGroup.remove(c); c.geometry && c.geometry.dispose(); } } this.divots = []; this.sands = []; },
     updateDivots(dt) {
       for (const d of this.divots || []) {
         if (d.done) continue;
@@ -1377,7 +1411,7 @@
       }
       if (this.rippleTex) { const rs = 1 + (this.rainLevel || 0) * 1.5; this.rippleTex.offset.x = this.time * 0.006 * rs; this.rippleTex.offset.y = this.time * 0.004 * rs; }
       this.updateRain(dt); this.updateSplashes(dt);
-      this.updateDivots(dt);
+      this.updateDivots(dt); this.updateSand(dt);
       if (this.swayU) {
         this.swayU.uTime.value = this.time;
         this.swayU.uSway.value = Math.max(0, mph - 5) * (this.hiQ() ? 0.022 : 0.012);
@@ -1398,7 +1432,8 @@
       this.ballGlow.scale.setScalar(U.clamp(dcam / 30, 1, 14));
       this.ballGlow.visible = this.ball.visible && dcam > 12;
       this.ballMark.position.copy(this.ball.position); this.ballMark.position.y += 0.05;
-      this.ballMark.visible = this.ball.visible && dcam > 9;
+      const st = Golf.Game && Golf.Game.state && Golf.Game.state.state;
+      this.ballMark.visible = this.ball.visible && dcam > 9 && st !== "flight" && st !== "replay" && st !== "holed";   // no outline while following the ball
       this.ballMark.material.opacity = U.clamp((dcam - 9) / 15, 0, 1);
       this.renderer.render(this.scene, this.camera);
     },
