@@ -9,6 +9,7 @@
 (function () {
   const U = Golf.util, F = Golf.fmt;
   const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
 
   const G = {
     state: "menu", player: "Player",
@@ -51,6 +52,8 @@
       Golf.Online.boot();
       this.last = performance.now();
       requestAnimationFrame((t) => this.loop(t));
+      const sp = $("splash");
+      if (sp) { const gone = () => { sp.classList.add("gone"); setTimeout(() => sp.remove(), 900); }; sp.onclick = gone; setTimeout(gone, Math.max(1800, 3000 - (performance.now() - (window.__t0 || 0)))); }
     },
 
     club() { return Golf.Clubs.clubs[G.clubIdx]; },
@@ -60,6 +63,11 @@
     /** setup: { tees: "tips"|"standard"|"reds", wind: key of WIND_PRESETS, start: first hole index } */
     startRound(ci, setup, opts = {}) {
       setup = { tees: "tips", wind: "course", weather: "clear", start: 0, ...(setup || (G.courseIdx === ci && G.setup) || {}) };
+      if (setup.weather === "changing") {   // a front that moves through (or clears) part-way round, and a breeze that builds
+        const base = U.pick ? U.pick(["clear", "overcast", "rain"]) : ["clear", "overcast", "rain"][Math.floor(Math.random() * 3)];
+        const to = base === "rain" ? (Math.random() < 0.6 ? "overcast" : "holy") : base === "clear" ? (Math.random() < 0.6 ? "overcast" : "rain") : (Math.random() < 0.5 ? "rain" : "clear");
+        setup = { ...setup, weather: base, wxChange: { at: 4 + Math.floor(Math.random() * 10), to }, windTrend: 0.2 + Math.random() * 0.5 };
+      }
       G.courseIdx = ci; G.course = COURSES[ci]; G.holes = []; G.scores = Array(COURSES[ci].holes.length).fill(null);
       G.setup = setup; G.mode = opts.mp ? "mp" : "round"; G.cups = null; Golf.UI.practiceHud(null);
       if (Golf.Net && Golf.Net.online) G.player = Golf.Net.user.name;
@@ -77,12 +85,63 @@
       this.loadHole(G.order[0]);
       if (!this.prefs.tutorialDone) setTimeout(() => Golf.UI.tutorial(), 600);
     },
+    /** Weather for the hole about to be played: rounds can change part-way (setup.wxChange = { at: holes played, to }). */
+    weatherNow() {
+      if (!((G.mode === "round" || G.mode === "mp") && G.setup)) return "clear";
+      const S = G.setup, ch = S.wxChange;
+      return ch && (G.roundPos || 0) >= ch.at ? ch.to : S.weather || "clear";
+    },
+    // ------------------------------------------------------------------ attract mode (home screen background)
+    ATTRACT: [["cliffs", 6], ["stadium", 16], ["magnolia", 11], ["kapalua", 17], ["riviera", 9], ["harbour", 17], ["oldlinks", 0], ["torrey", 2], ["scottsdale", 15], ["straits", 6]],
+    startAttract() {
+      if (G.mode === "attract" && G.hole) return;
+      if (G.hole && G.mode !== "attract") return;   // a round is paused behind the menus
+      this.attractNext();
+    },
+    attractNext() {
+      if (!document.body.classList.contains("attractOn")) { G.attractPending = true; return; }
+      const list = this.ATTRACT.filter(([id]) => COURSES.some((c) => c.id === id));
+      const [id, h] = list[(G.attractK = ((G.attractK ?? Math.floor(Math.random() * list.length)) + 1) % list.length)];
+      const ci = COURSES.findIndex((c) => c.id === id), C = COURSES[ci];
+      G.courseIdx = ci; G.course = C; G.holes = []; G.scores = Array(C.holes.length).fill(null); G.career = null;
+      G.setup = { tees: "tips", wind: "calm", weather: Math.random() < 0.8 ? "clear" : "overcast" }; G.mode = "attract";
+      G.tee = Golf.Course.teePlan(C, "tips"); G.order = [Math.min(h, C.holes.length - 1)]; G.roundPos = 0;
+      Golf.Shot.mods = null; G.pressure = 0; Golf.Swing.pressure = 0;
+      const P = this.prefs, Gf = Golf.Golfer, pros = Golf.CareerData ? Object.entries(Golf.CareerData.LOOKS) : [];
+      if (pros.length && Math.random() < 0.6) { const [pid, look] = pros[Math.floor(Math.random() * pros.length)]; Gf.setStyle(look.lefty ? "phil" : "scott", look); G.attractWho = (Golf.CareerData.PROS.find((p) => p.id === pid) || { name: "" }).name; }
+      else { Gf.setStyle(P.style || "scott", (P.looks || {})[P.style || "scott"]); G.attractWho = P.name || ""; }
+      Golf.Scene._attractTod = true; Golf.Scene.setTimeOfDay(["late", "sunset", "late", "morning"][Math.floor(Math.random() * 4)]);   // golden-hour TV look
+      this.loadHole(G.order[0]);
+      this.endIntro();
+      G.attractT = -2.5;
+      const cap = $("attractCap"); if (cap) cap.innerHTML = `<small>NOW SHOWING</small><b>${esc(C.name)}</b><span>Hole ${G.order[0] + 1} · Par ${G.hole.par}${G.attractWho ? " · " + esc(G.attractWho) : ""}</span>`;
+    },
+    /** Called every frame on the home screen: the pro plays the hole by themselves. */
+    attractTick(dt) {
+      if (G.state === "intro" && Golf.Camera.t > 4.4) this.endIntro();
+      if (G.state === "address" && G.predDirty) { G.predDirty = 0; this.computePrediction(); G.attractT = Math.min(G.attractT || 0, -1.2); }
+      if (G.state === "address" && G.pred) {
+        G.attractT = (G.attractT || 0) + dt;
+        const p = Math.min(1, G.pred.power || 1), Gf = Golf.Golfer, putt = this.club().putter;
+        const bt = putt ? 0.7 : 1.0, ft = putt ? 0.45 : 0.28;
+        if (G.attractT > 0 && G.attractT < bt) Gf.drive(p * U.smooth(0, 1, G.attractT / bt), 0, "back");
+        else if (G.attractT >= bt && G.attractT < bt + ft) Gf.drive(p, (G.attractT - bt) / ft, "forward");
+        else if (G.attractT >= bt + ft) {
+          G.attractT = -2.2;
+          const g = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.12;
+          this.strike({ power: p * (1 + g() * 0.05), tempoErr: g(), pathErr: g(), quality: 0.96, overswing: 0, grade: "Perfect", tempoText: "", pathText: "" });
+        }
+      } else if (G.state === "address" && !G.pred) this.computePrediction();
+      if (G.state === "flight") { if (this.playback(dt, G.lastShot, false)) this.onRest(); }
+      if (G.state === "rest") { G.restT += dt; if (G.restT > 2.2) this.toAddress(); }
+    },
     windRange() {
       const w = Game.WIND_PRESETS[(G.setup || {}).wind] || Game.WIND_PRESETS.course;
       return w.range || G.course.wind;
     },
 
     loadHole(i) {
+      if (G.mode !== "attract" && Golf.Scene._attractTod) { Golf.Scene._attractTod = false; Golf.Scene.setTimeOfDay(Golf.Scene.gfx.tod); }
       const def = G.course.holes[i];
       const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? ((q) => (q === "ultra" ? "high" : q))(this.prefs.quality || "standard") : null });
       // pins vary by the day: Thursday generous -> Sunday tucked (career), a random mix otherwise
@@ -93,9 +152,12 @@
       Golf.Scene.clearDivots && Golf.Scene.clearDivots();
       if (G.flagIn == null) G.flagIn = true;
       H.flagIn = G.flagIn; Golf.Scene.setFlagIn(G.flagIn);
-      Golf.Env.weather = (G.mode === "round" || G.mode === "mp") && G.setup ? G.setup.weather || "clear" : "clear";
+      const prevWx = Golf.Env.weather;
+      Golf.Env.weather = this.weatherNow();
       Golf.Scene.setWeather && Golf.Scene.setWeather(Golf.Env.weather);
+      if (G.roundPos > 0 && prevWx !== Golf.Env.weather) setTimeout(() => Golf.UI.toast({ rain: "🌧 Rain has moved in — the turf is getting heavy", holy: "⛈ The skies have opened", clear: "☀ The rain has cleared", overcast: "☁ Clouds rolling in" }[Golf.Env.weather] || "Weather change", 3200), 3600);
       Golf.Env.randomize(this.windRange());
+      if (G.setup && G.setup.windTrend && G.mode !== "mp") Golf.Env.wind.mph = Math.max(0, Math.round(Golf.Env.wind.mph * (1 + G.setup.windTrend * (G.roundPos || 0) / 17)));
       if (G.mode === "mp") Golf.Multi.applyHole(H);   // everyone gets the same pin, wind and temperature
       Golf.Env.firmness = G.course.firmness ?? 1;
       if (G.career && Golf.Career) Golf.Career.beforeHole(i, H);     // sims skipped holes, pressure, major setup
@@ -113,12 +175,13 @@
       G.state = "intro";
       $("skipHint").classList.remove("hidden");
       Golf.UI.refresh();
-      Golf.UI.toast(`Hole ${i + 1} · Par ${H.par} · ${F.dist(H.total)}`, 3500);
+      if (G.mode !== "attract") Golf.UI.toast(`Hole ${i + 1} · Par ${H.par} · ${F.dist(H.total)}`, 3500);
     },
 
     endIntro() {
       if (G.state !== "intro") return;
       $("skipHint").classList.add("hidden");
+      if (G.pendingCut) { const cut = G.pendingCut; G.pendingCut = null; if (this.cutaway(cut)) return; }
       G.state = "address";
       this.addressCamera(false);
       this.markPred();
@@ -139,6 +202,7 @@
     },
 
     finishHole(strokes, pickedUp) {
+      if (G.mode === "attract") { setTimeout(() => this.attractNext(), 1500); return; }
       G.scores[G.hi] = strokes;
       if (G.mode === "mp") {
         Golf.Multi.holed(strokes);
@@ -340,8 +404,12 @@
       // bunker shots throw sand (more for splash/explosion shots)
       if (G.lie === "bunker" && !club.putter) Golf.Scene.spawnSand(G.ball, G.aim, G.course.theme.bunker, G.type === "splash" ? 1 : 0.65);
       // full iron / wedge shots off turf take a divot (flies out ahead, leaves a scar)
-      if ((club.type === "iron" || club.type === "wedge") && (sim.carry || 0) > 80 && ["fairway", "firstCut", "rough", "tee", "deep"].includes(G.lie))
-        Golf.Scene.spawnDivot(G.ball, G.aim, U.clamp(0.8 + (club.loft - 20) / 40, 0.8, 1.6) * (G.lie === "tee" ? 0.7 : 1), G.course.theme.fairway);
+      // divot size: wedges and short irons dig the biggest (steeper, shorter shots); long irons skim a thin strip; pitches take a small one, chips just brush
+      if ((club.type === "iron" || club.type === "wedge" || club.type === "hybrid") && (sim.carry || 0) > 25 && G.type !== "chip" && ["fairway", "firstCut", "rough", "tee", "deep"].includes(G.lie)) {
+        const byDist = U.clamp(1.75 - (sim.carry || 0) / 150, 0.45, 1.6), byType = { pitch: 0.75, flop: 0.6, punch: 1.15, stinger: 0.8, knock: 0.9 }[G.type] || 1;
+        const sz = byDist * byType * (club.type === "hybrid" ? 0.55 : 1) * (G.lie === "tee" ? 0.6 : G.lie === "rough" || G.lie === "deep" ? 0.8 : 1) * (Golf.Env.wx().plug ? 1.25 : 1);
+        Golf.Scene.spawnDivot(G.ball, G.aim, sz, G.course.theme.fairway, U.clamp((club.loft - 18) / 40, 0.2, 1));
+      }
       Golf.Scene.clearTracer(); Golf.Scene.showAim({ visible: false }); Golf.Scene.showPutt(null, null);
       Golf.UI.result(null);
       if (G.debug) this.showDebug();
@@ -430,14 +498,14 @@
       if (shot.hb) setTimeout(() => Golf.UI.pulse(false), 900);
       if (G.mode === "range" || G.mode === "putting") { this.practiceRest(shot); return; }
       if (G.career && Golf.Career && G.career.kind !== "practice") Golf.Career.ballShot(sim, shot);   // balls wear out / get lost
-      if (Golf.Announcer) {   // the commentary box
+      if (Golf.Announcer && G.mode !== "attract") {   // the commentary box
         const nm = (G.career && Golf.Career.st ? Golf.Career.st.name : G.player) || "the player";
         const lieAfter = ["holed", "water", "oob"].includes(sim.result) ? null : H.surfaceAt(sim.rest.x, sim.rest.y);
         try { Golf.Announcer.shot({ name: nm.split(" ")[0] === nm ? nm : nm.split(" ").slice(-1)[0], shot, sim, hole: H, lieAfter, startLie: G.shotStart && G.shotStart.lie, strokes: G.strokes, pressure: G.pressure }); } catch (e) { console.warn("announcer", e); }
       }
       if (sim.result === "holed") {
         Golf.UI.toast(G.strokes === 1 ? "HOLE IN ONE!" : "In the hole!", 2500);
-        if (!shot.putt && G.shotStart.lie !== "green") {   // holed from off the green: replay it until the player clicks
+        if (!shot.putt && G.shotStart.lie !== "green" && G.mode !== "attract") {   // holed from off the green: replay it until the player clicks
           G.state = "holeReplay"; G.playT = 0; Golf.Scene.clearTracer(); Golf.UI.replayBar(true);
           Golf.UI.holeOutBanner(G.strokes === 1 ? "HOLE IN ONE!" : G.strokes - G.hole.par <= -2 ? "EAGLE!" : "HOLED OUT!");
           return;
@@ -447,6 +515,7 @@
         setTimeout(() => this.finishHole(G.strokes, false), 1600);
         return;
       }
+      if ((sim.result === "water" || sim.result === "oob") && G.mode === "attract") { G.ball = { ...shot.start }; G.lie = shot.start.lie || "fairway"; G.state = "rest"; G.restT = 0; return; }
       if (sim.result === "water" || sim.result === "oob") { this.offerRelief(shot); return; }
       G.ball = { x: sim.rest.x, y: sim.rest.y, z: H.heightAt(sim.rest.x, sim.rest.y) };
       G.lie = H.surfaceAt(G.ball.x, G.ball.y);
@@ -608,6 +677,107 @@
       Golf.Scene.clearTracer(); Golf.Scene.showAim({ visible: false });
       Golf.UI.toast("Replay", 1500);
     },
+    /**
+     * TV cutaway: another pro (a rival, the leader…) plays this hole earlier in the day and hits a great one.
+     * cut = { name, look, lefty, kind: "approach" | "par3" | "chip" | "bunker" | "putt" | "drive", caption }
+     * The shot is real physics: launch power and direction are solved so the ball finishes near the planned spot.
+     */
+    cutaway(cut) {
+      const H = G.hole, pin = H.pin, tee = H.tee, U2 = U;
+      const dirTo = (a, b) => Math.atan2(b.x - a.x, -(b.y - a.y));
+      const ptFromPin = (d, want, around) => {   // a spot ~d yds from the pin (back toward the tee, or anywhere round the green) on the wanted surface
+        const base = dirTo(pin, tee); let best = null;
+        const offs = around ? Array.from({ length: 24 }, (_, k) => (k % 2 ? -1 : 1) * Math.ceil(k / 2) * 0.26) : [0, 6, -6, 12, -12, 20, -20, 30, -30].map((o) => o / Math.max(30, d));
+        for (const dd of [d, d * 0.85, d * 1.15, d * 0.7, d * 1.3]) for (const off of offs) {
+          const ang = base + off, x = pin.x + Math.sin(ang) * dd, y = pin.y - Math.cos(ang) * dd, s = H.surfaceAt(x, y);
+          if (want.includes(s)) return { x, y, s };
+          if (!best && !["water", "oob"].includes(s)) best = { x, y, s };
+        }
+        return best;
+      };
+      let kind = cut.kind, start, lie, holeIt = false, endFt;
+      if (kind === "drive" && H.par === 3) kind = "par3";
+      if (kind === "par3" && H.par !== 3) kind = "approach";
+      if (kind === "par3") { start = { ...tee }; lie = "tee"; endFt = 2 + Math.random() * 8; holeIt = Math.random() < 0.06; }
+      else if (kind === "drive") { start = { ...tee }; lie = "tee"; }
+      else if (kind === "putt") { const d = 9 + Math.random() * 12, a = Math.random() * 6.28; start = { x: pin.x + Math.sin(a) * d, y: pin.y - Math.cos(a) * d }; if (H.surfaceAt(start.x, start.y) !== "green") { const r = Math.min(d, H.green.r * 0.7); start = { x: pin.x + Math.sin(a) * r, y: pin.y - Math.cos(a) * r }; } lie = "green"; holeIt = true; }
+      else if (kind === "chip" || kind === "bunker") {
+        const p = kind === "bunker" ? ptFromPin(12 + Math.random() * 14, ["bunker"], true) : ptFromPin(14 + Math.random() * 16, ["rough", "firstCut", "fringe"], true);
+        if (!p || (kind === "bunker" && p.s !== "bunker")) kind = "approach"; else { start = p; lie = p.s; holeIt = Math.random() < 0.35; endFt = 1 + Math.random() * 3; }
+      }
+      if (kind === "approach") { const p = ptFromPin(150 + Math.random() * 70, ["fairway"]); if (!p) return cut.retry ? false : this.cutaway({ ...cut, kind: "putt", retry: true }); start = p; lie = p.s; endFt = 2 + Math.random() * 7; holeIt = Math.random() < 0.05; }
+      start.z = H.heightAt(start.x, start.y);
+      // the target: the cup (or a few feet beside it)
+      const ra = Math.random() * 6.28, rr = holeIt ? 0 : (endFt || 4) / 3;
+      const goal = kind === "drive" ? null : { x: pin.x + Math.sin(ra) * rr, y: pin.y - Math.cos(ra) * rr };
+      const cl = Golf.Clubs.clubs, Sh = Golf.Shot, sw = (power) => ({ power, tempoErr: 0, pathErr: 0, quality: 1, overswing: 0, grade: "Perfect" });
+      const savedPressure = G.pressure; G.pressure = 0;
+      let sim = null, launch = null, clubIdx = 0, type = "normal";
+      try {
+        if (lie === "green") {
+          clubIdx = cl.findIndex((c) => c.putter); const D0 = Math.hypot(goal.x - start.x, goal.y - start.y), PS = Golf.Putting.scaleFor(D0 + 2, pin.z - start.z); let aim = dirTo(start, goal), pw = Golf.Putting.powerFor(H, start, aim, D0, PS), best = null;
+          for (let k = 0; k < 16; k++) {
+            const L0 = Golf.Putting.launch({ pos: { ...start }, aim, power: pw, scaleYd: PS, deterministic: true });
+            const s0 = Golf.Physics.simulate(L0, H, { rng: U.mulberry32(4242) });
+            const ex = s0.rest.x - goal.x, ey = s0.rest.y - goal.y, err = s0.result === "holed" ? -1 : Math.hypot(ex, ey);
+            if (!best || err < best.err) best = { err, L: L0, s: s0 };
+            if (err < 0) break;
+            const dx = Math.sin(aim), dy = -Math.cos(aim);
+            aim -= (ex * -dy + ey * dx) / Math.max(2, D0) * 0.5;
+            pw = U2.clamp(pw * (1 - (ex * dx + ey * dy) / Math.max(4, D0) * 0.45), 0.02, 1);
+          }
+          launch = best.L; sim = best.s;
+        } else {
+          const want = kind === "drive" ? 330 : Math.hypot(goal.x - start.x, goal.y - start.y);
+          const cands = cl.map((c, i) => [c, i]).filter(([c]) => !c.putter && (lie !== "tee" || kind !== "drive" || c.id === "D"));
+          type = kind === "bunker" ? "splash" : kind === "chip" ? "chip" : "normal";
+          let best = cands[0];
+          for (const cc of cands) { const tot = cc[0].stock ? cc[0].stock.total || cc[0].stock.carry : 0; if (Math.abs(tot - want) < Math.abs((best[0].stock ? best[0].stock.total || best[0].stock.carry : 0) - want) && (type === "normal" || cc[0].type === "wedge")) best = cc; }
+          if (type !== "normal") best = cands.find(([c]) => c.id === (kind === "bunker" ? "SW" : "GW")) || best;
+          const club = best[0]; clubIdx = best[1];
+          let aim = goal ? dirTo(start, goal) : dirTo(start, H.green), pw = kind === "drive" ? 1 : 0.9, bestR = null;
+          for (let k = 0; k < 18; k++) {
+            const { launch: L0 } = Sh.computeLaunch({ club, lie, type, shape: { curve: 0, spin: 0, height: 0 }, aim, pos: { ...start, z: start.z + (lie === "tee" ? 0.03 : 0) }, hole: H, profile: Golf.Clubs.profile, swing: sw(pw), deterministic: true, ignoreSlope: true });
+            const s0 = Golf.Physics.simulate(L0, H, { rng: U.mulberry32(4242) });
+            if (!goal) { bestR = { L: L0, s: s0 }; break; }
+            const ex = s0.rest.x - goal.x, ey = s0.rest.y - goal.y, err = s0.result === "holed" ? -1 : ["water", "oob"].includes(s0.result) ? 999 : Math.hypot(ex, ey);
+            if (!bestR || err < bestR.err) bestR = { err, L: L0, s: s0 };
+            if (err < 0.5) break;
+            const dx = Math.sin(aim), dy = -Math.cos(aim), D2 = Math.max(10, want);
+            aim -= (ex * -dy + ey * dx) / D2 * 0.45;                         // damped: bounces and slopes make it touchy
+            pw = U2.clamp(pw * (1 - (ex * dx + ey * dy) / D2 * 0.45), 0.15, 1.08);
+          }
+          launch = bestR.L; sim = bestR.s;
+        }
+      } catch (e) { console.warn("cutaway", e); G.pressure = savedPressure; return cut.retry ? false : this.cutaway({ ...cut, kind: "putt", retry: true }); }
+      G.pressure = savedPressure;
+      if (!sim || ["water", "oob"].includes(sim.result)) return cut.retry ? false : this.cutaway({ ...cut, kind: "putt", retry: true });
+      const dFt = Math.hypot(sim.rest.x - pin.x, sim.rest.y - pin.y) * 3;
+      if (kind !== "drive" && sim.result !== "holed" && dFt > 18) return cut.retry ? false : this.cutaway({ ...cut, kind: cut.kind === "approach" ? "putt" : "approach", retry: true });   // not TV-worthy: try another shot
+      const Gf = Golf.Golfer;
+      G.cut = { saved: { style: Gf.styleKey, look: { ...Gf.look }, ball: { ...G.ball }, lie: G.lie, lastShot: G.lastShot, clubIdx: G.clubIdx } };
+      Gf.setStyle(cut.lefty ? "phil" : "scott", cut.look);
+      const startD = Math.round(Math.hypot(start.x - pin.x, start.y - pin.y));
+      const what = sim.result === "holed" ? (lie === "green" ? `holes a ${Math.round(startD * 3)}-footer` : lie === "bunker" ? "holes it from the bunker!" : startD > 60 ? `holes it from ${startD} yds!` : "chips in!")
+        : kind === "drive" ? `${Math.round(sim.total || 0)}-yard drive` : `${lie === "bunker" ? "From the sand: " : lie === "green" ? "Lag: " : lie === "tee" ? "Tee shot: " : ["rough", "deep"].includes(lie) ? "From the rough: " : ""}${startD} yds → ${Math.max(1, Math.round(dFt))} ft`;
+      G.lastShot = { sim, frames: sim.frames, launch, factors: {}, clubName: cl[clubIdx].name, clubId: cl[clubIdx].id, putt: lie === "green", type, sw: sw(1),
+        start: { ...start, lie }, fired: new Set(), landSide: 1, aim: launch.dir, clubIdx };
+      G.ball = { ...start }; G.lie = lie; G.state = "address";
+      G.cut.angle = G.replayAngle; G.replayAngle = ["bunker", "rough", "firstCut", "fringe", "deep"].includes(lie) ? 2 : 0;
+      this.replay();
+      Golf.UI.replayBar(false);
+      Golf.UI.lowerThird(`<small>${esc(cut.caption || "Earlier on this hole")}</small><b>${esc(cut.name)}</b><span>${esc(what)}</span>`);
+      if (sim.result === "holed") setTimeout(() => { if (G.cut) Golf.Audio.cheer(); }, (sim.frames[sim.frames.length - 1].t + 1.7) * 1000);
+      return true;
+    },
+    endCutaway() {
+      const c = G.cut; if (!c) return; G.cut = null; G.replayAngle = c.angle;
+      Golf.UI.lowerThird(null);
+      const Gf = Golf.Golfer; Gf.setStyle(c.saved.style, c.saved.look);
+      G.ball = c.saved.ball; G.lie = c.saved.lie; G.lastShot = c.saved.lastShot; G.clubIdx = c.saved.clubIdx;
+      Golf.Scene.clearTracer(); Golf.Scene.setBall(G.ball, G.lie === "tee");
+      G.state = "address"; this.configureGolfer(); Gf.resetAddress(); this.autoPlan(); this.addressCamera(true); this.markPred();
+    },
     setReplayAngle(i) { G.replayAngle = i; Golf.UI.replayBar(true); },
     // ---- saved replays (kept on this device)
     savedReplays() { try { return JSON.parse(localStorage.getItem("backyard.replays") || "[]"); } catch (e) { return []; } },
@@ -633,6 +803,7 @@
     },
     endReplay() {
       Golf.UI.replayBar(false);
+      if (G.cut) { setTimeout(() => this.endCutaway(), 1400); G.state = "cutHold"; return; }
       if (G.viewingReplay) { G.viewingReplay = null; this.quitToHome(); Golf.UI.showSavedShots(); return; }
       G.state = G.prevState === "rest" ? "rest" : "address"; G.restT = 2;
       Golf.Scene.setBall(G.ball, G.lie === "tee");
@@ -872,6 +1043,7 @@
         if (G.state === "penalty") { if (/^[1-4]$/.test(k)) this.previewRelief(+k - 1); return; }
         if (G.state === "penaltyPreview") { if (k === "Enter") this.takeRelief(G.previewIdx); else if (k === "Escape" || k === "Backspace") this.backToRelief(); return; }
         if (k === "Tab") { e.preventDefault(); Golf.UI.showScorecard(); return; }
+        if (G.cut && (k === " " || k === "Escape" || k === "Enter")) { e.preventDefault && e.preventDefault(); this.endCutaway(); return; }
         if ((G.state === "holeReplay" || G.state === "replay") && /^[1-5]$/.test(k)) { this.setReplayAngle(+k - 1); return; }
         if (G.state === "holeReplay") { if (k === "Enter" || k === "Escape") this.exitHoleReplay(); return; }
         if (k === "Enter") { if (G.view === "target") this.toggleTargetView(); else this.nextHole(); return; }
@@ -1008,10 +1180,22 @@
 
     // ------------------------------------------------------------------ loop
     loop(now) {
-      const dt = Math.min(0.05, (now - this.last) / 1000); this.last = now;
+      const rawDt = (now - this.last) / 1000, dt = Math.min(0.05, rawDt); this.last = now;
       requestAnimationFrame((t) => this.loop(t));
+      if (rawDt < 0.25 && !document.hidden) Golf.Scene.perfTick(rawDt);
       const H = G.hole;
       G.atHome = document.body.classList.contains("atHome");
+      const attract = G.atHome && document.body.classList.contains("attractOn");
+      if (attract && G.attractPending) { G.attractPending = false; this.attractNext(); return; }
+      if (attract && H && G.mode === "attract") {   // home screen: the background pro plays on
+        this.attractTick(dt);
+        Golf.Golfer.update(dt);
+        const ballNow = this._camCtx && G.state === "flight" ? this._camCtx.ball : G.ball;
+        if (G.state !== "flight") this._camCtx = null;
+        Golf.Camera.update(dt, { hole: H, ball: ballNow, aim: G.aim, target: G.target, pinDist: Math.hypot(H.pin.x - G.ball.x, H.pin.y - G.ball.y), putting: !!this.club().putter, ...(this._camCtx || {}) });
+        Golf.Scene.update(dt, Golf.Scene.V(ballNow.x, ballNow.y, ballNow.z));
+        return;
+      }
       if (!H || G.atHome) return;          // home / course pages: nothing renders behind them
       if (G.mode === "mp") Golf.Multi.update(dt);
       const S = Golf.Swing;

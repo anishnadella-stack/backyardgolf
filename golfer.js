@@ -123,13 +123,14 @@
 
   // A tiny geometry builder that records which bone(s) each vertex follows.
   function Builder() {
-    const pos = [], nor = [], si = [], sw = [], idx = [], groups = []; let mat = 0, gStart = 0;
+    const pos = [], nor = [], uvs = [], si = [], sw = [], idx = [], groups = []; let mat = 0, gStart = 0;
     return {
       setMat(m) { if (idx.length > gStart) groups.push({ start: gStart, count: idx.length - gStart, mat }); gStart = idx.length; mat = m; },
       add(geo, weightFn) {   // geo: non-indexed or indexed BufferGeometry already in rest space
-        const g = geo.index ? geo : geo; const p = g.attributes.position, n = g.attributes.normal, base = pos.length / 3;
+        const g = geo.index ? geo : geo; const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, base = pos.length / 3;
         for (let i = 0; i < p.count; i++) {
           const x = p.getX(i), y = p.getY(i), z = p.getZ(i); pos.push(x, y, z); nor.push(n.getX(i), n.getY(i), n.getZ(i));
+          uvs.push(uv ? uv.getX(i) : 0, uv ? uv.getY(i) : y * 6);
           const w = weightFn(x, y, z); si.push(w[0], w[2] ?? 0, 0, 0); sw.push(1 - (w[3] || 0), w[3] || 0, 0, 0);
         }
         if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(base + g.index.getX(i));
@@ -141,6 +142,7 @@
         const G = new T.BufferGeometry();
         G.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
         G.setAttribute("normal", new T.Float32BufferAttribute(nor, 3));
+        G.setAttribute("uv", new T.Float32BufferAttribute(uvs, 2));
         G.setAttribute("skinIndex", new T.Uint16BufferAttribute(si, 4));
         G.setAttribute("skinWeight", new T.Float32BufferAttribute(sw, 4));
         G.setIndex(idx);
@@ -181,8 +183,24 @@
     hat: new T.MeshStandardMaterial({ color: 0x23402f, roughness: 0.7, side: T.DoubleSide }),
     eye: new T.MeshStandardMaterial({ color: 0x151515, roughness: 0.25, side: T.DoubleSide }),
     lip: new T.MeshStandardMaterial({ color: 0x9a5a4a, roughness: 0.6, side: T.DoubleSide }),
+    eyeW: new T.MeshStandardMaterial({ color: 0xf2efe8, roughness: 0.3 }),
+    stubble: new T.MeshStandardMaterial({ color: 0x2a1d14, roughness: 1, transparent: true, opacity: 0.38, depthWrite: false }),
+    button: new T.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.3 }),
+    lens: new T.MeshStandardMaterial({ color: 0x15181c, roughness: 0.08, metalness: 0.6 }),
   });
-  const MAT_ORDER = ["skin", "shirt", "pants", "shoe", "sole", "glove", "belt", "hair", "hat", "eye", "lip"];
+  const MAT_ORDER = ["skin", "shirt", "pants", "shoe", "sole", "glove", "belt", "hair", "hat", "eye", "lip", "eyeW", "stubble", "button", "lens"];
+  // striped / patterned polos (canvas textures, cached per colour pair)
+  const _tex = {};
+  function shirtTex(pattern, base, stripe) {
+    const k = pattern + base + stripe; if (_tex[k]) return _tex[k];
+    const cv = document.createElement("canvas"); cv.width = 64; cv.height = 256; const g = cv.getContext("2d");
+    g.fillStyle = base; g.fillRect(0, 0, 64, 256); g.fillStyle = stripe;
+    if (pattern === "stripes") for (let y = 0; y < 256; y += 32) g.fillRect(0, y, 64, 10);
+    else if (pattern === "pinstripe") for (let y = 0; y < 256; y += 16) g.fillRect(0, y, 64, 3);
+    else if (pattern === "block") g.fillRect(0, 96, 64, 64);
+    else if (pattern === "dots") for (let y = 8; y < 256; y += 20) for (let x = (y / 20) % 2 ? 6 : 16; x < 64; x += 20) { g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill(); }
+    const t = new T.CanvasTexture(cv); t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(1, 1); return (_tex[k] = t);
+  }
 
   function buildBody(build, look) {
     const { P, parent } = restLayout(build);
@@ -197,13 +215,22 @@
       const lg = new T.LatheGeometry(prof, 20); const p = lg.attributes.position;
       for (let i = 0; i < p.count; i++) { p.setX(i, p.getX(i) * 0.66); }   // chest depth vs width (lathe: x/z radial)
       lg.computeVertexNormals(); B.add(lg, torsoW);
+      // chest & back shape under the polo: pecs, lats, shoulder blades
+      for (const zs of [-1, 1]) {
+        B.add(sphGeo(v(0.045 * g, 1.4, zs * 0.07 * sh), 0.075 * g, 0.6, 0.6, 1.0, 14, 10), torsoW);
+        B.add(sphGeo(v(-0.045 * g, 1.42, zs * 0.075 * sh), 0.075 * g, 0.55, 0.8, 0.95, 12, 8), torsoW);
+      }
       // shoulders: rounded deltoids under the sleeves
-      B.add(sphGeo(P.uArmL.clone().add(v(0, 0.0, 0.015)), 0.066 * sh, 1, 0.95, 1.05), rigid(I.uArmL));
-      B.add(sphGeo(P.uArmR.clone().add(v(0, 0.0, -0.015)), 0.066 * sh, 1, 0.95, 1.05), rigid(I.uArmR));
+      B.add(sphGeo(P.uArmL.clone().add(v(0, -0.005, 0.02)), 0.057 * sh * (0.92 + 0.08 * g), 1, 0.9, 0.95), rigid(I.uArmL));
+      B.add(sphGeo(P.uArmR.clone().add(v(0, -0.005, -0.02)), 0.057 * sh * (0.92 + 0.08 * g), 1, 0.9, 0.95), rigid(I.uArmR));
       // short polo sleeves
       for (const s of ["L", "R"]) { const a = P["uArm" + s], b = P["fArm" + s]; B.add(segGeo(a, a.clone().lerp(b, 0.45), 0.064, 0.058, 12), along(a, b, I["uArm" + s], I["fArm" + s])); }
-      // collar
-      const col = new T.TorusGeometry(0.068, 0.014, 6, 16); col.rotateX(Math.PI / 2); col.scale(0.85, 1, 1.1); col.translate(0.0, 1.555, 0); B.add(col, rigid(I.chest));
+      // collar (raised band + two points) and the button placket
+      const col = new T.TorusGeometry(0.068, 0.016, 8, 20); col.rotateX(Math.PI / 2); col.scale(0.85, 1.3, 1.1); col.translate(0.0, 1.56, 0); B.add(col, rigid(I.chest));
+      for (const zs of [-1, 1]) { const pt = new T.ConeGeometry(0.026, 0.06, 3); pt.rotateZ(Math.PI * 0.62); pt.rotateY(zs * 0.5); pt.translate(0.062, 1.525, zs * 0.03); B.add(pt, rigid(I.chest)); }
+      B.add(boxGeo(v(0.104 * g * 0.66 + 0.006, 1.47, 0), 0.006, 0.12, 0.028), rigid(I.chest));
+      M("button"); for (const y of [1.505, 1.455]) B.add(sphGeo(v(0.104 * g * 0.66 + 0.011, y, 0), 0.006, 0.5, 1, 1, 6, 5), rigid(I.chest));
+      M("shirt");
     }
     // --- belt & trousers
     M("belt"); { const bt = new T.CylinderGeometry(0.157 * g, 0.157 * g, 0.045, 20, 1, true); bt.scale(0.68, 1, 1); bt.translate(0, 0.995, 0); bt.computeVertexNormals(); B.add(bt, rigid(I.hips)); }
@@ -224,7 +251,9 @@
     B.add(segGeo(P.neck.clone().add(v(0, -0.04, 0)), P.head.clone().add(v(0, 0.02, 0)), 0.05, 0.047, 12), (x, y) => [I.neck, 0, I.head, 0.5 * sm(1.6, 1.68, y)]);
     for (const s of ["L", "R"]) {
       const a = P["uArm" + s], e = P["fArm" + s], h = P["hand" + s];
-      B.add(segGeo(a.clone().lerp(e, 0.35), e, 0.05, 0.044, 12), along(a, e, I["uArm" + s], I["fArm" + s]));
+      B.add(segGeo(a.clone().lerp(e, 0.35), e, 0.052 * g, 0.043, 14), along(a, e, I["uArm" + s], I["fArm" + s]));
+      B.add(sphGeo(a.clone().lerp(e, 0.62).add(v(0.012, 0, 0)), 0.047 * g, 0.85, 1.6, 0.85, 12, 8), along(a, e, I["uArm" + s], I["fArm" + s]));   // biceps
+      B.add(sphGeo(e.clone().lerp(h, 0.25), 0.045 * g, 0.85, 1.7, 0.9, 12, 8), along(e, h, I["fArm" + s], I["hand" + s], 0.8));             // forearm
       B.add(sphGeo(e, 0.044, 1, 1, 1, 10, 8), () => [I["uArm" + s], 0, I["fArm" + s], 0.5]);
       B.add(segGeo(e, h.clone().add(v(0, 0.01, 0)), 0.043, 0.03, 12), along(e, h, I["fArm" + s], I["hand" + s], 0.8));
     }
@@ -245,29 +274,58 @@
       B.add(shoe, rigid(I["foot" + s]));
       M("sole"); B.add(boxGeo(v(f.x + 0.07, f.y - 0.067, f.z), 0.29, 0.016, 0.1), rigid(I["foot" + s]));
     }
-    // --- head: skull, jaw, nose, ears, eyes, lips
+    // --- head: skull, cheekbones, jaw & chin, brow, nose with bridge, ears, eyes (white + iris), lips, eyebrows
     const hc = P.head.clone().add(v(0.0, 0.1, 0));
     M("skin");
-    B.add(sphGeo(hc, 0.098, 0.98, 1.1, 0.88, 18, 14), rigid(I.head));
-    B.add(sphGeo(hc.clone().add(v(0.035, -0.07, 0)), 0.062, 0.95, 0.75, 0.95), rigid(I.head));    // jaw
-    { const n = new T.ConeGeometry(0.016, 0.04, 8); n.rotateZ(-Math.PI / 2 - 0.35); n.translate(hc.x + 0.105, hc.y - 0.015, hc.z); B.add(n, rigid(I.head)); }
-    for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(-0.005, -0.005, zs * 0.088)), 0.022, 0.6, 1.2, 0.5), rigid(I.head));
-    M("eye"); for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.085, 0.015, zs * 0.034)), 0.011, 0.7, 0.8, 1), rigid(I.head));
-    M("lip"); B.add(sphGeo(hc.clone().add(v(0.088, -0.055, 0)), 0.018, 0.5, 0.35, 1.4), rigid(I.head));
+    B.add(sphGeo(hc, 0.098, 0.98, 1.1, 0.86, 24, 18), rigid(I.head));
+    B.add(sphGeo(hc.clone().add(v(0.036, -0.068, 0)), 0.064, 0.95, 0.78, 0.9, 16, 12), rigid(I.head));                 // jaw
+    B.add(sphGeo(hc.clone().add(v(0.078, -0.098, 0)), 0.028, 0.9, 0.8, 1.15, 12, 8), rigid(I.head));                  // chin
+    for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.07, -0.02, zs * 0.052)), 0.03, 0.8, 0.7, 0.9, 10, 8), rigid(I.head));   // cheekbones
+    B.add(sphGeo(hc.clone().add(v(0.083, 0.035, 0)), 0.04, 0.5, 0.42, 1.55, 12, 8), rigid(I.head));                   // brow ridge
+    { const br = new T.BoxGeometry(0.018, 0.04, 0.016); br.rotateZ(-0.3); br.translate(hc.x + 0.1, hc.y + 0.0, hc.z); B.add(br, rigid(I.head)); }   // nose bridge
+    { const n = new T.ConeGeometry(0.017, 0.042, 10); n.rotateZ(-Math.PI / 2 - 0.4); n.translate(hc.x + 0.108, hc.y - 0.022, hc.z); B.add(n, rigid(I.head)); }
+    for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.103, -0.036, zs * 0.009)), 0.008, 1, 0.8, 1, 8, 6), rigid(I.head));   // nostrils
+    for (const zs of [-1, 1]) { const ear = new T.TorusGeometry(0.016, 0.006, 6, 10); ear.scale(0.8, 1.35, 0.6); ear.translate(hc.x - 0.008, hc.y - 0.006, hc.z + zs * 0.087); B.add(ear, rigid(I.head)); B.add(sphGeo(hc.clone().add(v(-0.006, -0.006, zs * 0.085)), 0.017, 0.55, 1.15, 0.45), rigid(I.head)); }
+    M("eyeW"); for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.079, 0.012, zs * 0.033)), 0.0135, 0.55, 0.7, 1.05, 10, 8), rigid(I.head));
+    M("eye"); for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.0865, 0.012, zs * 0.033)), 0.0068, 0.4, 1, 1, 8, 6), rigid(I.head));
+    M("lip"); B.add(sphGeo(hc.clone().add(v(0.09, -0.056, 0)), 0.017, 0.45, 0.28, 1.45), rigid(I.head)); B.add(sphGeo(hc.clone().add(v(0.087, -0.066, 0)), 0.016, 0.45, 0.3, 1.3), rigid(I.head));
+    M("hair"); for (const zs of [-1, 1]) { const eb = new T.BoxGeometry(0.008, 0.007, 0.03); eb.rotateX(zs * 0.18); eb.translate(hc.x + 0.094, hc.y + 0.034, hc.z + zs * 0.033); B.add(eb, rigid(I.head)); }
+    // facial hair
+    const bd = look.beard || "none";
+    if (bd === "stubble") { M("stubble"); B.add(sphGeo(hc.clone().add(v(0.04, -0.07, 0)), 0.067, 0.95, 0.8, 0.94, 16, 12), rigid(I.head)); }
+    if (bd === "beard" || bd === "full") {
+      M("hair"); const k = bd === "full" ? 1.12 : 1;
+      B.add(sphGeo(hc.clone().add(v(0.042, -0.078, 0)), 0.066 * k, 0.95, 0.82, 0.95, 16, 12), rigid(I.head));
+      B.add(sphGeo(hc.clone().add(v(0.08, -0.104, 0)), 0.031 * k, 0.95, 0.95, 1.2, 12, 8), rigid(I.head));
+      B.add(sphGeo(hc.clone().add(v(0.096, -0.046, 0)), 0.02, 0.5, 0.35, 1.6, 10, 6), rigid(I.head));   // moustache
+    }
+    if (bd === "mustache") { M("hair"); B.add(sphGeo(hc.clone().add(v(0.097, -0.046, 0)), 0.022, 0.5, 0.38, 1.7, 10, 6), rigid(I.head)); }
     // hair
     M("hair");
     const hs = look.hairStyle || "short";
     if (hs !== "bald") {
-      const cap = new T.SphereGeometry(0.104, 18, 12, 0, Math.PI * 2, 0, hs === "buzz" ? 1.25 : 1.45); cap.scale(1, 1.08, 0.92);
+      const cap = new T.SphereGeometry(0.104, 22, 14, 0, Math.PI * 2, 0, hs === "buzz" ? 1.25 : 1.45); cap.scale(1, 1.08, 0.92);
       cap.rotateZ(0.2); cap.translate(hc.x - 0.01, hc.y + 0.005, hc.z); B.add(cap, rigid(I.head));
-      if (hs === "shaggy" || hs === "curly") for (let k = 0; k < 14; k++) { const a = (k / 14) * Math.PI * 2; B.add(sphGeo(hc.clone().add(v(-0.03 + Math.cos(a) * 0.075, 0.06 + (hs === "shaggy" ? -0.04 : 0.01), Math.sin(a) * 0.08)), hs === "shaggy" ? 0.04 : 0.034, 1, 0.8, 1, 8, 6), rigid(I.head)); }
+      for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.0, -0.01, zs * 0.088)), 0.03, 0.9, 1.3, 0.35, 8, 6), rigid(I.head));   // sideburns
+      if (hs === "shaggy" || hs === "curly") for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2; B.add(sphGeo(hc.clone().add(v(-0.03 + Math.cos(a) * 0.075, 0.06 + (hs === "shaggy" ? -0.04 : 0.01), Math.sin(a) * 0.08)), hs === "shaggy" ? 0.04 : 0.034, 1, 0.8, 1, 8, 6), rigid(I.head)); }
       if (hs === "shaggy") B.add(sphGeo(hc.clone().add(v(-0.07, -0.03, 0)), 0.07, 0.7, 1.1, 1.1), rigid(I.head));   // over the collar
+      if (hs === "long") {
+        // flowing hair to the collar: layered locks, not one block
+        for (let k = 0; k < 11; k++) {
+          const a = -1.25 + (k / 10) * 2.5, z = Math.sin(a) * 0.085, x = -Math.cos(a) * 0.075 - 0.01;
+          B.add(sphGeo(hc.clone().add(v(x, -0.06 - Math.abs(Math.cos(a)) * 0.02, z)), 0.03, 0.75, 2.1, 0.85, 8, 8), (xx, y) => [I.head, 0, I.neck, 0.35 * sm(1.66, 1.56, y)]);
+        }
+        for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2; B.add(sphGeo(hc.clone().add(v(-0.02 + Math.cos(a) * 0.07, 0.07, Math.sin(a) * 0.075)), 0.035, 1, 0.75, 1, 8, 6), rigid(I.head)); }
+      }
     }
+    if (look.glasses) { M("lens"); for (const zs of [-1, 1]) B.add(sphGeo(hc.clone().add(v(0.092, 0.012, zs * 0.034)), 0.022, 0.3, 0.75, 1.1, 12, 8), rigid(I.head)); B.add(boxGeo(hc.clone().add(v(0.097, 0.016, 0)), 0.004, 0.005, 0.03), rigid(I.head)); }
     // headwear
     M("hat");
     if (look.hat === "cap") {
       const cap = new T.SphereGeometry(0.108, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2); cap.scale(1.02, 0.9, 0.96); cap.translate(hc.x - 0.005, hc.y + 0.03, hc.z); B.add(cap, rigid(I.head));
       const brim = new T.CylinderGeometry(0.075, 0.075, 0.01, 18, 1, false, 0, Math.PI); brim.scale(1.15, 1, 1.25); brim.rotateY(Math.PI / 2); brim.rotateZ(-0.12); brim.translate(hc.x + 0.085, hc.y + 0.035, hc.z); B.add(brim, rigid(I.head));
+      B.add(sphGeo(hc.clone().add(v(-0.008, 0.128, 0)), 0.01, 1, 0.6, 1, 8, 6), rigid(I.head));   // button on top
+      const band = new T.TorusGeometry(0.106, 0.006, 4, 24); band.rotateX(Math.PI / 2); band.scale(1.02, 1, 0.96); band.translate(hc.x - 0.005, hc.y + 0.03, hc.z); B.add(band, rigid(I.head));
     } else if (look.hat === "visor") {
       const band = new T.TorusGeometry(0.1, 0.012, 6, 22); band.rotateX(Math.PI / 2); band.scale(1, 1, 0.92); band.translate(hc.x - 0.005, hc.y + 0.04, hc.z); B.add(band, rigid(I.head));
       const brim = new T.CylinderGeometry(0.075, 0.075, 0.008, 18, 1, false, 0, Math.PI); brim.scale(1.1, 1, 1.25); brim.rotateY(Math.PI / 2); brim.rotateZ(-0.15); brim.translate(hc.x + 0.085, hc.y + 0.035, hc.z); B.add(brim, rigid(I.head));
@@ -337,11 +395,11 @@
 
     rebuildBody() {
       if (this.mesh) { this.body.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh.material.forEach((m) => m.dispose()); }
-      const R = buildBody(this.style.build || { h: 1, sh: 1, girth: 1 }, this.look);
+      const R = buildBody(this.bld(), this.look);
       this.mesh = R.mesh; this.bones = R.bones; this.mats = R.mats; this.restP = R.P;
       for (const n of BONES) this.bones[n].userData.rest = R.rest[n];
       this.body.add(this.mesh);
-      this.mesh.scale.setScalar((this.style.build && this.style.build.h) || 1);
+      this.mesh.scale.setScalar(this.bld().h || 1);
       this.applyMaterials();
       this.setMirror();
       if (this.clubSpec) this.configure(this.clubSpec); else this.applyPose();
@@ -351,14 +409,17 @@
 
     applyMaterials() {
       const L = this.look, M = this.mats; if (!M) return;
-      M.skin.color.set(L.skin); M.shirt.color.set(L.shirt); M.pants.color.set(L.pants); M.hat.color.set(L.hatColor || "#222");
+      M.skin.color.set(L.skin).multiplyScalar(0.84);   // sunlit skin reads lighter on screen: keep it warm and natural M.shirt.color.set(L.shirt); M.pants.color.set(L.pants); M.hat.color.set(L.hatColor || "#222");
       M.shoe.color.set(L.shoes); M.hair.color.set(L.hair); M.belt.color.set(L.belt || (this.styleKey === "bubba" ? "#c8202a" : "#1a1a1a"));
       const lipC = new T.Color(L.skin).multiplyScalar(0.78); M.lip.color.copy(lipC);
+      M.stubble.color.set(L.hair); M.button.color.set(new T.Color(L.shirt).getHSL({}).l > 0.6 ? "#d8d8d8" : "#f2f2f2");
+      if (L.pattern && L.pattern !== "solid") { M.shirt.map = shirtTex(L.pattern, L.shirt, L.stripe || "#1d2b45"); M.shirt.color.set("#ffffff"); } else { M.shirt.map = null; M.shirt.color.set(L.shirt); }
+      M.shirt.needsUpdate = true;
     },
 
     /** Appearance on top of the player's own look (colours, headwear, hair). */
     setLook(look) {
-      const hatChanged = look && ((look.hat && look.hat !== this.look.hat) || (look.hairStyle && look.hairStyle !== this.look.hairStyle));
+      const hatChanged = look && ((look.hat && look.hat !== this.look.hat) || (look.hairStyle && look.hairStyle !== this.look.hairStyle) || (look.beard !== undefined && look.beard !== this.look.beard) || (look.glasses !== undefined && !!look.glasses !== !!this.look.glasses) || (look.build && JSON.stringify(look.build) !== JSON.stringify(this.look.build)));
       this.look = { ...this.look, ...(look || {}) };
       if (hatChanged && this.mesh) this.rebuildBody(); else this.applyMaterials();
     },
@@ -371,6 +432,8 @@
       if (this.root) this.rebuildBody();
     },
     get lefty() { return this.style.hand < 0; },
+    /** Body build: the look's own (height / shoulders / girth) wins over the swing style's. */
+    bld() { const b = { h: 1, sh: 1, girth: 1, ...(this.style.build || {}), ...(this.look.build || {}) }; return b; },
     setMirror() { if (this.root) this.root.scale.set(this.style.hand < 0 ? -1 : 1, 1, 1); },
 
     setBrand(key) { this.brand = Golf.ClubModels.BRANDS[key] ? key : "titleist"; },
@@ -392,7 +455,7 @@
       const L = { wood: clubSpec.id === "D" ? 1.18 : 1.1, hybrid: 1.04, iron: 1.0 - (clubSpec.loft - 21) * 0.0016, wedge: 0.95, putter: 0.93 }[type] * (SU.chip ? 0.97 : 1);
       // address, measured on the real skeleton: posture from the set-up, the lead arm hanging nearly straight
       this.tilt0 = SU.tilt;
-      const sc = (this.style.build && this.style.build.h) || 1;
+      const sc = this.bld().h || 1;
       this.hipBase = v(-0.07, 0.95 * sc, 0);
       const saved = this.pose; this.pose = this.zeroPose();
       const mir = this.root.scale.x; this.root.scale.x = 1; this.poseTrunk();

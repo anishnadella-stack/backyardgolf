@@ -338,3 +338,20 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - Shop v2: every wood, hybrid and putter sold individually; irons split into long (2i–6i) and short (7i–9i) sets; wedges as a set. Balls sold by sleeve/dozen/box, wear out (~90 hits) or get lost (water/OB); equipment ball sponsors restock you weekly.
 - LIV salary scales with recent finishes and is re-set each season by standings.
 - Goals & Rivals tab: 29 career goals (18 majors, 83 wins, Grand Slam, No. 1, 683 weeks, sub-60…), record book, weekly challenges, nemesis rival + head-to-head tracking.
+
+## Full PGA TOUR season update
+- 20 more courses from the 2026 rotation (approximations): TPC Scottsdale, PGA National, Innisbrook, Memorial Park, TPC San Antonio, Doral (Blue Monster), TPC Louisiana, Aronimink, TPC Craig Ranch, Colonial, TPC River Highlands, TPC Deere Run, Royal Birkdale, Detroit GC, TPC Twin Cities, Sedgefield, TPC Southwind, Bellerive, Sea Island (Seaside), Black Desert.
+- Career runs the real 34-week calendar: Sentry → Signature Events (limited field, no cut, $20M) → majors on rotating venues → FedExCup Playoffs (St. Jude top 70, BMW top 50, TOUR Championship top 30) → FedExCup Fall card race (top 100 keep cards). Korn Ferry / Mini Tour / LIV fill the same weeks with off weeks; college plays the spring and graduates straight onto a tour after the NCAAs.
+- "Sim to my next event" / "Sim to next big event"; off weeks: rest, range drill, sponsor shootout, sponsor appearance.
+- Standings show this season's wins on that tour only, with FedExCup cut lines.
+- Age is chosen at creation; growth tapers through the 30s and ratings decline from 36.
+- Sponsors come with obligations (events, top-10s, cuts or appearances) and win/major/top-10 bonuses; missing them = fine + pay cut. PGA Tour 15-event minimum.
+- Life & Money tab: travel, lodging, a team of specialists (swing analyst, putting guru, strength trainer, statistician, publicist) and big purchases (homes, cars, boats, club membership, sim bay, foundation, academy, design firm) with upkeep and real effects.
+- Bag builder in the Pro Shop ("My bag"): pick any 14 (e.g. a utility iron and a 3 wood).
+- TV cutaways: a rival / the leader / a big name stuffs it on the hole you're about to play (approach, par-3 tee shot, chip, bunker, holed putt or a bomb) — real physics, real pro looks (build, skin, hair, beard, outfit). Space skips.
+- In-round weather: fronts move through mid-round, wind builds in the afternoon (Quick Play: "Changing"). Rain = heavy rough, flyer lies, plugged fairways.
+- Divots scale with the shot (wedges dig, long irons skim, pitches small, chips none).
+- Bunkers are separate smooth meshes: crisp curved edges, fine raked sand, darker faces, a raised turf lip, take shadows.
+- Golfers: cheekbones, chin, brow, eyes with whites, nostrils, ears, eyebrows, biceps/forearms, collar & placket; beards/stubble/moustache, long hair, sunglasses, striped/pinstripe/dot polos, height/shoulders/build sliders.
+- Home screen plays a live hole behind the menu; vibrant startup splash; Arcade on the main menu; pre-round warm-up arcade.
+- Dynamic resolution (drops render scale when frames run slow).

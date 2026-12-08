@@ -78,6 +78,50 @@
     P("Matt McCarty", "US", 77, 82, 78, 80, 79, 81),
   ];
 
+  // signature looks for the real pros (build h = height, girth, sh = shoulders; hair styles: short buzz shaggy curly bald long; beard: none stubble beard full mustache)
+  const L = (skin, hair, hairStyle, hat, hatColor, shirt, pants, extra = {}) => ({ skin, hair, hairStyle, hat, hatColor, shirt, pants, shoes: "#f4f4f4", ...extra });
+  const LOOKS = {
+    scottiescheffler: L("#e9c2a2", "#5b402c", "short", "cap", "#1f2b3c", "#d9e4ee", "#2b3442", { build: { h: 1.05, sh: 1.02, girth: 1.0 }, beard: "stubble" }),
+    rorymcilroy: L("#f0cfb4", "#2b1d14", "curly", "cap", "#f4f4f4", "#1d2a44", "#e9e9e6", { build: { h: 0.97, sh: 1.04, girth: 0.98 } }),
+    xanderschauffele: L("#d9a680", "#151110", "short", "cap", "#16233a", "#ffffff", "#20262f", { build: { h: 1.0, sh: 1.0, girth: 0.98 } }),
+    jonrahm: L("#d8a47c", "#1d150f", "short", "cap", "#111111", "#3f6fb0", "#191b1f", { build: { h: 1.02, sh: 1.1, girth: 1.14 }, beard: "beard" }),
+    brysondechambeau: L("#eac4a2", "#3a2a1c", "short", "cap", "#f2f2f2", "#9fd6c1", "#1a1d22", { build: { h: 1.05, sh: 1.14, girth: 1.18 } }),
+    ludvigberg: L("#f0d2b8", "#c9a463", "short", "cap", "#f4f4f4", "#1c2c48", "#f2f2f0", { build: { h: 1.06, sh: 0.98, girth: 0.94 } }),
+    collinmorikawa: L("#e3b690", "#121010", "short", "cap", "#f4f4f4", "#ffffff", "#2a2f38", { build: { h: 0.99, sh: 0.98, girth: 0.96 } }),
+    hidekimatsuyama: L("#e2b78f", "#0f0d0c", "short", "cap", "#14213d", "#ffffff", "#1d2430", { build: { h: 0.99, sh: 1.04, girth: 1.06 } }),
+    tommyfleetwood: L("#ecc8aa", "#5a3c26", "long", "none", "#222", "#2c3e2f", "#ece8df", { build: { h: 1.0, sh: 1.0, girth: 0.98 }, beard: "beard" }),
+    justinthomas: L("#eac3a1", "#3b2a1d", "short", "cap", "#f4f4f4", "#7fb1dd", "#23272e", { build: { h: 0.97, sh: 0.98, girth: 0.95 }, pattern: "stripes", stripe: "#1d2b45" }),
+    viktorhovland: L("#f1d4bb", "#c7a46b", "short", "cap", "#f4f4f4", "#e7edf3", "#1e2632", { build: { h: 1.01, sh: 1.02, girth: 0.99 } }),
+    cameronyoung: L("#efcfb5", "#4a3423", "short", "cap", "#f4f4f4", "#ffffff", "#20262f", { build: { h: 1.06, sh: 0.98, girth: 0.92 } }),
+    chrisgotterup: L("#efcbb0", "#6a4a30", "short", "cap", "#14233c", "#cfe3ef", "#1f252f", { build: { h: 1.05, sh: 1.06, girth: 1.04 } }),
+    mattfitzpatrick: L("#f2d6c0", "#5a3f2a", "short", "cap", "#13203a", "#f2f2f2", "#262b33", { build: { h: 0.98, sh: 0.94, girth: 0.92 } }),
+    shanelowry: L("#efc9ad", "#5a3a22", "short", "cap", "#122036", "#2f6b46", "#1f252f", { build: { h: 1.0, sh: 1.08, girth: 1.16 }, beard: "full" }),
+    tyrrellhatton: L("#efcbaf", "#4a3424", "short", "cap", "#1a1a1a", "#9e9e9e", "#202228", { build: { h: 0.97, sh: 1.04, girth: 1.08 }, beard: "beard" }),
+    patrickcantlay: L("#ecc8a8", "#3d2b1e", "short", "cap", "#ffffff", "#f6f6f6", "#20242c", { build: { h: 1.0, sh: 0.98, girth: 0.96 } }),
+    jordanspieth: L("#f0cfb5", "#3f2c1f", "short", "cap", "#f6f6f6", "#22355a", "#e9e6dd", { build: { h: 1.0, sh: 1.0, girth: 1.0 } }),
+    tonyfinau: L("#a8714c", "#151010", "short", "cap", "#121212", "#ffffff", "#1c1f24", { build: { h: 1.08, sh: 1.1, girth: 1.08 } }),
+    brookskoepka: L("#eac4a4", "#3a2a1e", "buzz", "cap", "#121212", "#1a1a1a", "#2a2f37", { build: { h: 1.02, sh: 1.12, girth: 1.12 }, beard: "stubble" }),
+    cameronsmith: L("#efcbae", "#3a2717", "long", "cap", "#111111", "#111111", "#2c2f34", { build: { h: 0.98, sh: 1.02, girth: 1.06 }, beard: "mustache" }),
+    akshaybhatia: L("#c79068", "#141010", "short", "cap", "#f4f4f4", "#ffffff", "#1e2228", { build: { h: 1.0, sh: 0.92, girth: 0.88 }, lefty: true }),
+    robertmacintyre: L("#f2d2bb", "#7a4628", "short", "cap", "#1b2e57", "#ffffff", "#1d2430", { build: { h: 0.98, sh: 1.0, girth: 1.0 }, lefty: true }),
+    brianharman: L("#efcbae", "#5a3a22", "short", "cap", "#ffffff", "#203c5a", "#e6e2d8", { build: { h: 0.93, sh: 1.02, girth: 1.02 }, lefty: true, beard: "beard" }),
+    tomkim: L("#e4ba94", "#121010", "short", "cap", "#111111", "#ffffff", "#1d2228", { build: { h: 0.96, sh: 1.0, girth: 1.0 } }),
+    sungjaeim: L("#e2b690", "#100e0d", "short", "cap", "#ffffff", "#232a3a", "#e9e9e6", { build: { h: 0.99, sh: 1.04, girth: 1.06 } }),
+    minwoolee: L("#e4ba94", "#1a1412", "shaggy", "cap", "#111111", "#121212", "#f2f2f2", { build: { h: 1.0, sh: 1.0, girth: 0.96 } }),
+    joaqunniemann: L("#e2b28c", "#1a120c", "short", "cap", "#0d0d0d", "#ffffff", "#20232a", { build: { h: 0.99, sh: 1.02, girth: 1.0 }, beard: "stubble" }),
+    adamscott: L("#e9c29e", "#3a2a1c", "short", "cap", "#1d2430", "#8ec5e8", "#f2f2ef", { build: { h: 1.04, sh: 1.0, girth: 0.96 } }),
+    jasonday: L("#e3b590", "#2a1d14", "short", "cap", "#ffffff", "#e9e4d8", "#4a4f58", { build: { h: 1.0, sh: 1.04, girth: 1.04 }, beard: "stubble" }),
+    maxhoma: L("#efcbae", "#4a3220", "short", "cap", "#14233c", "#cfe3ef", "#1f252f", { build: { h: 1.03, sh: 0.98, girth: 0.96 }, beard: "beard" }),
+    sahiththeegala: L("#b8805a", "#151010", "curly", "cap", "#111111", "#ffffff", "#20232a", { build: { h: 0.99, sh: 0.96, girth: 0.94 } }),
+    wyndhamclark: L("#ecc6a6", "#6b4a2e", "short", "cap", "#14233c", "#f2f2f2", "#21262e", { build: { h: 1.0, sh: 1.04, girth: 1.02 } }),
+    sammburns: L("#efcbae", "#5b3d24", "short", "cap", "#ffffff", "#d03a3a", "#22262d", { build: { h: 1.02, sh: 1.02, girth: 1.0 } }),
+    russellhenley: L("#efcbae", "#4a3220", "short", "cap", "#ffffff", "#7fa7c9", "#22262d", { build: { h: 0.97, sh: 0.98, girth: 1.0 } }),
+    rickiefowler: L("#e9c19f", "#2e2016", "short", "cap", "#f07c1c", "#f07c1c", "#f2f2f0", { build: { h: 0.96, sh: 0.98, girth: 0.94 } }),
+    justinrose: L("#efcbae", "#5a4636", "short", "cap", "#ffffff", "#2a3b5c", "#e9e6dd", { build: { h: 1.03, sh: 1.0, girth: 0.97 } }),
+    patrickreed: L("#efcbae", "#3a2a1c", "short", "cap", "#111111", "#111111", "#c7c7c2", { build: { h: 0.98, sh: 1.04, girth: 1.12 } }),
+  };
+  LOOKS.samburns = LOOKS.sammburns;
+
   // rivalries between real pros (storylines; the player gets their own rivals as the career goes)
   const RIVALS = [["scottieschefler", "rorymcilroy"], ["jonrahm", "brysondechambeau"], ["xanderschauffele", "patrickcantlay"], ["ludvigberg", "viktorhovland"],
     ["collinmorikawa", "justinthomas"], ["tommyfleetwood", "mattfitzpatrick"], ["cameronyoung", "chrisgotterup"], ["brookskoepka", "brysondechambeau"]];
@@ -114,17 +158,29 @@
   const COLLEGE_EVENTS = ["The Carmel Cup", "Jones Cup Invitational", "Southern Highlands Collegiate", "Valspar Collegiate", "Western Intercollegiate", "Jerry Pate Invitational", "The Prestige", "Calusa Cup", "Fighting Illini Invitational", "Golf Club of Georgia Collegiate"];
   const NIL_BRANDS = [["Raising Cane's", 0.6], ["Dick's Sporting Goods", 0.8], ["Bojangles", 0.5], ["Smoothie King", 0.5], ["Local car dealership", 0.4], ["Titleist (NIL)", 1.0], ["Oakley", 0.8], ["Bose", 0.7], ["Dollar Shave Club", 0.5], ["Celsius", 0.7]];
 
-  // season: 14 events — 8 regular, 4 majors, 2 playoffs
-  const SLOTS = ["reg", "reg", "reg", "masters", "reg", "reg", "pgachamp", "reg", "usopen", "reg", "open", "reg", "play1", "play2"];
+  // the real calendar (2026 rotation): [course or major key, name, kind]. 4 majors rotate venues by year.
+  const CALENDAR = [
+    ["kapalua", "The Sentry", "sig"], ["waialae", "Sony Open in Hawaii", "reg"], ["pgawest", "The American Express", "reg"], ["torrey", "Farmers Insurance Open", "reg"],
+    ["scottsdale", "WM Phoenix Open", "reg"], ["cliffs", "AT&T Pebble Beach Pro-Am", "sig"], ["riviera", "The Genesis Invitational", "sig"], ["pganational", "Cognizant Classic", "reg"],
+    ["bayhill", "Arnold Palmer Invitational", "sig"], ["stadium", "THE PLAYERS Championship", "flagship"], ["innisbrook", "Valspar Championship", "reg"], ["memorialpark", "Texas Children's Houston Open", "reg"],
+    ["sanantonio", "Valero Texas Open", "reg"], ["masters", "", "major"], ["harbour", "RBC Heritage", "sig"], ["tpclouisiana", "Zurich Classic of New Orleans", "reg"],
+    ["doral", "Miami Championship", "sig"], ["quail", "Truist Championship", "sig"], ["pgachamp", "", "major"], ["craigranch", "THE CJ CUP Byron Nelson", "reg"],
+    ["colonial", "Charles Schwab Challenge", "reg"], ["muirfield", "the Memorial Tournament", "sig"], ["usopen", "", "major"], ["riverhighlands", "Travelers Championship", "sig"],
+    ["deererun", "John Deere Classic", "reg"], ["open", "", "major"], ["twincities", "3M Open", "reg"], ["detroit", "Rocket Classic", "reg"],
+    ["sedgefield", "Wyndham Championship", "reg"], ["southwind", "FedEx St. Jude Championship", "playoff", 70], ["bellerive", "BMW Championship", "playoff", 50], ["eastlake", "TOUR Championship", "playoff", 30],
+    ["blackdesert", "Bank of Utah Championship", "fall"], ["seaside", "The RSM Classic", "fall"],
+  ];
+  const WEEKS = CALENDAR.length;
+  const SLOTS = CALENDAR.map((x) => (x[2] === "major" ? x[0] : x[2] === "playoff" ? "play" : "reg"));
   const MAJORS = {
     masters: { name: "The Masters", venues: ["magnolia"], purse: 21000000, owgr: 100 },
-    pgachamp: { name: "PGA Championship", venues: ["quail", "kiawah", "straits", "bethpage", "oaks"], purse: 19000000, owgr: 100 },
-    usopen: { name: "U.S. Open", venues: ["cliffs", "oaks", "shinnecock", "pinehurst", "torrey", "bethpage"], purse: 21500000, owgr: 100 },
-    open: { name: "The Open", venues: ["oldlinks", "carnoustie"], purse: 17000000, owgr: 100 },
+    pgachamp: { name: "PGA Championship", venues: ["aronimink", "bethpage", "quail", "kiawah", "straits", "bellerive"], purse: 19000000, owgr: 100 },
+    usopen: { name: "U.S. Open", venues: ["cliffs", "shinnecock", "pinehurst", "oaks", "torrey", "bethpage"], purse: 21500000, owgr: 100 },
+    open: { name: "The Open", venues: ["oldlinks", "birkdale", "carnoustie"], purse: 17000000, owgr: 100 },
   };
   const PLAYOFFS = {
-    play1: { name: "FedEx St. Jude Championship", field: 70, purse: 20000000, owgr: 70, venues: ["bayhill", "quail", "muirfield", "torrey", "riviera"] },
-    play2: { name: "Tour Championship", field: 30, purse: 40000000, owgr: 60, venues: ["eastlake"], noCut: true },
+    play1: { name: "FedEx St. Jude Championship", field: 70, purse: 20000000, owgr: 70 },
+    play2: { name: "TOUR Championship", field: 30, purse: 40000000, owgr: 60, noCut: true },
   };
   const EVENT_NAMES = {
     stadium: "THE PLAYERS Championship", torrey: "Farmers Insurance Open", riviera: "The Genesis Invitational", bayhill: "Arnold Palmer Invitational",
@@ -237,7 +293,26 @@
     base: { mini: [600, 500], kft: [1800, 1200], pga: [4500, 3000], liv: [0, 0], college: [0, 0] },   // [travel, lodging] per week
     travel: [["Economy flights / driving", 0.6, 0], ["Business class", 1, 1], ["First class", 1.8, 2], ["Private jet charter", 6, 3]],
     lodging: [["Budget motel", 0.5, 0], ["Hotel", 1, 1], ["Rental house near the course", 1.8, 2], ["Luxury suite", 3, 3]],
-    extras: [["physio", "Physio & massage", 1500, 1], ["chef", "Private chef & nutritionist", 2500, 1], ["psych", "Sports psychologist", 3000, 0]],
+    extras: [["physio", "Physio & massage", 1500, 1], ["chef", "Private chef & nutritionist", 2500, 1], ["psych", "Sports psychologist", 3000, 0],
+      ["swinga", "Swing analyst (launch monitor)", 4000, 0, { app: 0.15, acc: 0.1 }], ["putguru", "Putting guru", 3000, 0, { putt: 0.18 }], ["strength", "Strength & speed trainer", 2500, 1, { drive: 0.15 }],
+      ["stats", "Tour statistician", 2000, 0, { know: 0.12 }], ["pr", "Publicist", 3500, 0, { fans: 2 }]],
+    // big purchases: [id, name, price, weekly upkeep, what it does, effects]
+    assets: [
+      ["condo", "Starter condo", 350000, 300, "Your own place: +1 rest in off weeks", { homeRest: 1 }],
+      ["lakehouse", "Lake house", 2400000, 1500, "+2 rest in off weeks · calmer under pressure", { homeRest: 2, calm: 0.04 }],
+      ["estate", "Jupiter estate + practice green", 14000000, 6000, "+3 rest at home · faster improvement", { homeRest: 3, growth: 0.06 }],
+      ["member", "Private club membership", 600000, 800, "Tour-level practice at home: faster improvement", { growth: 0.04 }],
+      ["simbay", "Indoor simulator bay", 250000, 150, "Course knowledge +10% before every event", { know: 0.1 }],
+      ["truck", "Pickup truck", 70000, 0, "Gets you to the course", { fans: 0.5 }],
+      ["sportscar", "Sports car", 280000, 200, "Turns heads in the players' lot", { fans: 1 }],
+      ["hypercar", "Hypercar", 3000000, 1000, "Very fast, very loud, very expensive", { fans: 2 }],
+      ["boat", "Fishing boat", 450000, 400, "Off-week fishing: +1 rest at home", { homeRest: 1 }],
+      ["yacht", "Superyacht", 9000000, 8000, "+2 rest at home, a lot of attention", { homeRest: 2, fans: 2 }],
+      ["watches", "Watch collection", 800000, 0, "Sponsors notice: slightly better offers", { fans: 1 }],
+      ["foundation", "Charitable foundation", 1000000, 2000, "Giving back: fans, sponsors, Hall of Fame credit", { fans: 3, hof: 1 }],
+      ["academy", "Junior golf academy in your name", 5000000, 3000, "Your legacy: big fan & Hall of Fame credit", { fans: 3, hof: 2 }],
+      ["design", "Golf course design firm", 8000000, 4000, "Pays you back over time ($9,000/wk royalties)", { income: 9000, fans: 1 }],
+    ],
     buys: [["rv", "Tour RV", 180000, "Free motel-level lodging on the Mini Tour / Korn Ferry Tour"], ["jet", "Your own private jet", 12000000, "Private-jet travel for fuel only ($2,000/week)"]],
   };
 
@@ -283,5 +358,5 @@
     { id: "bmw", name: "BMW", cat: "auto", shape: "circle", col: "#1c69d4", col2: "#ffffff", base: 120000, need: 3 },
   ];
 
-  Golf.CareerData = { LIFE, GOALS, RECORDS, WEEKLY, GEAR, QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
+  Golf.CareerData = { LOOKS, LIFE, GOALS, RECORDS, WEEKLY, GEAR, QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, CALENDAR, WEEKS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
 })();

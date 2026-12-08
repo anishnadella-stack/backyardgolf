@@ -15,8 +15,8 @@
     WEATHER: {
       clear:    { name: "Clear",      desc: "Sunny, dry",                spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: null,     turf: null },
       overcast: { name: "Overcast",   desc: "Grey and cool",             spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: [55, 68], turf: null },
-      rain:     { name: "Rain",       desc: "Less spin, less rollout",   spin: 0.86, roll: 1.9,  greenRoll: 1.12, soft: 1.06, bounce: 0.72, sand: 0.95, temp: [56, 70], turf: "Wet" },
-      holy:     { name: "Holy sh*t",  desc: "Downpour, fog and cold",    spin: 0.74, roll: 2.8,  greenRoll: 1.25, soft: 1.1, bounce: 0.55, sand: 0.88, temp: [38, 46], turf: "Soaked" },
+      rain:     { name: "Rain",       desc: "Less spin, less rollout, heavy rough", spin: 0.86, roll: 1.9,  greenRoll: 1.12, soft: 1.06, bounce: 0.72, sand: 0.95, temp: [56, 70], turf: "Wet", roughGrab: 0.93, wetLieSpin: 0.78, plug: 1.25 },
+      holy:     { name: "Holy sh*t",  desc: "Downpour, fog and cold",    spin: 0.74, roll: 2.8,  greenRoll: 1.25, soft: 1.1, bounce: 0.55, sand: 0.88, temp: [38, 46], turf: "Soaked", roughGrab: 0.87, wetLieSpin: 0.66, plug: 1.5 },
     },
     weather: "clear",
     wx() { return this.WEATHER[this.weather] || this.WEATHER.clear; },
@@ -49,7 +49,8 @@
       if (W.roll === 1 || !S.crater) return S;
       const g = name === "green" || name === "fringe";
       // wet greens are soft: the ball plugs a little and stops sooner, while putts only slow slightly
-      return { ...S, rollRes: S.rollRes * (g ? W.greenRoll : W.roll), eMul: S.eMul * W.bounce, crater: S.crater * (g ? W.soft || 1 : 1) };
+      // wet turf: the ball plugs into soft fairways and rough (deader first bounce), greens slow and soften
+      return { ...S, rollRes: S.rollRes * (g ? W.greenRoll : W.roll), eMul: S.eMul * W.bounce, crater: S.crater * (g ? W.soft || 1 : W.plug || 1), maxBack: (S.maxBack ?? 1.5) * (g ? 1.08 : 1) };
     },
 
     randomize(range, rng = Math.random) {

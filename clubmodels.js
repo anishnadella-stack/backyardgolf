@@ -103,19 +103,53 @@
     s.quadraticCurveTo(x0 - 0.006, hHeel * 0.6, x0 + 0.004, 0);
     return s;
   }
-  function ironHead(B, loft, wedge) {
+  /**
+   * Iron / wedge heads by model: "mb" muscle-back blade (thin, solid back), "t100" players cavity, "pd" hollow-body
+   * players distance (smooth back plate), "stk" game-improvement (thicker top line, cavity), "sgi" super
+   * game-improvement (chunky, deep cavity), "utility" driving iron (dark, hollow, wide sole);
+   * wedges: "stk" teardrop, "tour" raw dark finish, "ht" high-toe, "cav" cavity wedge.
+   */
+  function ironHead(B, loft, wedge, model) {
     const g = new T.Group(), blade = new T.Group(); g.add(blade);
-    const len = wedge ? 0.082 : 0.072 - (loft - 20) * 0.00008, hHeel = wedge ? 0.034 : 0.031, hToe = (wedge ? 0.062 : 0.047 + (loft - 20) * 0.0002) * (wedge ? B.toe || 1 : 1);
-    const chrome = mat("chrome", B.finish, 1, B.rough);
-    const shape = bladeShape(len, hHeel, hToe, wedge ? 1.6 : 1);
-    const t = 0.009 * (B.topline || 1);
+    const M = model || (wedge ? "stk" : "t100");
+    const big = wedge ? 1 : { mb: 0.94, t100: 1, pd: 1.04, stk: 1.07, sgi: 1.13, utility: 1.06 }[M] || 1;
+    const len = (wedge ? 0.082 : 0.072 - (loft - 20) * 0.00008) * big, hHeel = (wedge ? 0.034 : 0.031) * big;
+    const hToe = (wedge ? 0.062 : 0.047 + (loft - 20) * 0.0002) * (wedge ? (B.toe || 1) * (M === "ht" ? 1.18 : 1) : big);
+    const chrome = wedge && M === "tour" ? mat("rawW", 0x3a3d40, 0.85, 0.42) : M === "utility" ? mat("dkI", 0x2b2e33, 0.8, 0.3) : mat("chrome", B.finish, 1, B.rough);
+    const shape = bladeShape(len, hHeel, hToe, wedge ? (M === "ht" ? 2.2 : 1.6) : M === "mb" ? 0.8 : 1);
+    const t = 0.009 * (B.topline || 1) * (wedge ? 1 : { mb: 0.85, pd: 1.25, stk: 1.3, sgi: 1.55, utility: 1.45 }[M] || 1);
     add(blade, chrome, new T.ExtrudeGeometry(shape, { depth: t, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 10 }));
     // grooves (ShapeGeometry uv = x/y in yards)
     const face = new T.ShapeGeometry(bladeShape(len * 0.8, hHeel * 0.8, hToe * 0.8, 1));
     face.rotateY(Math.PI); face.translate(-len * 0.03, hHeel * 0.1, -0.0018);
     const gm = new T.MeshStandardMaterial({ map: grooves(1 / 0.0034), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, side: T.DoubleSide });
     add(blade, gm, face);
-    if (!wedge) {
+    if (!wedge && M === "mb") {
+      // muscle-back: a solid bar of steel low behind the sweet spot, no cavity
+      const m = new T.Shape(); m.moveTo(-len * 0.46, 0); m.lineTo(len * 0.46, 0); m.quadraticCurveTo(len * 0.5, hToe * 0.3, len * 0.36, hToe * 0.5);
+      m.quadraticCurveTo(0, hHeel * 0.62, -len * 0.44, hHeel * 0.55); m.lineTo(-len * 0.46, 0);
+      add(blade, chrome, new T.ExtrudeGeometry(m, { depth: 0.0085, bevelEnabled: true, bevelThickness: 0.0025, bevelSize: 0.0022, bevelSegments: 4, curveSegments: 12 }), 0, 0, t);
+      add(blade, mat("acc", B.accent, 0.3, 0.4), new T.BoxGeometry(len * 0.12, 0.0016, 0.001), len * 0.15, hToe * 0.36, t + 0.0108).rotation.z = 0.1;
+    } else if (!wedge && (M === "pd" || M === "utility")) {
+      // hollow body: a smooth closed back plate with a satin insert
+      const m = new T.Shape(); m.moveTo(-len * 0.46, 0); m.lineTo(len * 0.47, 0); m.quadraticCurveTo(len * 0.52, hToe * 0.45, len * 0.38, hToe * 0.8);
+      m.quadraticCurveTo(0, hHeel * 0.9, -len * 0.44, hHeel * 0.78); m.lineTo(-len * 0.46, 0);
+      const dep = M === "utility" ? 0.014 : 0.01;
+      add(blade, chrome, new T.ExtrudeGeometry(m, { depth: dep, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.0018, bevelSegments: 3, curveSegments: 10 }), 0, 0, t);
+      add(blade, mat("satin", 0x9aa1a8, 0.85, 0.5), new T.BoxGeometry(len * 0.6, hToe * 0.34, 0.001), len * 0.04, hToe * 0.36, t + dep + 0.0022).rotation.z = 0.1;
+      add(blade, mat("acc", B.accent, 0.3, 0.4), new T.BoxGeometry(len * 0.26, 0.0018, 0.0012), len * 0.12, hToe * 0.18, t + dep + 0.0025).rotation.z = 0.1;
+    } else if (!wedge && (M === "stk" || M === "sgi")) {
+      // cavity back: raised perimeter rim round a hollow, and a big undercut sole
+      const deep = M === "sgi" ? 1.5 : 1;
+      const rim = new T.Shape(); rim.moveTo(-len * 0.47, 0); rim.lineTo(len * 0.48, 0); rim.quadraticCurveTo(len * 0.54, hToe * 0.5, len * 0.4, hToe * 0.92); rim.lineTo(-len * 0.44, hHeel * 0.9); rim.lineTo(-len * 0.47, 0);
+      const hole = new T.Path(); hole.moveTo(-len * 0.36, hToe * 0.22); hole.lineTo(len * 0.36, hToe * 0.22); hole.lineTo(len * 0.3, hToe * 0.75); hole.lineTo(-len * 0.34, hHeel * 0.72); hole.lineTo(-len * 0.36, hToe * 0.22);
+      rim.holes.push(hole);
+      add(blade, chrome, new T.ExtrudeGeometry(rim, { depth: 0.007 * deep, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.0012, bevelSegments: 2, curveSegments: 8 }), 0, 0, t);
+      const sole = new T.Shape(); sole.moveTo(-len * 0.46, 0); sole.lineTo(len * 0.47, 0); sole.lineTo(len * 0.44, hToe * 0.2); sole.lineTo(-len * 0.44, hToe * 0.2); sole.lineTo(-len * 0.46, 0);
+      add(blade, chrome, new T.ExtrudeGeometry(sole, { depth: 0.014 * deep, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.0016, bevelSegments: 3 }), 0, 0, t);
+      add(blade, mat("cav", B.cavity, 0.4, 0.35), new T.BoxGeometry(len * 0.5, hToe * 0.22, 0.0012), len * 0.02, hToe * 0.47, t + 0.003);
+      add(blade, mat("acc", B.accent, 0.3, 0.4), new T.BoxGeometry(len * 0.4, 0.002, 0.0012), len * 0.02, hToe * 0.33, t + 0.0034);
+    } else if (!wedge) {
       // T100-style back: a slim, shallow muscle band low down (reads as a blade at address), a small
       // two-tone badge and a thin accent line — no deep cavity or chunky slab
       const m = new T.Shape(); m.moveTo(-len * 0.45, 0); m.lineTo(len * 0.47, 0); m.quadraticCurveTo(len * 0.52, hToe * 0.22, len * 0.4, hToe * 0.36);
@@ -128,7 +162,12 @@
     } else {
       // wide, cambered sole (bounce) and a small back badge
       const sole = new T.Shape(); sole.moveTo(-len * 0.45, 0); sole.lineTo(len * 0.44, 0); sole.quadraticCurveTo(len * 0.52, 0.008, len * 0.4, 0.014); sole.lineTo(-len * 0.42, 0.012); sole.lineTo(-len * 0.45, 0);
-      add(blade, chrome, new T.ExtrudeGeometry(sole, { depth: 0.014, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.002, bevelSegments: 3 }), 0, 0, t);
+      add(blade, chrome, new T.ExtrudeGeometry(sole, { depth: M === "cav" ? 0.018 : 0.014, bevelEnabled: true, bevelThickness: 0.003, bevelSize: 0.002, bevelSegments: 3 }), 0, 0, t);
+      if (M === "cav") {   // cavity wedge: a perimeter rim round a shallow cavity
+        const rim = new T.Shape(); rim.moveTo(-len * 0.44, 0); rim.lineTo(len * 0.44, 0); rim.lineTo(len * 0.36, hToe * 0.85); rim.lineTo(-len * 0.4, hHeel * 0.9); rim.lineTo(-len * 0.44, 0);
+        const h = new T.Path(); h.moveTo(-len * 0.3, hToe * 0.3); h.lineTo(len * 0.3, hToe * 0.3); h.lineTo(len * 0.26, hToe * 0.7); h.lineTo(-len * 0.28, hHeel * 0.72); h.lineTo(-len * 0.3, hToe * 0.3); rim.holes.push(h);
+        add(blade, chrome, new T.ExtrudeGeometry(rim, { depth: 0.005, bevelEnabled: false }), 0, 0, t);
+      }
       add(blade, mat("cav", B.badge, 0.4, 0.35), new T.BoxGeometry(len * 0.32, hToe * 0.16, 0.0015), len * 0.12, hToe * 0.5, t + 0.002).rotation.z = 0.18;
       add(blade, mat("acc", B.accent, 0.3, 0.4), new T.CircleGeometry(0.004, 12), len * 0.3, hToe * 0.68, t + 0.0035).rotation.y = Math.PI;
     }
@@ -156,6 +195,35 @@
     return { group: g, heel: v(-L * 0.28 - 0.015, H + 0.014, 0.004) };
   }
 
+  /**
+   * Putter heads by model: "stk" Newport blade, "tour" milled blade (dark, milled face), "mallet" half-moon,
+   * "moi" winged high-MOI mallet, "armlock" face-balanced mallet (long shaft + forearm grip), "broom" blade on a long shaft.
+   */
+  function putterVariant(B, model) {
+    if (!model || model === "stk") return putterHead(B);
+    if (model === "tour" || model === "broom") {
+      const r = putterHead(model === "tour" ? { ...B, finish: 0x3b3f44, rough: 0.45 } : B);
+      if (model === "tour") add(r.group, mat("mill", 0x6c7178, 1, 0.6), new T.BoxGeometry(0.09, 0.012, 0.0006), 0, 0.011, -0.0004);
+      return r;
+    }
+    const g = new T.Group(), m = mat("pmal", model === "moi" ? 0x2a2c30 : 0xb9bec4, 0.95, 0.35), acc = mat("pacc", model === "moi" ? 0xc8102e : 0x1d1f22, 0.3, 0.5);
+    const W = model === "moi" ? 0.105 : 0.1, D = model === "moi" ? 0.085 : model === "armlock" ? 0.07 : 0.058, H = 0.02;
+    add(g, m, new T.BoxGeometry(W, H, 0.012), 0, H / 2, 0.006);
+    add(g, mat("insert", 0x15171a, 0.2, 0.7), new T.BoxGeometry(W * 0.7, H * 0.6, 0.001), 0, H * 0.5, -0.0006);
+    if (model === "moi") {
+      for (const s of [-1, 1]) { const wing = add(g, m, new T.BoxGeometry(0.02, 0.012, D), s * (W / 2 - 0.012), 0.006, D / 2); wing.rotation.y = s * 0.22; }
+      add(g, acc, new T.BoxGeometry(0.03, 0.008, 0.03), 0, 0.004, D * 0.72);
+      add(g, mat("sight", B.sight, 0, 0.5), new T.BoxGeometry(0.004, 0.0006, D * 0.8), 0, 0.0122, D * 0.45);
+    } else {
+      const half = new T.CylinderGeometry(W / 2, W / 2, 0.012, 28, 1, false, -Math.PI / 2, Math.PI); half.scale(1, 1, (D - 0.012) / (W / 2));
+      add(g, m, half, 0, 0.006, 0.012);
+      for (let k = 0; k < 3; k++) add(g, mat("sight", B.sight, 0, 0.5), new T.BoxGeometry(0.0016, 0.0006, D * 0.55), (k - 1) * 0.016, 0.0123, D * 0.5);
+      if (model === "armlock") add(g, acc, new T.CylinderGeometry(0.006, 0.006, 0.004, 12), 0, 0.0122, D * 0.8);
+    }
+    add(g, m, new T.CylinderGeometry(0.0042, 0.0042, 0.02, 10), -0.006, H + 0.01, 0.01);   // center-shafted, face-balanced
+    return { group: g, heel: v(-0.006, H + 0.02, 0.01) };
+  }
+
   // ---- shaft and grip --------------------------------------------------------------------------
   function tube(a, b, r0, r1, m, seg) {
     const d = b.clone().sub(a), len = d.length();
@@ -176,14 +244,17 @@
     build(group, spec, s, tip, brandKey) {
       const B = BRANDS[brandKey] || BRANDS.titleist, type = spec.type;
       const loftR = (spec.loft || 10) * Math.PI / 180;
+      const model = (ClubModels.variant && ClubModels.variant(spec)) || null;   // career gear model; quick play = tour look
       let head;
-      if (type === "putter") head = putterHead(B.putter);
+      if (type === "putter") head = putterVariant(B.putter, model);
       else if (type === "wood") {
-        const D = spec.id === "D";
-        head = D ? metalWood(B.wood, 0.066, 0.034, 0.062, loftR, { pear: B.wood.pear, accentRing: false })
-                 : metalWood(B.wood, 0.05, 0.021, 0.042, loftR, { pear: B.wood.pear * 0.8 });
-      } else if (type === "hybrid") head = metalWood(B.hybrid, 0.046, 0.024, 0.033, loftR, { pear: 0.1 });
-      else head = ironHead(type === "wedge" ? B.wedge : B.iron, spec.loft || 30, type === "wedge");
+        const D = spec.id === "D", k = { max: 1.06, mini: D ? 0.86 : 1.12, tour: 0.96, draw: 1.02, hl: 1.04 }[model] || 1;
+        const Bw = model === "max" ? { ...B.wood, sole: 0xd5d9de } : model === "tour" ? { ...B.wood, crown: 0x0c0d0f } : B.wood;
+        head = D ? metalWood(Bw, 0.066 * k, 0.034 * (model === "tour" ? 1.06 : 1), 0.062 * k, loftR, { pear: model === "draw" ? 0.1 : Bw.pear, accentRing: model === "max" })
+                 : metalWood(Bw, 0.05 * k, 0.021 * (model === "hl" ? 0.92 : 1), 0.042 * k, loftR, { pear: Bw.pear * 0.8 });
+      } else if (type === "hybrid") head = model === "utility" ? ironHead(B.iron, spec.loft || 20, false, "utility")
+        : metalWood(model === "tour" ? { ...B.hybrid, crown: 0x0c0d0f } : B.hybrid, 0.046 * (model === "rescue" ? 1.1 : model === "tour" ? 0.94 : 1), 0.024, 0.033 * (model === "rescue" ? 1.15 : 1), loftR, { pear: 0.1 });
+      else head = ironHead(type === "wedge" ? B.wedge : B.iron, spec.loft || 30, type === "wedge", model);
 
       // head sits on the ground behind the ball, face centred on it
       // the game's ball is drawn ~1.8x real size for visibility, so heads are scaled to match it
@@ -207,7 +278,18 @@
 
       // grip
       const g0 = s.clone().multiplyScalar(-0.085), g1 = s.clone().multiplyScalar(0.19);
-      if (type === "putter") {
+      if (type === "putter" && (model === "armlock" || model === "broom")) {
+        // arm-lock: an extra-long thick grip running up the lead forearm; broomstick: long shaft to the chest, split grip
+        const up = model === "armlock" ? 0.34 : 0.5, gTop = s.clone().multiplyScalar(-0.085 - up);
+        group.add(tube(top, gTop, 0.0062, 0.0062, mat("steel", B.shaft.steel, 1, 0.18)));
+        if (model === "armlock") {
+          const pg = tube(gTop, g1, 0.0145, 0.0095, mat("pgrip", B.putter.grip, 0, 0.75), 4); pg.rotateY(Math.PI / 4); group.add(pg);
+          group.add(tube(gTop, gTop.clone().lerp(g1, 0.08), 0.0152, 0.0148, mat("pga", B.putter.gripAccent, 0, 0.6), 4).rotateY(Math.PI / 4));
+        } else {
+          group.add(tube(gTop, gTop.clone().lerp(g0, 0.45), 0.0125, 0.0115, mat("pgrip", B.putter.grip, 0, 0.75), 12));
+          group.add(tube(g0, g1, 0.0112, 0.009, mat("pgrip", B.putter.grip, 0, 0.75), 12));
+        }
+      } else if (type === "putter") {
         const pg = tube(g0, g1, 0.0115, 0.0085, mat("pgrip", B.putter.grip, 0, 0.75), 4); pg.rotateY(Math.PI / 4); group.add(pg);   // flat-front pistol
         group.add(tube(g0.clone().lerp(g1, 0.45), g0.clone().lerp(g1, 0.52), 0.0112, 0.0108, mat("pga", B.putter.gripAccent, 0, 0.6), 4).rotateY(Math.PI / 4));
       } else {

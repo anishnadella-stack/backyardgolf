@@ -47,7 +47,7 @@
     //   (carry kept from deep rough: SW ~80%, 7i ~70%, 5W ~40%, driver ~30%; hybrids a bit better)
     const roughK = Golf.CONFIG.roughByLoft[ctx.lie];
     const lieSpeed = ign ? lie.speed
-      : roughK ? (U.lerp(roughK[0], roughK[1], Math.pow(U.clamp((club.loft - 10) / 46, 0, 1), 0.6)) + (club.type === "hybrid" ? 0.04 : 0)) * (1 - (ctx.hole && ctx.hole.roughSeverity || 0))
+      : roughK ? (U.lerp(roughK[0], roughK[1], Math.pow(U.clamp((club.loft - 10) / 46, 0, 1), 0.6)) + (club.type === "hybrid" ? 0.04 : 0)) * (1 - (ctx.hole && ctx.hole.roughSeverity || 0)) * (Golf.Env.wx().roughGrab || 1)
       : ctx.lie === "bunker" ? lie.speed - Math.max(0, 30 - club.loft) * 0.007 : lie.speed;
     const M = Golf.Shot.mods ? Golf.Shot.mods(club) : null;                 // career: attributes, equipment, pressure
     let speed = clubSpeed * smash * lieSpeed * T.speed * Golf.MPH * (M ? M.speed : 1);          // m/s
@@ -91,7 +91,8 @@
     const spinRatio = club.loft >= 50 ? Math.pow(speedRatio, 0.35) : speedRatio;
     // backspin setting: more spin (and lift -> more carry); topspin: less spin, lower, shorter carry, more run.
     // a fade adds spin (steeper, higher), a draw takes it off (lower, more run)
-    let spin = club.spin * spinRatio * T.spin * lie.spin * (shape.spin >= 0 ? 1 + 0.45 * shape.spin : 1 + 0.3 * shape.spin) * (1 + 0.08 * shape.height) * (1 + 0.12 * shape.curve);
+    const wetLie = !ign && (Golf.Env.wx().wetLieSpin || 1) < 1 && ["rough", "deep", "firstCut"].includes(ctx.lie) ? Golf.Env.wx().wetLieSpin : 1;   // wet grass between face and ball: flyers
+    let spin = club.spin * spinRatio * T.spin * lie.spin * wetLie * (shape.spin >= 0 ? 1 + 0.45 * shape.spin : 1 + 0.3 * shape.spin) * (1 + 0.08 * shape.height) * (1 + 0.12 * shape.curve);
     if (M) {
       spin *= M.spin;
       // under pressure a spin shot can come off "spinless" (a flier / no bite)

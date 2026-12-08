@@ -299,6 +299,7 @@
     // ------------------------------------------------------------------ labels
     labels() {
       const g = this.g, G = g.state, H = G.hole, sc = Golf.Scene; if (!H) return;
+      if ((this._lblN = (this._lblN || 0) + 1) % 2 && G.state !== "address") return;   // half-rate while the ball's in the air
       const pin = sc.project({ x: H.pin.x, y: H.pin.y, z: H.pin.z + 2.7 });
       const lp = $("lblPin");
       const dPin = Math.hypot(H.pin.x - G.ball.x, H.pin.y - G.ball.y);
@@ -407,6 +408,12 @@
       $("dialPath").textContent = (practice ? "Practice · " : "") + sw.pathText + (sw.overswing > 0.015 ? " · overswing" : "");
     },
 
+    /** TV-style lower third (cutaways). */
+    lowerThird(html) {
+      let el = $("lowerThird"); if (!el) { el = document.createElement("div"); el.id = "lowerThird"; el.className = "hidden"; $("game").appendChild(el); el.onclick = () => Golf.Game.endCutaway(); }
+      if (!html) { el.classList.add("hidden"); return; }
+      el.innerHTML = `<div class="ltBar"></div><div class="ltTxt">${html}</div><div class="ltSkip">Space to skip</div>`; el.classList.remove("hidden");
+    },
     holeOutBanner(text) { const el = $("holeOut"); if (!text) { el.classList.add("hidden"); return; } el.querySelector("b").textContent = text; el.classList.remove("hidden"); },
 
     practiceBadge(on) { $("practiceBadge").classList.toggle("hidden", !on); },
@@ -437,7 +444,7 @@
     debug(text) { const d = $("debug"); if (text == null) d.classList.add("hidden"); else { d.classList.remove("hidden"); d.textContent = text; } },
 
     // ------------------------------------------------------------------ modals
-    modal(html, home) { document.body.classList.toggle("atHome", !!home); $("modal").innerHTML = html; $("overlay").classList.remove("hidden"); },
+    modal(html, home) { document.body.classList.toggle("atHome", !!home); if (!this._attractKeep) document.body.classList.remove("attractOn"); this._attractKeep = false; $("modal").innerHTML = html; $("overlay").classList.remove("hidden"); },
     close() { $("overlay").classList.add("hidden"); document.body.classList.remove("atHome"); },
     isOpen() { return !$("overlay").classList.contains("hidden"); },
 
@@ -457,12 +464,14 @@
 
     // ---------------------------------------------------------------- main menu
     showHome() {
-      this.modal(`<div class="home"><div class="logo">BACKYARD<span>GOLF</span></div>
+      this._attractKeep = true; document.body.classList.add("attractOn"); this.g.state.attractPending = true;
+      this.modal(`<div class="home"><div class="homeTag">THE TOUR IS CALLING</div><div class="logo">BACKYARD<span>GOLF</span></div>
         <div class="homeBtns">
           <button class="hbtn" id="hPlay">Quick Play</button>
           <button class="hbtn" id="hMulti">Multiplayer</button>
           <button class="hbtn" id="hCareer">Career</button>
           <button class="hbtn" id="hPractice">Practice</button>
+          <button class="hbtn" id="hArcade">Arcade</button>
           <button class="hbtn" id="hSettings">Settings</button>
         </div></div>`, true);
       $("hPlay").onclick = () => { this._mpSetup = false; this.showCourses(); };
@@ -471,6 +480,8 @@
       this.accountChip();
       $("hPractice").onclick = () => this.showPractice();
       $("hSettings").onclick = () => this.showSettingsHub(false);
+      const ar = $("hArcade"); if (ar) ar.onclick = () => { this.modal("", true); Golf.Career.arcade("free"); };
+      let cap = $("attractCap"); if (!cap) { cap = document.createElement("div"); cap.id = "attractCap"; $("overlay").appendChild(cap); }
     },
     /** Small "signed in as" line on the home screen. */
     accountChip() {
@@ -575,7 +586,9 @@
     },
 
     // ---------------------------------------------------------------- customize: player, swing, bag
-    showCustomize(canResume, tab = "player") {
+    showCustomize(canResume, tab = "player", onDone) {
+      if (onDone) this._custDone = onDone; else if (tab === "player" && !this._custKeep) this._custDone = null;
+      this._custKeep = false;
       const g = this.g, Gf = Golf.Golfer, L = { ...Gf.look };
       const skins = ["#f1d3bd", "#e0b393", "#c4916c", "#9a6b48", "#6e4a31", "#4a3122"];
       const tabs = `<div class="opts tabs"><button class="opt" data-tab="player">Player</button><button class="opt" data-tab="swing">Swing</button><button class="opt" data-tab="bag">Bag</button></div>`;
@@ -587,6 +600,14 @@
           ${col("cShirt", "Shirt", L.shirt)}${col("cPants", "Trousers / skirt", L.pants)}
           <div><label>Headwear</label><div class="opts"><button class="opt" data-hat="cap">Cap</button><button class="opt" data-hat="visor">Visor</button><button class="opt" data-hat="none">None</button></div></div>
           ${col("cHat", "Hat colour", L.hatColor)}${col("cShoes", "Shoes", L.shoes)}${col("cHair", "Hair", L.hair)}
+          <div><label>Hair</label><div class="opts">${["short", "buzz", "curly", "shaggy", "long", "bald"].map((h) => `<button class="opt mini" data-hs="${h}">${h}</button>`).join("")}</div></div>
+          <div><label>Facial hair</label><div class="opts">${[["none", "Clean"], ["stubble", "Stubble"], ["beard", "Beard"], ["full", "Full beard"], ["mustache", "Moustache"]].map(([k, n]) => `<button class="opt mini" data-bd="${k}">${n}</button>`).join("")}</div></div>
+          <div><label>Shirt pattern</label><div class="opts">${[["solid", "Solid"], ["stripes", "Stripes"], ["pinstripe", "Pinstripe"], ["block", "Chest band"], ["dots", "Dots"]].map(([k, n]) => `<button class="opt mini" data-pat="${k}">${n}</button>`).join("")}</div></div>
+          ${col("cStripe", "Pattern colour", L.stripe || "#1d2b45")}
+          <div><label>Sunglasses</label><div class="opts"><button class="opt mini" data-gl="1">On</button><button class="opt mini" data-gl="0">Off</button></div></div>
+          <div><label>Height <small id="bhV"></small></label><input type="range" id="bH" min="0.9" max="1.1" step="0.01" value="${(L.build && L.build.h) || Gf.bld().h}"></div>
+          <div><label>Shoulders</label><input type="range" id="bS" min="0.9" max="1.15" step="0.01" value="${(L.build && L.build.sh) || Gf.bld().sh}"></div>
+          <div><label>Build</label><input type="range" id="bG" min="0.86" max="1.22" step="0.01" value="${(L.build && L.build.girth) || Gf.bld().girth}"></div>
         </div>`;
       } else if (tab === "swing") {
         const st = g.prefs.style || "scott", lefty = (Gf.STYLES[st] || {}).hand < 0;
@@ -598,12 +619,16 @@
         body = `<div class="msub">Pick up to 14 clubs (the putter is always in). <b id="bagN"></b></div><div class="bagPick">${cat.map((c) => `<label class="bagC ${c.id === "P" ? "lock" : ""}"><input type="checkbox" data-club="${c.id}" ${bag.has(c.id) ? "checked" : ""} ${c.id === "P" ? "disabled" : ""}><span style="color:${Golf.Clubs.typeColor(c.type)}">${c.name}</span><small>${c.loft}°</small></label>`).join("")}</div>`;
       }
       this.modal(`<h2>Customize</h2>${tabs}<div class="custBody">${body}</div><div class="btns"><button class="btn" id="cDone">Done</button></div>`, !canResume);
-      document.querySelectorAll("[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.onclick = () => this.showCustomize(canResume, b.dataset.tab); });
+      document.querySelectorAll("[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.onclick = () => { this._custKeep = true; this.showCustomize(canResume, b.dataset.tab); }; });
       const saveLook = (patch) => { Gf.setLook(patch); const st0 = g.prefs.style || "scott", looks = { ...(g.prefs.looks || {}) }; looks[st0] = { ...(looks[st0] || {}), ...patch }; g.savePrefs({ looks }); paint(); };
       const paint = () => {
         document.querySelectorAll("[data-g]").forEach((b) => b.classList.toggle("on", b.dataset.g === Gf.look.gender));
         document.querySelectorAll("[data-hat]").forEach((b) => b.classList.toggle("on", b.dataset.hat === Gf.look.hat));
         document.querySelectorAll("[data-skin]").forEach((b) => b.classList.toggle("on", b.dataset.skin === Gf.look.skin));
+        document.querySelectorAll("[data-hs]").forEach((b) => b.classList.toggle("on", b.dataset.hs === (Gf.look.hairStyle || "short")));
+        document.querySelectorAll("[data-bd]").forEach((b) => b.classList.toggle("on", b.dataset.bd === (Gf.look.beard || "none")));
+        document.querySelectorAll("[data-pat]").forEach((b) => b.classList.toggle("on", b.dataset.pat === (Gf.look.pattern || "solid")));
+        document.querySelectorAll("[data-gl]").forEach((b) => b.classList.toggle("on", (b.dataset.gl === "1") === !!Gf.look.glasses));
         const st = g.prefs.style || "scott";
         document.querySelectorAll("[data-style]").forEach((b) => b.classList.toggle("on", Gf.STYLES[b.dataset.style] === Gf.STYLES[st]));
         document.querySelectorAll("[data-hand]").forEach((b) => b.classList.toggle("on", (b.dataset.hand === "L") === ((Gf.STYLES[st] || {}).hand < 0)));
@@ -611,10 +636,17 @@
       document.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => saveLook({ gender: b.dataset.g })));
       document.querySelectorAll("[data-hat]").forEach((b) => (b.onclick = () => saveLook({ hat: b.dataset.hat })));
       document.querySelectorAll("[data-skin]").forEach((b) => (b.onclick = () => saveLook({ skin: b.dataset.skin })));
-      for (const [id, key] of [["cShirt", "shirt"], ["cPants", "pants"], ["cHat", "hatColor"], ["cShoes", "shoes"], ["cHair", "hair"]]) if ($(id)) $(id).oninput = (e) => saveLook({ [key]: e.target.value });
+      for (const [id, key] of [["cShirt", "shirt"], ["cPants", "pants"], ["cHat", "hatColor"], ["cShoes", "shoes"], ["cHair", "hair"], ["cStripe", "stripe"]]) if ($(id)) $(id).oninput = (e) => saveLook({ [key]: e.target.value });
+      document.querySelectorAll("[data-hs]").forEach((b) => (b.onclick = () => saveLook({ hairStyle: b.dataset.hs })));
+      document.querySelectorAll("[data-bd]").forEach((b) => (b.onclick = () => saveLook({ beard: b.dataset.bd })));
+      document.querySelectorAll("[data-pat]").forEach((b) => (b.onclick = () => saveLook({ pattern: b.dataset.pat })));
+      document.querySelectorAll("[data-gl]").forEach((b) => (b.onclick = () => saveLook({ glasses: b.dataset.gl === "1" })));
+      const fmtH = () => { if ($("bhV")) $("bhV").textContent = (() => { const inch = Math.round(71 * +$("bH").value); return `${Math.floor(inch / 12)}'${inch % 12}"`; })(); };
+      for (const id of ["bH", "bS", "bG"]) if ($(id)) { $(id).oninput = fmtH; $(id).onchange = () => saveLook({ build: { h: +$("bH").value, sh: +$("bS").value, girth: +$("bG").value } }); }
+      if ($("bH")) fmtH();
       const setStyle = (k) => { g.savePrefs({ style: k }); Gf.setStyle(k, (g.prefs.looks || {})[k]); if (g.state.hole && g.state.state === "address") { g.configureGolfer(); g.markPred(); } };
       document.querySelectorAll("[data-style]").forEach((b) => (b.onclick = () => { setStyle(b.dataset.style); paint(); }));
-      document.querySelectorAll("[data-hand]").forEach((b) => (b.onclick = () => { setStyle(b.dataset.hand === "L" ? "phil" : "scott"); this.showCustomize(canResume, "swing"); }));
+      document.querySelectorAll("[data-hand]").forEach((b) => (b.onclick = () => { setStyle(b.dataset.hand === "L" ? "phil" : "scott"); this._custKeep = true; this.showCustomize(canResume, "swing"); }));
       const bagCount = () => { const ids = [...document.querySelectorAll("[data-club]")].filter((x) => x.checked).map((x) => x.dataset.club); if ($("bagN")) $("bagN").textContent = `${ids.length} / 14`; return ids; };
       document.querySelectorAll("[data-club]").forEach((x) => (x.onchange = () => {
         const ids = bagCount();
@@ -624,7 +656,7 @@
         if (g.state.hole && g.state.state === "address") g.autoPlan();
       }));
       bagCount(); paint();
-      $("cDone").onclick = () => this.showSettingsHub(canResume);
+      $("cDone").onclick = () => { const d = this._custDone; this._custDone = null; if (d) d(); else this.showSettingsHub(canResume); };
     },
 
     /** Pulsing red vignette (heartbeat moment). */
@@ -695,7 +727,7 @@
       this.modal(`<h2>${c.name}</h2>
         <div class="setupRow"><div class="lbl">TEES</div><div class="opts">${teeBtns}</div></div>
         <div class="setupRow"><div class="lbl">WIND</div><div class="opts">${windBtns}</div></div>
-        <div class="setupRow"><div class="lbl">WEATHER</div><div class="opts">${Object.entries(Golf.Env.WEATHER).map(([k, w]) => `<button class="opt" data-wx="${k}">${w.name}<small>${w.desc}</small></button>`).join("")}</div></div>
+        <div class="setupRow"><div class="lbl">WEATHER</div><div class="opts">${Object.entries(Golf.Env.WEATHER).map(([k, w]) => `<button class="opt" data-wx="${k}">${w.name}<small>${w.desc}</small></button>`).join("")}<button class="opt" data-wx="changing">Changing<small>A front moves through mid-round; the wind builds</small></button></div></div>
         ${n > 9 ? `<div class="setupRow"><div class="lbl">HOLES</div><div class="opts"><button class="opt" data-set="18">18 holes</button><button class="opt" data-set="front">Front 9</button><button class="opt" data-set="back">Back 9</button></div></div>` : ""}
         <div class="lbl">STARTING HOLE</div><div class="holePicks">${holeCards}</div>
         <div class="btns"><button class="btn" id="mTeeOff">${this._mpSetup ? "Create game" : "Tee off"}</button><button class="btn alt" id="mBack">Back</button></div>`, true);

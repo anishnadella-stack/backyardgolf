@@ -334,6 +334,7 @@
       terrain.receiveShadow = true;
       grp.add(terrain);
       this.terrain = terrain;
+      this.buildBunkers(H, grp, th);
 
       // skirt / outer ground
       const outer = new T.Mesh(new T.PlaneGeometry(9000, 9000), new T.MeshLambertMaterial({ color: th.oob }));
@@ -573,10 +574,24 @@
       if (this.sun.shadow.mapSize.x !== ms) { this.sun.shadow.mapSize.set(ms, ms); if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; } }
       const sc = this.sun.shadow.camera, ext = shadow === "ultra" ? 55 : 40; sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.updateProjectionMatrix();
       const res = G.res !== "auto" ? +G.res : { low: 0.75, standard: 1, high: 1, ultra: 1.5 }[q];
-      r.setPixelRatio(Math.min(2, (window.devicePixelRatio || 1) * res));
+      this.baseRes = Math.min(q === "ultra" ? 2 : 1.6, (window.devicePixelRatio || 1) * res); this.dynRes = this.dynRes || 1;
+      r.setPixelRatio(this.baseRes * this.dynRes);
       this.grassDensity = G.grass !== "auto" ? { off: 0, normal: 1, dense: 1.8 }[G.grass] : { low: 0, standard: 1, high: 1.4, ultra: 2 }[q];
       this.scene.traverse((m) => { if (m.material) (Array.isArray(m.material) ? m.material : [m.material]).forEach((mm) => (mm.needsUpdate = true)); });
       this.setTimeOfDay(G.tod);
+    },
+    /**
+     * Dynamic resolution: when frames run slow for a couple of seconds the render scale drops a step
+     * (to 60% at most), and it climbs back when there's headroom. Keeps play smooth on laptops.
+     */
+    perfTick(dt) {
+      if (this.gfx.res !== "auto") return;
+      this._ft = this._ft == null ? dt : this._ft * 0.95 + dt * 0.05;
+      this._pt = (this._pt || 0) + dt; if (this._pt < 2) return; this._pt = 0;
+      const old = this.dynRes || 1;
+      if (this._ft > 0.024 && old > 0.6) this.dynRes = Math.max(0.6, old - 0.1);
+      else if (this._ft < 0.0135 && old < 1) this.dynRes = Math.min(1, old + 0.05);
+      if (this.dynRes !== old) this.renderer.setPixelRatio((this.baseRes || 1) * this.dynRes);
     },
     /** Sun, sky and haze for the time of day. */
     setTimeOfDay(key) {
@@ -879,6 +894,65 @@
     /** Long grass you can see: thick rough (Oakmont) / wispy fescue (links). theme.tufts = { color, density }. */
     /** Grass detail: a fine blade texture tiled in world space (strong close up, fading with distance)
      *  plus a broad patchy variation, multiplied over the painted course map. */
+    /** Shared high-res sand texture: fine grain, soft rake furrows, a few footprints' worth of disturbance. */
+    sandTexture() {
+      if (this._sandTex) return this._sandTex;
+      const N = 512, cv = document.createElement("canvas"); cv.width = cv.height = N; const g = cv.getContext("2d"), r = U.mulberry32(77);
+      g.fillStyle = "#ffffff"; g.fillRect(0, 0, N, N);
+      for (let y = 0; y < N; y += 2) { const k = 0.5 + 0.5 * Math.sin(y * 0.19) ; g.fillStyle = `rgba(150,128,96,${0.05 + 0.07 * k})`; g.fillRect(0, y, N, 1.2); }   // rake furrows
+      for (let k = 0; k < 26000; k++) { const v = r(); g.fillStyle = v < 0.45 ? `rgba(120,98,70,${0.08 + r() * 0.12})` : v < 0.9 ? `rgba(255,255,255,${0.18 + r() * 0.25})` : `rgba(70,60,50,${0.1 + r() * 0.1})`; g.fillRect(r() * N, r() * N, 1 + r() * 1.3, 1 + r() * 1.3); }
+      for (let k = 0; k < 10; k++) { g.strokeStyle = `rgba(130,110,80,${0.06 + r() * 0.06})`; g.lineWidth = 6 + r() * 10; g.beginPath(); const x = r() * N, y = r() * N; g.moveTo(x, y); g.bezierCurveTo(x + r() * 80 - 40, y + r() * 80 - 40, x + r() * 120 - 60, y + r() * 120 - 60, x + r() * 160 - 80, y + r() * 160 - 80); g.stroke(); }
+      const t = new T.CanvasTexture(cv); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = this.maxAniso || 4;
+      return (this._sandTex = t);
+    },
+    /**
+     * Bunkers as their own smooth meshes on top of the terrain: crisp curved edges (no texel stair-steps),
+     * a fine raked-sand texture in world space, darker sand down the faces, a raised turf lip round the edge
+     * that catches light on one side and shadows the sand on the other, and they take tree / golfer shadows.
+     */
+    buildBunkers(H, grp, th) {
+      if (!H.bunkers || !H.bunkers.length) return;
+      const OL = Golf.Course.outline, RINGS = 7, SEG = 72, tex = this.sandTexture();
+      const sandMat = new T.MeshLambertMaterial({ color: new T.Color(th.bunker).lerp(new T.Color("#ffffff"), 0.3).multiplyScalar(1.08), map: tex, vertexColors: true });
+      const lipMat = new T.MeshLambertMaterial({ color: new T.Color(th.rough).multiplyScalar(0.92), vertexColors: true });
+      const sandCol = new T.Color(th.bunker), edgeCol = new T.Color(th.bunkerEdge || th.bunker);
+      for (const bk of H.bunkers) {
+        let edge = OL({ ...bk, rx: bk.rx + 0.08, ry: bk.ry + 0.08 }, SEG); if (edge.length !== SEG) { const e2 = []; for (let i = 0; i < SEG; i++) e2.push(edge[Math.floor(i * edge.length / SEG)]); edge = e2; }
+        const cx = edge.reduce((a, p) => a + p.x, 0) / SEG, cy = edge.reduce((a, p) => a + p.y, 0) / SEG;
+        const pos = [], uv = [], col = [], idx = [];
+        pos.push(cx, H.heightAt(cx, cy) + 0.008, cy); uv.push(cx / 9, cy / 9); col.push(1, 1, 1);
+        for (let k = 1; k <= RINGS; k++) {
+          const f = Math.pow(k / RINGS, 0.8);
+          for (let i = 0; i < SEG; i++) {
+            const x = cx + (edge[i].x - cx) * f, y = cy + (edge[i].y - cy) * f, h = H.heightAt(x, y);
+            pos.push(x, h + 0.008 + (k === RINGS ? 0.012 : 0), y); uv.push(x / 9, y / 9);
+            // faces get darker, coarser sand (and a hint of the edge colour); the floor stays bright
+            const t = Math.max(0, (f - 0.62) / 0.38), s = 1 - t * 0.2;
+            const cc = sandCol.clone().lerp(edgeCol, t * 0.55); col.push(cc.r / sandCol.r * s || s, cc.g / sandCol.g * s || s, cc.b / sandCol.b * s || s);
+          }
+        }
+        const ring = (k) => (k === 0 ? 0 : 1 + (k - 1) * SEG);
+        for (let i = 0; i < SEG; i++) { const j = (i + 1) % SEG; idx.push(0, ring(1) + j, ring(1) + i); }
+        for (let k = 1; k < RINGS; k++) for (let i = 0; i < SEG; i++) {
+          const j = (i + 1) % SEG, a = ring(k) + i, b = ring(k) + j, c2 = ring(k + 1) + i, d = ring(k + 1) + j;
+          idx.push(a, b, c2, b, d, c2);
+        }
+        const geo = new T.BufferGeometry();
+        geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3)); geo.setAttribute("uv", new T.Float32BufferAttribute(uv, 2)); geo.setAttribute("color", new T.Float32BufferAttribute(col, 3));
+        geo.setIndex(idx); geo.computeVertexNormals();
+        const m = new T.Mesh(geo, sandMat); m.receiveShadow = true; grp.add(m);
+        // the grass lip: a narrow raised band just outside the sand
+        const lp = [], lc = [], li = [], W2 = [0, 0.35, 0.9];
+        for (let r2 = 0; r2 < W2.length; r2++) for (let i = 0; i < SEG; i++) {
+          const ex = edge[i].x - cx, ey = edge[i].y - cy, L = Math.hypot(ex, ey) || 1, x = edge[i].x + ex / L * W2[r2], y = edge[i].y + ey / L * W2[r2];
+          lp.push(x, H.heightAt(x, y) + (r2 === 1 ? 0.12 : r2 === 0 ? 0.05 : 0.015), y);
+          const sh = r2 === 0 ? 0.62 : r2 === 1 ? 1.05 : 0.95; lc.push(sh, sh, sh);
+        }
+        for (let r2 = 0; r2 < W2.length - 1; r2++) for (let i = 0; i < SEG; i++) { const j = (i + 1) % SEG, a = r2 * SEG + i, b = r2 * SEG + j, c2 = (r2 + 1) * SEG + i, d = (r2 + 1) * SEG + j; li.push(a, c2, b, b, c2, d); }
+        const lg = new T.BufferGeometry(); lg.setAttribute("position", new T.Float32BufferAttribute(lp, 3)); lg.setAttribute("color", new T.Float32BufferAttribute(lc, 3)); lg.setIndex(li); lg.computeVertexNormals();
+        const lip = new T.Mesh(lg, lipMat); lip.receiveShadow = true; lip.castShadow = true; grp.add(lip);
+      }
+    },
     turfMat(mat) {
       if (!this.detailTex) {
         const N = 256, c = document.createElement("canvas"); c.width = c.height = N;
@@ -975,20 +1049,20 @@
     },
 
     /** Divot: a chunk of turf flies out ahead of the ball and a scar is left behind (full irons & wedges). */
-    spawnDivot(ball, aim, size, turfColor) {
+    spawnDivot(ball, aim, size, turfColor, depth = 0.6) {
       const ux = Math.sin(aim), uy = -Math.cos(aim);
       const z = this.holeHeight(ball.x + ux * 0.25, ball.y + uy * 0.25);
-      const scar = new T.Mesh(new T.CircleGeometry(1, 14), new T.MeshLambertMaterial({ color: 0x5b4428, transparent: true, opacity: 0.9, depthWrite: false }));
+      const scar = new T.Mesh(new T.CircleGeometry(1, 14), new T.MeshLambertMaterial({ color: new T.Color(0x5b4428).multiplyScalar(1.15 - depth * 0.35), transparent: true, opacity: 0.6 + depth * 0.35, depthWrite: false }));
       scar.rotation.x = -Math.PI / 2; scar.rotation.z = -aim;
-      scar.scale.set(0.09 * size, 0.24 * size, 1);
+      scar.scale.set(0.07 * size * (0.8 + depth * 0.5), 0.24 * size, 1);
       scar.position.set(ball.x + ux * 0.28 * size, z + 0.015, ball.y + uy * 0.28 * size);
       this.dynGroup = this.dynGroup || (() => { const g = new T.Group(); this.scene.add(g); return g; })();
       this.dynGroup.add(scar);
-      const chunk = new T.Mesh(new T.BoxGeometry(0.18 * size, 0.05, 0.4 * size), [0, 1, 2, 3, 4, 5].map((i) => new T.MeshLambertMaterial({ color: i === 2 ? turfColor : 0x6a4f30 })));
+      const chunk = new T.Mesh(new T.BoxGeometry(0.15 * size * (0.8 + depth * 0.5), 0.02 + 0.045 * depth, 0.4 * size), [0, 1, 2, 3, 4, 5].map((i) => new T.MeshLambertMaterial({ color: i === 2 ? turfColor : 0x6a4f30 })));
       chunk.castShadow = true;
       chunk.position.set(ball.x + ux * 0.3, z + 0.05, ball.y + uy * 0.3);
       this.dynGroup.add(chunk);
-      const sp = 7 + Math.random() * 3, side = (Math.random() - 0.5) * 1.5;
+      const sp = (5 + Math.random() * 3) * (0.7 + size * 0.3), side = (Math.random() - 0.5) * 1.5;
       (this.divots = this.divots || []).push({ m: chunk, v: new T.Vector3(ux * sp + uy * side, 4.2 + Math.random() * 1.5, uy * sp - ux * side), w: new T.Vector3(8 + Math.random() * 6, Math.random() * 4, Math.random() * 3), done: false, rest: 0 });
     },
     /** A spray of sand out of the bunker (explosion shots). */
