@@ -172,9 +172,10 @@
   const rigid = (i) => () => [i, 0, i, 0];
 
   const MATS = () => ({
-    skin: new T.MeshStandardMaterial({ color: 0xc4916c, roughness: 0.62, side: T.DoubleSide }),
-    shirt: new T.MeshStandardMaterial({ color: 0xeef1f4, roughness: 0.82, side: T.DoubleSide }),
-    pants: new T.MeshStandardMaterial({ color: 0x27303f, roughness: 0.86, side: T.DoubleSide }),
+    // skin: a soft sheen and a little warm "subsurface" glow; fabrics: cloth sheen so they read as fabric, not plastic
+    skin: new T.MeshPhysicalMaterial({ color: 0xc4916c, roughness: 0.55, sheen: 0.35, sheenRoughness: 0.6, sheenColor: new T.Color(0xffc9a8), emissive: 0x2a0c04, emissiveIntensity: 0.25, side: T.DoubleSide }),
+    shirt: new T.MeshPhysicalMaterial({ color: 0xeef1f4, roughness: 0.78, sheen: 0.6, sheenRoughness: 0.5, sheenColor: new T.Color(0xffffff), side: T.DoubleSide }),
+    pants: new T.MeshPhysicalMaterial({ color: 0x27303f, roughness: 0.8, sheen: 0.4, sheenRoughness: 0.6, sheenColor: new T.Color(0x9aa4b4), side: T.DoubleSide }),
     shoe: new T.MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.42, side: T.DoubleSide }),
     sole: new T.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.7, side: T.DoubleSide }),
     glove: new T.MeshStandardMaterial({ color: 0xfafafa, roughness: 0.55, side: T.DoubleSide }),
@@ -211,9 +212,9 @@
     M("shirt");
     const torsoW = (x, y) => (y < 1.09 ? [I.hips, 0, I.spine, 0.5 * sm(0.99, 1.12, y)] : y < 1.33 ? [I.spine, 0, I.chest, 0.5 * sm(1.22, 1.4, y)] : [I.chest, 0, I.neck, 0.4 * sm(1.52, 1.6, y)]);
     {
-      const prof = [[1.0, 0.152], [1.06, 0.15], [1.13, 0.155], [1.22, 0.168], [1.3, 0.182], [1.4, 0.19], [1.47, 0.188], [1.52, 0.16], [1.56, 0.07]].map(([y, r]) => new T.Vector2(r * g * (y > 1.25 ? sh : 1), y));
-      const lg = new T.LatheGeometry(prof, 20); const p = lg.attributes.position;
-      for (let i = 0; i < p.count; i++) { p.setX(i, p.getX(i) * 0.66); }   // chest depth vs width (lathe: x/z radial)
+      const prof = [[1.0, 0.168], [1.06, 0.166], [1.13, 0.17], [1.22, 0.182], [1.3, 0.197], [1.4, 0.207], [1.47, 0.206], [1.515, 0.182], [1.545, 0.12], [1.565, 0.068]].map(([y, r]) => new T.Vector2(r * g * (y > 1.25 ? sh : 1), y));
+      const lg = new T.LatheGeometry(prof, 32); const p = lg.attributes.position;
+      for (let i = 0; i < p.count; i++) { p.setX(i, p.getX(i) * 0.7); }   // chest depth vs width (lathe: x/z radial)
       lg.computeVertexNormals(); B.add(lg, torsoW);
       // chest & back shape under the polo: pecs, lats, shoulder blades
       for (const zs of [-1, 1]) {
@@ -224,7 +225,7 @@
       B.add(sphGeo(P.uArmL.clone().add(v(0, -0.005, 0.02)), 0.057 * sh * (0.92 + 0.08 * g), 1, 0.9, 0.95), rigid(I.uArmL));
       B.add(sphGeo(P.uArmR.clone().add(v(0, -0.005, -0.02)), 0.057 * sh * (0.92 + 0.08 * g), 1, 0.9, 0.95), rigid(I.uArmR));
       // short polo sleeves
-      for (const s of ["L", "R"]) { const a = P["uArm" + s], b = P["fArm" + s]; B.add(segGeo(a, a.clone().lerp(b, 0.45), 0.064, 0.058, 12), along(a, b, I["uArm" + s], I["fArm" + s])); }
+      for (const s of ["L", "R"]) { const a = P["uArm" + s], b = P["fArm" + s]; B.add(segGeo(a.clone().lerp(b, -0.04), a.clone().lerp(b, 0.5), 0.076 * (0.9 + 0.1 * g), 0.068 * (0.9 + 0.1 * g), 18), along(a, b, I["uArm" + s], I["fArm" + s])); }   // roomy polo sleeves
       // collar (raised band + two points) and the button placket
       const col = new T.TorusGeometry(0.068, 0.016, 8, 20); col.rotateX(Math.PI / 2); col.scale(0.85, 1.3, 1.1); col.translate(0.0, 1.56, 0); B.add(col, rigid(I.chest));
       for (const zs of [-1, 1]) { const pt = new T.ConeGeometry(0.026, 0.06, 3); pt.rotateZ(Math.PI * 0.62); pt.rotateY(zs * 0.5); pt.translate(0.062, 1.525, zs * 0.03); B.add(pt, rigid(I.chest)); }
@@ -236,26 +237,28 @@
     M("belt"); { const bt = new T.CylinderGeometry(0.157 * g, 0.157 * g, 0.045, 20, 1, true); bt.scale(0.68, 1, 1); bt.translate(0, 0.995, 0); bt.computeVertexNormals(); B.add(bt, rigid(I.hips)); }
     M("pants");
     {
-      const prof = [[0.83, 0.12], [0.88, 0.165], [0.93, 0.168], [0.98, 0.158], [1.0, 0.155]].map(([y, r]) => new T.Vector2(r * g, y));
+      const prof = [[0.8, 0.13], [0.86, 0.178], [0.92, 0.183], [0.97, 0.174], [1.0, 0.17]].map(([y, r]) => new T.Vector2(r * g, y));
       const lg = new T.LatheGeometry(prof, 20); const p = lg.attributes.position; for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) * 0.7); lg.computeVertexNormals();
       B.add(lg, (x, y, z) => { const side = z < 0 ? "L" : "R", w = 0.6 * sm(0.93, 0.83, y) * sm(0.02, 0.09, Math.abs(z)); return [I.hips, 0, I["thigh" + side], w]; });
       for (const s of ["L", "R"]) {
         const a = P["thigh" + s].clone().add(v(0, 0.02, 0)), k = P["shin" + s], f = P["foot" + s];
-        B.add(segGeo(a, k, 0.092 * g, 0.064 * g, 14, 0.95), along(a, k, I["thigh" + s], I["shin" + s]));
-        B.add(sphGeo(k, 0.064 * g, 1, 1, 1, 12, 8), (x, y) => [I["thigh" + s], 0, I["shin" + s], 0.5]);
-        B.add(segGeo(k, f.clone().add(v(0, 0.035, 0)), 0.062 * g, 0.054, 14, 0.95), along(k, f, I["shin" + s], I["foot" + s], 0.85));
+        // tailored trousers: full through the thigh, a soft knee, straight to a break over the shoe
+        B.add(segGeo(a, k, 0.112 * g, 0.076 * g, 20, 0.95), along(a, k, I["thigh" + s], I["shin" + s]));
+        B.add(sphGeo(k, 0.076 * g, 1, 1, 1, 16, 10), (x, y) => [I["thigh" + s], 0, I["shin" + s], 0.5]);
+        B.add(segGeo(k, f.clone().add(v(0, 0.045, 0)), 0.073 * g, 0.066 * (0.9 + 0.1 * g), 20, 0.95), along(k, f, I["shin" + s], I["foot" + s], 0.85));
+        B.add(sphGeo(f.clone().add(v(0.02, 0.05, 0)), 0.068 * (0.9 + 0.1 * g), 1.15, 0.45, 1, 14, 8), along(k, f, I["shin" + s], I["foot" + s], 0.9));   // the break
       }
     }
     // --- skin: neck, arms
     M("skin");
-    B.add(segGeo(P.neck.clone().add(v(0, -0.04, 0)), P.head.clone().add(v(0, 0.02, 0)), 0.05, 0.047, 12), (x, y) => [I.neck, 0, I.head, 0.5 * sm(1.6, 1.68, y)]);
+    B.add(segGeo(P.neck.clone().add(v(0, -0.045, 0)), P.head.clone().add(v(0, 0.02, 0)), 0.06 * (0.9 + 0.1 * g), 0.052, 16), (x, y) => [I.neck, 0, I.head, 0.5 * sm(1.6, 1.68, y)]);
     for (const s of ["L", "R"]) {
       const a = P["uArm" + s], e = P["fArm" + s], h = P["hand" + s];
-      B.add(segGeo(a.clone().lerp(e, 0.35), e, 0.052 * g, 0.043, 14), along(a, e, I["uArm" + s], I["fArm" + s]));
+      B.add(segGeo(a.clone().lerp(e, 0.35), e, 0.06 * g, 0.047, 18), along(a, e, I["uArm" + s], I["fArm" + s]));
       B.add(sphGeo(a.clone().lerp(e, 0.62).add(v(0.012, 0, 0)), 0.047 * g, 0.85, 1.6, 0.85, 12, 8), along(a, e, I["uArm" + s], I["fArm" + s]));   // biceps
       B.add(sphGeo(e.clone().lerp(h, 0.25), 0.045 * g, 0.85, 1.7, 0.9, 12, 8), along(e, h, I["fArm" + s], I["hand" + s], 0.8));             // forearm
-      B.add(sphGeo(e, 0.044, 1, 1, 1, 10, 8), () => [I["uArm" + s], 0, I["fArm" + s], 0.5]);
-      B.add(segGeo(e, h.clone().add(v(0, 0.01, 0)), 0.043, 0.03, 12), along(e, h, I["fArm" + s], I["hand" + s], 0.8));
+      B.add(sphGeo(e, 0.048, 1, 1, 1, 14, 10), () => [I["uArm" + s], 0, I["fArm" + s], 0.5]);
+      B.add(segGeo(e, h.clone().add(v(0, 0.01, 0)), 0.048, 0.033, 18), along(e, h, I["fArm" + s], I["hand" + s], 0.8));
     }
     // --- hands (lead hand gloved): palm, wrapped fingers, thumb — in a gripping shape
     for (const s of ["L", "R"]) {

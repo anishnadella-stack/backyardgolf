@@ -355,3 +355,17 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - Golfers: cheekbones, chin, brow, eyes with whites, nostrils, ears, eyebrows, biceps/forearms, collar & placket; beards/stubble/moustache, long hair, sunglasses, striped/pinstripe/dot polos, height/shoulders/build sliders.
 - Home screen plays a live hole behind the menu; vibrant startup splash; Arcade on the main menu; pre-round warm-up arcade.
 - Dynamic resolution (drops render scale when frames run slow).
+
+## Career life update
+- New file `js/career-life.js` (off-course systems) and `js/career-data2.js` (brands, press, decisions, injuries, staff, gym) keep `career.js` from growing.
+- **Image**: Villain ↔ Fan favourite meter + followers. Villains get clutch (less pressure); favourites get more staff/sponsor options but feel expectation.
+- **Press conferences & decisions** in a 2K-style dialogue (chat bubbles, 4 answers, personality meter). Random weekly decisions (charity, viral clips, call-outs, raises, lost luggage, prototype drivers…). LIV offers arrive as a dialogue.
+- **Staff are people**: swing coach, putting coach, caddie, manager, social media manager. A market refreshes every 5 weeks; each candidate says yes or no based on your image, tour, results and the pay you offer. Rapport rises/falls with results and your persona; staff quit if it sours.
+- **Injuries** (random, more likely when older/fatigued/overtraining): rest, see a specialist, or play through it.
+- **Monday qualifiers** for Mini Tour / Korn Ferry players into PGA TOUR (4 spots) or Korn Ferry (8 spots) events.
+- **Training center**: weekly energy; drills (closest to the pin, wedge ladder, fairway finder, putting gauntlet, knockdowns) and a **gym** (timing reps) — the main way to gain power. Growth overall is slower so careers take longer.
+- **Pro shop with real brands** (Titleist, TaylorMade, Callaway, Ping, Cobra, Mizuno, Srixon/Cleveland, PXG, Scotty Cameron, Odyssey, L.A.B., Bettinardi…), clubs look like the brand/model; **apparel & accessories** (FootJoy, Nike, adidas, Peter Millar, Bushnell, Garmin, TrackMan…) add attribute and potential boosts.
+- **Bag loadouts** (4): pick one before every round (career and quick play); edit in Customize → Bag.
+- **Range venues**: course range, Topgolf (scoring rings), Titleist Performance Institute (launch-monitor read-out).
+- Career home shows a **course preview** of the signature hole, points/field/purse tiles and a season timeline. Old saves migrate onto the 34-week calendar. LIV is a full 54-man league.
+- Visuals: animated fresnel water, richer turf grading, homes/condos in each course's style past the tree lines, hospitality chalets on feature holes, fuller golfer bodies with cloth/skin materials, bunkers clipped so they never overlap greens.

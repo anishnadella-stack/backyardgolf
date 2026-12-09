@@ -367,11 +367,31 @@
         g.putImageData(img, 0, 0);
         this.rippleTex = new T.CanvasTexture(c); this.rippleTex.wrapS = this.rippleTex.wrapT = T.RepeatWrapping; this.rippleTex.repeat.set(0.08, 0.08);
       }
-      const waterMat = new T.MeshStandardMaterial({ color: new T.Color(th.water).multiplyScalar(0.72), roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.9,
-        normalMap: this.rippleTex, normalScale: new T.Vector2(0.35, 0.35), envMapIntensity: 1.25 });
-      waterMat.onBeforeCompile = (sh) => {   // UVs in world space so ripples line up across ponds; a little depth-colour near the banks
+      const waterMat = new T.MeshStandardMaterial({ color: new T.Color(th.water).multiplyScalar(0.62), roughness: 0.04, metalness: 0.15, transparent: true, opacity: 0.9,
+        normalMap: this.rippleTex, normalScale: new T.Vector2(0.35, 0.35), envMapIntensity: 1.5 });
+      // living water: two ripple layers drifting in different directions (world space, so ponds line up), a fresnel
+      // mix from deep see-through green-blue looking down to a bright sky reflection at grazing angles, sun glints,
+      // and gentle depth colour variation — instead of a flat sheet.
+      waterMat.userData.sky = new T.Color(0x9cc4ec);
+      waterMat.onBeforeCompile = (sh) => {
+        sh.uniforms.uTime = { value: 0 }; sh.uniforms.uSky = { value: waterMat.userData.sky };
+        waterMat.userData.shader = sh;
         sh.vertexShader = "varying vec3 vWPw;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vWPw = (modelMatrix * vec4(transformed,1.0)).xyz;");
-        sh.fragmentShader = "varying vec3 vWPw;\n" + sh.fragmentShader.replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n diffuseColor.rgb *= 0.92 + 0.16 * sin(vWPw.x * 0.05) * sin(vWPw.z * 0.043);");
+        sh.fragmentShader = "varying vec3 vWPw;\nuniform float uTime;\nuniform vec3 uSky;\n" + sh.fragmentShader
+          .replace("#include <normal_fragment_maps>", `
+            vec2 wuv = vWPw.xz;
+            vec3 n1 = texture2D(normalMap, wuv * 0.055 + vec2(uTime * 0.011, uTime * 0.006)).xyz * 2.0 - 1.0;
+            vec3 n2 = texture2D(normalMap, wuv * 0.13 + vec2(-uTime * 0.008, uTime * 0.014)).xyz * 2.0 - 1.0;
+            vec3 n3 = texture2D(normalMap, wuv * 0.31 + vec2(uTime * 0.02, -uTime * 0.017)).xyz * 2.0 - 1.0;
+            vec2 nxy = (n1.xy * 0.55 + n2.xy * 0.35 + n3.xy * 0.2) * 0.42;
+            vec3 wN = normalize(vec3(nxy.x, 1.0, nxy.y));
+            normal = normalize((viewMatrix * vec4(wN, 0.0)).xyz);
+            diffuseColor.rgb *= 0.88 + 0.2 * sin(vWPw.x * 0.05 + 1.3) * sin(vWPw.z * 0.043);`)
+          .replace("#include <dithering_fragment>", `#include <dithering_fragment>
+            vec3 V = normalize(vViewPosition);
+            float fr = pow(1.0 - clamp(dot(-V, normal), 0.0, 1.0), 3.0);
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, uSky * 1.05, clamp(fr * 0.75, 0.0, 0.85));
+            gl_FragColor.a = mix(0.8, 0.98, fr);`);
       };
       this.waterMats = [waterMat];
       for (const w of H.water) {
@@ -400,6 +420,7 @@
       this.addCrowd(grp, H);
       this.addTargets(grp, H);
       this.addLandmarks(grp, H);
+      try { this.addSurroundings(grp, H); } catch (e) { console.warn("surroundings", e); }
       this.addFescue(grp, H, th);
       if (H.stakes && H.stakes.length) {
         const im = new T.InstancedMesh(new T.CylinderGeometry(0.035, 0.035, 0.75, 6), new T.MeshLambertMaterial({ color: 0xffffff }), H.stakes.length);
@@ -918,7 +939,17 @@
       const sandCol = new T.Color(th.bunker), edgeCol = new T.Color(th.bunkerEdge || th.bunker);
       for (const bk of H.bunkers) {
         let edge = OL({ ...bk, rx: bk.rx + 0.08, ry: bk.ry + 0.08 }, SEG); if (edge.length !== SEG) { const e2 = []; for (let i = 0; i < SEG; i++) e2.push(edge[Math.floor(i * edge.length / SEG)]); edge = e2; }
-        const cx = edge.reduce((a, p) => a + p.x, 0) / SEG, cy = edge.reduce((a, p) => a + p.y, 0) / SEG;
+        let cx = edge.reduce((a, p) => a + p.x, 0) / SEG, cy = edge.reduce((a, p) => a + p.y, 0) / SEG;
+        // keep the sand inside what the game treats as bunker: where a bunker runs into a green / fringe / fairway,
+        // pull the edge back so the outline never sits on top of the putting surface
+        if (H.surfaceAt(cx, cy) !== "bunker") { const c0 = OL({ ...bk, rx: bk.rx * 0.2, ry: bk.ry * 0.2 }, 12).find((p) => H.surfaceAt(p.x, p.y) === "bunker"); if (c0) { cx = c0.x; cy = c0.y; } }
+        const clipped = edge.map((p) => {
+          if (H.surfaceAt(p.x, p.y) === "bunker") return { ...p, free: true };
+          let lo = 0, hi = 1;   // binary search along centre -> edge for the last sand point
+          for (let k = 0; k < 10; k++) { const m = (lo + hi) / 2, x = cx + (p.x - cx) * m, y = cy + (p.y - cy) * m; if (H.surfaceAt(x, y) === "bunker") lo = m; else hi = m; }
+          return { x: cx + (p.x - cx) * lo * 0.98, y: cy + (p.y - cy) * lo * 0.98, free: !["green", "fringe"].includes(H.surfaceAt(p.x, p.y)) };
+        });
+        edge = clipped;
         const pos = [], uv = [], col = [], idx = [];
         pos.push(cx, H.heightAt(cx, cy) + 0.008, cy); uv.push(cx / 9, cy / 9); col.push(1, 1, 1);
         for (let k = 1; k <= RINGS; k++) {
@@ -944,11 +975,12 @@
         // the grass lip: a narrow raised band just outside the sand
         const lp = [], lc = [], li = [], W2 = [0, 0.35, 0.9];
         for (let r2 = 0; r2 < W2.length; r2++) for (let i = 0; i < SEG; i++) {
-          const ex = edge[i].x - cx, ey = edge[i].y - cy, L = Math.hypot(ex, ey) || 1, x = edge[i].x + ex / L * W2[r2], y = edge[i].y + ey / L * W2[r2];
-          lp.push(x, H.heightAt(x, y) + (r2 === 1 ? 0.12 : r2 === 0 ? 0.05 : 0.015), y);
+          const ex = edge[i].x - cx, ey = edge[i].y - cy, L = Math.hypot(ex, ey) || 1, wk = edge[i].free ? 1 : 0.15;   // no raised lip against greens
+          const x = edge[i].x + ex / L * W2[r2] * wk, y = edge[i].y + ey / L * W2[r2] * wk;
+          lp.push(x, H.heightAt(x, y) + (edge[i].free ? (r2 === 1 ? 0.12 : r2 === 0 ? 0.05 : 0.015) : 0.006), y);
           const sh = r2 === 0 ? 0.62 : r2 === 1 ? 1.05 : 0.95; lc.push(sh, sh, sh);
         }
-        for (let r2 = 0; r2 < W2.length - 1; r2++) for (let i = 0; i < SEG; i++) { const j = (i + 1) % SEG, a = r2 * SEG + i, b = r2 * SEG + j, c2 = (r2 + 1) * SEG + i, d = (r2 + 1) * SEG + j; li.push(a, c2, b, b, c2, d); }
+        for (let r2 = 0; r2 < W2.length - 1; r2++) for (let i = 0; i < SEG; i++) { if (!edge[i].free || !edge[(i + 1) % SEG].free) continue; const j = (i + 1) % SEG, a = r2 * SEG + i, b = r2 * SEG + j, c2 = (r2 + 1) * SEG + i, d = (r2 + 1) * SEG + j; li.push(a, c2, b, b, c2, d); }
         const lg = new T.BufferGeometry(); lg.setAttribute("position", new T.Float32BufferAttribute(lp, 3)); lg.setAttribute("color", new T.Float32BufferAttribute(lc, 3)); lg.setIndex(li); lg.computeVertexNormals();
         const lip = new T.Mesh(lg, lipMat); lip.receiveShadow = true; lip.castShadow = true; grp.add(lip);
       }
@@ -991,7 +1023,10 @@
           float lum = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
           float isGrass = smoothstep(0.02, 0.08, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));   // sand / water / paths keep their look
           vec3 det = mix(vec3(1.0), d1 * mix(vec3(1.0), d0, 1.0 - smoothstep(4.0, 14.0, dd)), 0.8 * near);
-          diffuseColor.rgb *= mix(vec3(1.0), det * mix(1.0, pt, 0.45), isGrass);`);
+          diffuseColor.rgb *= mix(vec3(1.0), det * mix(1.0, pt, 0.45), isGrass);
+          // broadcast grade: richer, more saturated turf (ACES flattens greens), a touch warmer in the light
+          float l2 = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(l2), diffuseColor.rgb, 1.28) * vec3(1.02, 1.05, 0.96), isGrass);`);
       };
       return mat;
     },
@@ -1194,6 +1229,127 @@
             b.position.set(x, hAt(x, y) + 0.2, y); b.rotation.set(rk() * 3, rk() * 3, rk() * 3); b.scale.y = 0.6 + rk() * 0.6; b.castShadow = true; grp.add(b);
           }
         }
+      }
+    },
+
+    /**
+     * Fill the land past the tree lines: homes / condos / resort blocks in the course's architectural style,
+     * and white hospitality chalets on the tour stops' feature holes (par 3s and the closing stretch).
+     */
+    addSurroundings(grp, H) {
+      const C0 = H.course, th = C0.theme, id = C0.id;
+      if (!C0.holes || C0.id === "range" || C0.id === "pgreen") return;
+      const key = th.key || ({ stadium: "southern", cliffs: "coastal", oldlinks: "links", oaks: "parkland", pine: "parkland", links: "coastal", magnolia: "none" })[id] || "parkland";
+      const DENS = { parkland: 0.55, southern: 0.8, coastal: 0.45, desert: 0.7, tropical: 0.45, links: 0.18, sandhills: 0.3, none: 0 }[key] ?? 0.4;
+      const STY = {
+        parkland: { walls: ["#8a4a3a", "#ece8df", "#9aa3a8", "#d8c9a8", "#6f7d86"], roof: ["#3b3f44", "#2f3a2f", "#4a3a32"], kind: "gable", storeys: [2, 2, 3], chimney: true },
+        sandhills: { walls: ["#f2efe8", "#e6dcc8", "#c9b79a"], roof: ["#3b3f44", "#55493d"], kind: "gable", storeys: [1, 2] },
+        southern: { walls: ["#efe2c8", "#f4efe6", "#e8d3b0", "#f1e4d4", "#dfe8ea"], roof: ["#b5653e", "#a95a38", "#c27a4e"], kind: "hip", storeys: [1, 2, 2], pool: true },
+        coastal: { walls: ["#f4f1ea", "#dfe3e6", "#e8dcc6", "#c9d3d8"], roof: ["#5a6470", "#3b3f44", "#7a5a44"], kind: "hip", storeys: [2, 2, 3], pool: true },
+        desert: { walls: ["#d9b48a", "#c99b6c", "#e3c7a1", "#b98d62"], roof: ["#9a6a48"], kind: "flat", storeys: [1, 1, 2], pool: true },
+        tropical: { walls: ["#f4f1ea", "#efe6d6"], roof: ["#a8553a", "#7a3a2a"], kind: "hip", storeys: [3, 4, 5] },
+        links: { walls: ["#f2efe8", "#e8e2d4", "#b8b0a0"], roof: ["#4a4f55", "#3b3f44"], kind: "gable", storeys: [1, 2] },
+      }[key];
+      const rng = U.mulberry32((C0.seed || 1) * 131 + H.index * 17);
+      const mats = this._surMats || (this._surMats = {});
+      const M = (col) => mats[col] || (mats[col] = new T.MeshLambertMaterial({ color: col }));
+      const winTex = (wall, rows, cols) => {
+        const k = "w" + wall + rows + cols; if (mats[k]) return mats[k];
+        const cv = document.createElement("canvas"); cv.width = 128; cv.height = 64 * rows; const g = cv.getContext("2d");
+        g.fillStyle = wall; g.fillRect(0, 0, 128, cv.height);
+        for (let r = 0; r < rows; r++) for (let k2 = 0; k2 < cols; k2++) { const x = 8 + k2 * (112 / cols), y = 14 + r * 64; g.fillStyle = "#26323a"; g.fillRect(x, y, 112 / cols - 10, 34); g.fillStyle = "rgba(255,255,255,.18)"; g.fillRect(x, y, 112 / cols - 10, 6); g.fillStyle = "#f4f4f2"; g.fillRect(x - 2, y + 34, 112 / cols - 6, 3); }
+        const t = new T.CanvasTexture(cv); return (mats[k] = new T.MeshLambertMaterial({ map: t }));
+      };
+      const roofGable = (w, d, h, col) => { const sh = new T.Shape(); sh.moveTo(-d / 2 - 0.4, 0); sh.lineTo(d / 2 + 0.4, 0); sh.lineTo(0, h); sh.closePath(); const g = new T.ExtrudeGeometry(sh, { depth: w + 0.8, bevelEnabled: false }); g.translate(0, 0, -(w + 0.8) / 2); g.rotateY(Math.PI / 2); return new T.Mesh(g, M(col)); };
+      const roofHip = (w, d, h, col) => { const g = new T.ConeGeometry(Math.SQRT1_2, 1, 4, 1); g.rotateY(Math.PI / 4); g.scale(w + 1, h, d + 1); g.translate(0, h / 2, 0); return new T.Mesh(g, M(col)); };
+      const house = (x, y, rot) => {
+        if (!STY) return;
+        const storeys = STY.storeys[Math.floor(rng() * STY.storeys.length)], w = 10 + rng() * 8 + (key === "tropical" ? 18 : 0), d = 8 + rng() * 5, h = storeys * 3.2;
+        const wall = STY.walls[Math.floor(rng() * STY.walls.length)], rc = STY.roof[Math.floor(rng() * STY.roof.length)];
+        const gH = new T.Group(), z = this.holeHeight(x, y) - 0.3;
+        const wm = winTex(wall, storeys, Math.max(3, Math.round(w / 4))), plain = M(wall);
+        const body = new T.Mesh(new T.BoxGeometry(w, h, d), [plain, plain, plain, plain, wm, wm]); body.position.y = h / 2; gH.add(body);
+        if (STY.kind === "gable") { const r = roofGable(w, d, 2 + rng() * 1.6, rc); r.position.y = h; gH.add(r); }
+        else if (STY.kind === "hip") { const r = roofHip(w, d, 1.8 + rng(), rc); r.position.y = h; gH.add(r); }
+        else { const par = new T.Mesh(new T.BoxGeometry(w + 0.4, 0.7, d + 0.4), M(rc)); par.position.y = h + 0.3; gH.add(par); }
+        if (STY.chimney && rng() < 0.6) { const ch = new T.Mesh(new T.BoxGeometry(1, 3, 1), M("#6a3a2e")); ch.position.set(w * 0.3, h + 1.6, 0); gH.add(ch); }
+        if (STY.pool && rng() < 0.6) { const pool = new T.Mesh(new T.BoxGeometry(w * 0.5, 0.15, 4), M("#3fb6d8")); pool.position.set(0, 0.35, d / 2 + 3.5); gH.add(pool); const deck = new T.Mesh(new T.BoxGeometry(w * 0.7, 0.1, 6), M("#e8dcc4")); deck.position.set(0, 0.28, d / 2 + 3.5); gH.add(deck); }
+        gH.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        gH.position.set(x, z, y); gH.rotation.y = -rot; grp.add(gH);
+      };
+      // homes line both sides, past the deep rough and tree line
+      if (DENS > 0 && STY) {
+        const outer = H.w / 2 + (H.roughW || 8) + (H.deepW || 20);
+        for (let s = 25; s < H.total - 5; s += 20 + rng() * 10) for (const side of [-1, 1]) {
+          if (rng() > DENS) continue;
+          const c0 = H.at(s), n0 = H.nrm(s), off = side * (outer + 18 + rng() * 18), x = c0.x + n0.x * off, y = c0.y + n0.y * off;
+          const sf = H.surfaceAt(x, y);
+          if (sf !== "oob" && sf !== "deep") continue;
+          if (H.waterAt && H.waterAt(x, y)) continue;
+          if (Math.hypot(x - H.green.x, y - H.green.y) < H.green.r + 35 || Math.hypot(x - H.tee.x, y - H.tee.y) < 25) continue;
+          if ((H.trees || []).some((t) => Math.hypot(t.x - x, t.y - y) < 5)) continue;
+          house(x, y, Math.atan2(n0.y, n0.x) + (side > 0 ? Math.PI : 0) + Math.PI / 2);
+        }
+      }
+      // hospitality chalets on tour stops: par 3s, 16-18 and every few holes, behind or beside the green
+      if (C0.tipsYds && (H.par === 3 || H.index >= C0.holes.length - 3 || H.index % 5 === 2)) {
+        const tent = new T.MeshLambertMaterial({ color: 0xf7f7f4 }), glass = M("#2a3540"), trim = M("#1d3a5c");
+        const g0 = H.green, back = H.tan(H.total), side = H.nrm(H.total);
+        for (const [fb, fs] of [[1, 0], [0.35, 1], [0.35, -1]]) {
+          if (fs && rng() < 0.4) continue;
+          const dist = g0.r + 26 + rng() * 10, x = g0.x + back.x * dist * fb + side.x * fs * dist, y = g0.y + back.y * dist * fb + side.y * fs * dist;
+          const sf = H.surfaceAt(x, y); if (sf === "water" || sf === "green" || sf === "fairway" || (H.waterAt && H.waterAt(x, y))) continue;
+          const w = 30 + rng() * 14, d = 11, gT = new T.Group(), z = this.holeHeight(x, y);
+          const base = new T.Mesh(new T.BoxGeometry(w, 4.2, d), [tent, tent, tent, tent, glass, tent]); base.position.y = 2.1; gT.add(base);
+          const band = new T.Mesh(new T.BoxGeometry(w + 0.2, 0.6, d + 0.2), trim); band.position.y = 4.1; gT.add(band);
+          const n = Math.max(2, Math.round(w / 9));
+          for (let k = 0; k < n; k++) { const pk = new T.Mesh(new T.ConeGeometry(d * 0.72, 3.2, 4), tent); pk.rotation.y = Math.PI / 4; pk.scale.set(w / n / d * 1.0, 1, 1); pk.position.set(-w / 2 + (k + 0.5) * (w / n), 4.4 + 1.6, 0); gT.add(pk); }
+          const deck = new T.Mesh(new T.BoxGeometry(w, 0.4, 4), M("#8a6a4a")); deck.position.set(0, 0.2, -d / 2 - 2); gT.add(deck);
+          gT.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+          gT.position.set(x, z - 0.2, y); gT.rotation.y = -Math.atan2(g0.y - y, g0.x - x) + Math.PI / 2; grp.add(gT);
+        }
+      }
+    },
+
+    /** Practice venues: Topgolf (bays + glowing scoring rings) or the Titleist Performance Institute (studio building, bays, data screen). */
+    rangeVenue(kind, H) {
+      const grp = this.holeGroup; if (!grp) return;
+      const hz = (x, y) => H.heightAt(x, y), tee = H.tee, dir = H.tan(10), nrm = H.nrm(10);
+      const M = (c, e) => new T.MeshStandardMaterial({ color: c, roughness: 0.6, emissive: e || 0x000000, emissiveIntensity: e ? 0.8 : 0 });
+      const put = (m, x, y, z, rot) => { m.position.set(x, z, y); m.rotation.y = rot || 0; m.castShadow = m.receiveShadow = true; grp.add(m); return m; };
+      const back = (d) => ({ x: tee.x - dir.x * d, y: tee.y - dir.y * d }), rotFace = -Math.atan2(dir.y, dir.x) + Math.PI / 2;
+      if (kind === "topgolf") {
+        // the bays: a three-level building behind you, with bay dividers along the front
+        const b = back(24), w = 110;
+        const body = put(new T.Mesh(new T.BoxGeometry(w, 13, 10), M(0x2a2e35)), b.x, b.y, hz(b.x, b.y) + 6.5, rotFace);
+        for (let lv = 0; lv < 3; lv++) { const strip = put(new T.Mesh(new T.BoxGeometry(w + 0.4, 0.5, 10.4), M(0x1d6fd6, 0x1d6fd6)), b.x, b.y, hz(b.x, b.y) + 1.2 + lv * 4.2, rotFace); }
+        for (let k = -w / 2; k <= w / 2; k += 5) { const p = { x: b.x + nrm.x * k, y: b.y + nrm.y * k }; put(new T.Mesh(new T.BoxGeometry(0.3, 13, 2), M(0xf4f4f4)), p.x + dir.x * 5.5, p.y + dir.y * 5.5, hz(p.x, p.y) + 6.5, rotFace); }
+        // netting poles down both sides
+        for (const sd of [-1, 1]) for (let d = 0; d < 230; d += 25) { const p = { x: tee.x + dir.x * d + nrm.x * sd * 60, y: tee.y + dir.y * d + nrm.y * sd * 60 }; put(new T.Mesh(new T.CylinderGeometry(0.25, 0.3, 30, 8), M(0xdddddd)), p.x, p.y, hz(p.x, p.y) + 15); }
+        // scoring rings
+        const TG = [["Red", 20, 0xe53935, 10, 9], ["Yellow", 50, 0xfbc02d, 15, 9], ["Green", 75, 0x43a047, 20, 11], ["Blue", 110, 0x1e88e5, 25, 13], ["Brown", 140, 0x8d6e63, 30, 14], ["White", 175, 0xf5f5f5, 35, 15], ["Pink", 215, 0xec407a, 40, 17]];
+        this.tgTargets = [];
+        TG.forEach(([name, d, col, pts, r], i) => {
+          const lat = (i % 2 ? 1 : -1) * (i > 2 ? 14 : 6) * (i % 3 === 0 ? 0 : 1), x = tee.x + dir.x * d + nrm.x * lat, y = tee.y + dir.y * d + nrm.y * lat, z = hz(x, y);
+          this.tgTargets.push({ name, x, y, r, pts });
+          for (const [rr, w2] of [[r, 1.2], [r * 0.66, 1.0], [r * 0.33, 0.9]]) { const ring = new T.Mesh(new T.TorusGeometry(rr, 0.35 * w2, 8, 48), M(col, col)); ring.rotation.x = -Math.PI / 2; ring.position.set(x, z + 0.25, y); grp.add(ring); }
+          const flag = put(new T.Mesh(new T.CylinderGeometry(0.15, 0.15, 6, 8), M(col, col)), x, y, z + 3);
+          const cap = put(new T.Mesh(new T.SphereGeometry(0.8, 12, 8), M(col, col)), x, y, z + 6.2);
+        });
+      } else if (kind === "tpi") {
+        // a modern performance studio behind the tee line, glass front, plus a data screen
+        const b = back(30);
+        put(new T.Mesh(new T.BoxGeometry(46, 9, 16), M(0xe9ecef)), b.x, b.y, hz(b.x, b.y) + 4.5, rotFace);
+        put(new T.Mesh(new T.BoxGeometry(40, 6, 0.4), new T.MeshStandardMaterial({ color: 0x1b2a38, roughness: 0.05, metalness: 0.6 })), b.x + dir.x * 8.2, b.y + dir.y * 8.2, hz(b.x, b.y) + 4, rotFace);
+        put(new T.Mesh(new T.BoxGeometry(48, 0.8, 18), M(0x2b2e33)), b.x, b.y, hz(b.x, b.y) + 9.3, rotFace);
+        const cv = document.createElement("canvas"); cv.width = 512; cv.height = 256; const g = cv.getContext("2d");
+        g.fillStyle = "#0b1118"; g.fillRect(0, 0, 512, 256); g.fillStyle = "#e53935"; g.fillRect(0, 0, 512, 40); g.fillStyle = "#fff"; g.font = "bold 26px system-ui"; g.fillText("PERFORMANCE INSTITUTE", 18, 29);
+        g.font = "22px system-ui"; ["BALL SPEED", "LAUNCH", "SPIN", "CARRY"].forEach((t, i) => { g.fillStyle = "#8fb3d1"; g.fillText(t, 18 + (i % 2) * 250, 90 + Math.floor(i / 2) * 90); g.fillStyle = "#fff"; g.fillText("— —", 18 + (i % 2) * 250, 124 + Math.floor(i / 2) * 90); });
+        const s = { x: tee.x + nrm.x * 9 + dir.x * 3, y: tee.y + nrm.y * 9 + dir.y * 3 };
+        put(new T.Mesh(new T.BoxGeometry(6, 3.2, 0.3), [M(0x111), M(0x111), M(0x111), M(0x111), new T.MeshBasicMaterial({ map: new T.CanvasTexture(cv) }), M(0x111)]), s.x, s.y, hz(s.x, s.y) + 2.6, rotFace + Math.PI);
+        for (const k of [-1.8, 1.8]) put(new T.Mesh(new T.CylinderGeometry(0.1, 0.1, 1.6, 6), M(0x222)), s.x + nrm.x * k, s.y + nrm.y * k, hz(s.x, s.y) + 0.8);
+        // hitting bays with mats either side
+        for (const k of [-16, -8, 8, 16]) { const p = { x: tee.x + nrm.x * k, y: tee.y + nrm.y * k }; put(new T.Mesh(new T.BoxGeometry(2, 0.06, 3), M(0x2f6b3a)), p.x, p.y, hz(p.x, p.y) + 0.03, rotFace); }
       }
     },
 
@@ -1470,6 +1626,7 @@
 
     update(dt, focus) {
       this.time += dt;
+      if (this.waterMats) for (const m of this.waterMats) if (m.userData.shader) m.userData.shader.uniforms.uTime.value = this.time;
       if (focus) {
         this.sun.position.copy(focus).add(this.sunOffset);
         this.sun.target.position.copy(focus);

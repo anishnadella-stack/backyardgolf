@@ -837,12 +837,13 @@
     },
 
     // ------------------------------------------------------------------ practice: driving range & putting green
-    startPractice(kind) {
+    startPractice(kind, venue = "course") {
       const base = COURSES[0];
-      const theme = { ...base.theme, treeEvery: 16 };
+      const theme = { ...base.theme, treeEvery: venue === "topgolf" ? 0 : venue === "tpi" ? 30 : 16, ...(venue === "topgolf" ? { rough: "#3f9a3a", deep: "#3a8a35", oob: "#2a5a2a", fairway: "#4fb043", fairway2: "#5cbf4e", trees: "none" } : venue === "tpi" ? { rough: "#4c9a38", fairway: "#62b84a", fairway2: "#74c95a" } : {}) };
+      G.venue = kind === "range" ? venue : null; G.tgScore = 0; G.tgShots = 0;
       const common = { autoDogleg: false, cornerHazard: null, firmness: 1, wind: [0, 6], theme, roughW: 10, deepW: 30 };
       const course = kind === "range"
-        ? { ...common, id: "range", name: "Driving Range", style: "Practice", undulation: 2, frame: 8, seed: 5,
+        ? { ...common, id: "range", name: venue === "topgolf" ? "Topgolf" : venue === "tpi" ? "Titleist Performance Institute" : "Driving Range", style: "Practice", undulation: venue === "topgolf" ? 0.5 : 2, frame: venue === "topgolf" ? 2 : 8, seed: 5,
             holes: [{ par: 4, len: 330, dog: 0, end: 0, fw: [10, 330, 90], elev: { tee: 2, mid: 0, green: 2, greenLift: 1, teeLift: 1 },
               green: { r: 12, slope: [0.05, 0.05] }, haz: [], targets: [[75, -14, 7], [125, 12, 8], [175, -10, 9], [225, 14, 10], [275, -4, 11]] }] }
         : { ...common, id: "pgreen", name: "Putting Green", style: "Practice", undulation: 1, frame: 4, seed: 9,
@@ -860,6 +861,7 @@
         Golf.UI.toggleMap(true);
       }
       Golf.UI.practiceHud(kind);
+      if (kind === "range" && venue !== "course") Golf.Scene.rangeVenue(venue, G.hole);
       Golf.UI.toast(kind === "range" ? "Driving range — every shot comes back to the mat" : "Putting green — 1-6 or [ ] pick a cup · M map: click the green to drop a ball", 3200);
     },
     setCup(i, newSpot) {
@@ -890,7 +892,16 @@
     practiceRest(shot) {
       const sim = shot.sim, H = G.hole, F = Golf.fmt;
       G.state = "practiceWait";
-      if (G.mode === "range") {
+      if (G.mode === "range" && G.venue === "topgolf") {   // Topgolf scoring: the ring the ball finishes in (inner bullseye = more)
+        const R = sim.rest || shot.start; let best = null;
+        for (const t of Golf.Scene.tgTargets || []) { const d = Math.hypot(R.x - t.x, R.y - t.y); if (d < t.r && (!best || d / t.r < best.f)) best = { t, f: d / t.r }; }
+        const pts = best ? (best.f < 0.33 ? 2 : 1) * best.t.pts : 0; G.tgScore += pts; G.tgShots++;
+        Golf.UI.toast(best ? `${best.t.name} ${best.f < 0.33 ? "BULLSEYE " : ""}+${pts} · total ${G.tgScore} (${G.tgShots} balls)` : `No target · total ${G.tgScore} (${G.tgShots} balls) · carry ${F.dist(sim.carry || 0)}`, 3000);
+        if (best) Golf.Audio.cheer && Golf.Audio.cheer();
+      } else if (G.mode === "range" && G.venue === "tpi") {
+        const L = shot.launch, off = sim.rest ? (sim.rest.x - shot.start.x) * Math.cos(G.aim) + (sim.rest.y - shot.start.y) * Math.sin(G.aim) : 0;
+        Golf.UI.toast(`${shot.clubName} · ball ${Math.round((L.speed || 0) * 2.045)} mph · launch ${(L.launchDeg || 0).toFixed(1)}° · spin ${Math.round(L.spinRpm || 0)} rpm · carry ${F.dist(sim.carry || 0)} · total ${F.dist(sim.total || 0)} · apex ${F.small(sim.apex || 0)} · ${Math.abs(off) < 1 ? "on line" : F.dist(Math.abs(off)) + (off > 0 ? " R" : " L")}`, 4200);
+      } else if (G.mode === "range") {
         const off = sim.rest ? (sim.rest.x - shot.start.x) * Math.cos(G.aim) + (sim.rest.y - shot.start.y) * Math.sin(G.aim) : 0;
         Golf.UI.toast(`${shot.clubName}: carry ${F.dist(sim.carry || 0)} · total ${F.dist(sim.total || 0)} · apex ${F.small(sim.apex || 0)} · ${Math.round(shot.launch.spinRpm || 0)} rpm · ${Math.abs(off) < 1 ? "on line" : F.dist(Math.abs(off)) + (off > 0 ? " right" : " left")}`, 3600);
       } else {

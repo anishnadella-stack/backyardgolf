@@ -529,10 +529,14 @@
     showPractice() {
       this.modal(`<h2>Practice</h2>
         <div class="homeBtns">
-          <button class="hbtn" id="pRange">Driving Range</button>
-          <button class="hbtn" id="pGreen">Putting Green</button>
+          <button class="hbtn" id="pRange"><b>Course range</b><small>Grass tee, flags at real yardages</small></button>
+          <button class="hbtn" id="pTop"><b>Topgolf</b><small>Hitting bays, glowing target rings, points</small></button>
+          <button class="hbtn" id="pTpi"><b>Titleist Performance Institute</b><small>Pristine turf, full launch-monitor read-out</small></button>
+          <button class="hbtn" id="pGreen"><b>Putting Green</b><small>Six cups, read the slopes</small></button>
         </div><div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, true);
-      $("pRange").onclick = () => this.g.startPractice("range");
+      $("pRange").onclick = () => this.g.startPractice("range", "course");
+      $("pTop").onclick = () => this.g.startPractice("range", "topgolf");
+      $("pTpi").onclick = () => this.g.startPractice("range", "tpi");
       $("pGreen").onclick = () => this.g.startPractice("putting");
       $("mBackHome").onclick = () => this.showHome();
     },
@@ -616,7 +620,9 @@
           <div class="opts">${list.map((k) => `<button class="opt" data-style="${k}">${Gf.STYLES[k].name}</button>`).join("")}</div>`;
       } else {
         const cat = Golf.Clubs.catalog(), bag = new Set(g.prefs.bag || Golf.Clubs.DEFAULT_BAG);
-        body = `<div class="msub">Pick up to 14 clubs (the putter is always in). <b id="bagN"></b></div><div class="bagPick">${cat.map((c) => `<label class="bagC ${c.id === "P" ? "lock" : ""}"><input type="checkbox" data-club="${c.id}" ${bag.has(c.id) ? "checked" : ""} ${c.id === "P" ? "disabled" : ""}><span style="color:${Golf.Clubs.typeColor(c.type)}">${c.name}</span><small>${c.loft}°</small></label>`).join("")}</div>`;
+        body = `<div class="msub">Pick up to 14 clubs (the putter is always in). <b id="bagN"></b></div><div class="bagPick">${cat.map((c) => `<label class="bagC ${c.id === "P" ? "lock" : ""}"><input type="checkbox" data-club="${c.id}" ${bag.has(c.id) ? "checked" : ""} ${c.id === "P" ? "disabled" : ""}><span style="color:${Golf.Clubs.typeColor(c.type)}">${c.name}</span><small>${c.loft}°</small></label>`).join("")}</div>
+          <div class="lbl" style="margin-top:12px">LOADOUTS <small>pick one before each round — set them up for wind, rain, links</small></div>
+          <div class="loadEdit">${(Golf.Career.loadouts ? Golf.Career.loadouts() : []).map((l, i) => `<div class="ldRow"><input class="crIn" data-ldn="${i}" value="${l.name.replace(/"/g, "&quot;")}"><button class="btn mini" data-lds="${i}">Save current bag here</button><button class="btn mini alt" data-ldu="${i}">Use</button><small>${l.bag.length} clubs</small></div>`).join("")}</div>`;
       }
       this.modal(`<h2>Customize</h2>${tabs}<div class="custBody">${body}</div><div class="btns"><button class="btn" id="cDone">Done</button></div>`, !canResume);
       document.querySelectorAll("[data-tab]").forEach((b) => { b.classList.toggle("on", b.dataset.tab === tab); b.onclick = () => { this._custKeep = true; this.showCustomize(canResume, b.dataset.tab); }; });
@@ -656,6 +662,9 @@
         if (g.state.hole && g.state.state === "address") g.autoPlan();
       }));
       bagCount(); paint();
+      document.querySelectorAll("[data-lds]").forEach((b) => (b.onclick = () => { const L = Golf.Career.loadouts(), i = +b.dataset.lds; L[i] = { name: ($(`[data-ldn="${i}"]`) || {}).value || L[i].name, bag: bagCount() }; g.savePrefs({ loadouts: L }); this.toast(`Saved to "${L[i].name}"`, 1500); this._custKeep = true; this.showCustomize(canResume, "bag"); }));
+      document.querySelectorAll("[data-ldu]").forEach((b) => (b.onclick = () => { const L = Golf.Career.loadouts(), l = L[+b.dataset.ldu]; g.savePrefs({ bag: l.bag.slice() }); Golf.Clubs.setBag(l.bag); this._custKeep = true; this.showCustomize(canResume, "bag"); }));
+      document.querySelectorAll("[data-ldn]").forEach((x) => (x.onchange = () => { const L = Golf.Career.loadouts(); L[+x.dataset.ldn].name = x.value; g.savePrefs({ loadouts: L }); }));
       $("cDone").onclick = () => { const d = this._custDone; this._custDone = null; if (d) d(); else this.showSettingsHub(canResume); };
     },
 
@@ -750,7 +759,8 @@
       document.querySelectorAll("[data-wx]").forEach((b) => (b.onclick = () => { st.weather = b.dataset.wx; paint(); }));
       document.querySelectorAll(".holePick").forEach((b) => (b.onclick = () => { if (!b.classList.contains("na")) { st.start = +b.dataset.h; paint(); } }));
       document.querySelectorAll("[data-set]").forEach((b) => (b.onclick = () => { st.holes = b.dataset.set; paint(); }));
-      $("mTeeOff").onclick = () => (this._mpSetup ? Golf.Multi.create({ ci, ...st }).catch((e) => this.toast(String(e.message || e), 2500)) : this.g.startRound(ci, st));
+      $("mTeeOff").onclick = () => (this._mpSetup ? Golf.Multi.create({ ci, ...st }).catch((e) => this.toast(String(e.message || e), 2500))
+        : this.chooseLoadout(`${COURSES[ci].name} · ${(Golf.Env.WEATHER[st.weather] || { name: st.weather === "changing" ? "Changing weather" : "Clear" }).name} · wind ${st.wind || "course"}`, () => this.g.startRound(ci, st)));
       $("mBack").onclick = () => this.showCourses();
       paint();
     },

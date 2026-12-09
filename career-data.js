@@ -78,6 +78,16 @@
     P("Matt McCarty", "US", 77, 82, 78, 80, 79, 81),
   ];
 
+  // the rest of the LIV Golf league (54 players): [name, team, ovr]
+  const LIV_MORE = [["Tyrrell Hatton", "EU", 82], ["Brooks Koepka", "US", 81], ["Dustin Johnson", "US", 77], ["Sergio Garcia", "EU", 77], ["Talor Gooch", "US", 77], ["Dean Burmester", "INT", 77],
+    ["Louis Oosthuizen", "INT", 77], ["Abraham Ancer", "INT", 75], ["Carlos Ortiz", "INT", 76], ["Lucas Herbert", "INT", 76], ["Marc Leishman", "INT", 75], ["Phil Mickelson", "US", 74],
+    ["Charl Schwartzel", "INT", 74], ["Bubba Watson", "US", 72], ["Paul Casey", "EU", 74], ["Ian Poulter", "EU", 72], ["Lee Westwood", "EU", 72], ["Henrik Stenson", "EU", 71], ["Martin Kaymer", "EU", 72],
+    ["Thomas Pieters", "EU", 75], ["Adrian Meronk", "EU", 76], ["Sebastián Muñoz", "INT", 76], ["David Puig", "EU", 76], ["Caleb Surratt", "US", 75], ["Harold Varner III", "US", 74], ["Peter Uihlein", "US", 75],
+    ["Anirban Lahiri", "INT", 75], ["Richard Bland", "EU", 71], ["Branden Grace", "INT", 74], ["Jason Kokrak", "US", 72], ["Cameron Tringale", "US", 72], ["Mito Pereira", "INT", 75], ["Matthew Wolff", "US", 74],
+    ["Kevin Na", "US", 73], ["Graeme McDowell", "EU", 70], ["Ben Campbell", "INT", 74], ["Yubin Jang", "INT", 74], ["Chieh-po Lee", "INT", 72], ["Andy Ogletree", "US", 72], ["Danny Lee", "INT", 72],
+    ["Charles Howell III", "US", 71], ["Matt Jones", "INT", 72], ["Brendan Steele", "US", 72], ["Laurie Canter", "EU", 74], ["Luis Masaveu", "EU", 72], ["John Catlin", "US", 73], ["Frederik Kjettrup", "EU", 73],
+    ["Elvis Smylie", "INT", 74], ["Josele Ballester", "EU", 73]];
+
   // signature looks for the real pros (build h = height, girth, sh = shoulders; hair styles: short buzz shaggy curly bald long; beard: none stubble beard full mustache)
   const L = (skin, hair, hairStyle, hat, hatColor, shirt, pants, extra = {}) => ({ skin, hair, hairStyle, hat, hatColor, shirt, pants, shoes: "#f4f4f4", ...extra });
   const LOOKS = {
@@ -358,5 +368,5 @@
     { id: "bmw", name: "BMW", cat: "auto", shape: "circle", col: "#1c69d4", col2: "#ffffff", base: 120000, need: 3 },
   ];
 
-  Golf.CareerData = { LOOKS, LIFE, GOALS, RECORDS, WEEKLY, GEAR, QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, CALENDAR, WEEKS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
+  Golf.CareerData = { LIV_MORE, LOOKS, LIFE, GOALS, RECORDS, WEEKLY, GEAR, QSCHOOL, COLLEGES, COLLEGE_TIERS, COLLEGE_EVENTS, NIL_BRANDS, PROS, RIVALS, FIRST, LAST, TOURS, SLOTS, CALENDAR, WEEKS, MAJORS, PLAYOFFS, EVENT_NAMES, PAYOUT, POINTS, PATHS, DIFFICULTY, EQUIP, STAFF, SPONSORS };
 })();

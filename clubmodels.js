@@ -27,6 +27,21 @@
     },
   };
 
+  // more brands, derived from the Titleist set with each company's signature colours
+  const T0 = BRANDS.titleist, brand = (name, o) => ({ name, wood: { ...T0.wood, ...(o.wood || {}) }, hybrid: { ...T0.hybrid, ...(o.hybrid || {}) }, iron: { ...T0.iron, ...(o.iron || {}) },
+    wedge: { ...T0.wedge, ...(o.wedge || {}) }, putter: { ...T0.putter, ...(o.putter || {}) }, shaft: { ...T0.shaft, ...(o.shaft || {}) }, grip: { ...T0.grip, ...(o.grip || {}) } });
+  Object.assign(BRANDS, {
+    taylormade: brand("TaylorMade", { wood: { crown: 0x0f1012, sole: 0xb9bec4, face: 0xc73b2c, accent: 0xd5202a }, hybrid: { crown: 0x0f1012, face: 0xc73b2c }, iron: { cavity: 0x111214, accent: 0xd5202a }, putter: { finish: 0x1c1d20, sight: 0xffffff, dots: 0xd5202a, gripAccent: 0xd5202a }, shaft: { graphite: 0x2a2c30, band: 0xd5202a } }),
+    callaway: brand("Callaway", { wood: { crown: 0x14171c, sole: 0x8fa3b8, face: 0x2a3340, accent: 0x2f6fd6 }, hybrid: { crown: 0x14171c }, iron: { cavity: 0x23324a, accent: 0x2f6fd6 }, wedge: { badge: 0x23324a, accent: 0x2f6fd6 }, putter: { finish: 0xd0d4d8, dots: 0x2f6fd6, gripAccent: 0x2f6fd6 }, shaft: { band: 0x2f6fd6 } }),
+    ping: brand("Ping", { wood: { crown: 0x1b1d20, sole: 0x6a6f75, face: 0x2b2d31, accent: 0x2f7fd6 }, iron: { finish: 0xbfc4c9, cavity: 0x1a1c1f, accent: 0x2f7fd6 }, wedge: { finish: 0x3a3d42, badge: 0x111, accent: 0x2f7fd6 }, putter: { finish: 0x2c2e32, dots: 0x2f7fd6 }, grip: { base: 0x111214, cord: 0x2f7fd6 } }),
+    cobra: brand("Cobra", { wood: { crown: 0x121314, sole: 0xe8c22a, face: 0x2b2d31, accent: 0xf4c430 }, hybrid: { sole: 0xe8c22a }, iron: { cavity: 0x111, accent: 0xf4c430 }, wedge: { accent: 0xf4c430 }, putter: { dots: 0xf4c430, gripAccent: 0xf4c430 }, shaft: { band: 0xf4c430 } }),
+    mizuno: brand("Mizuno", { wood: { crown: 0x1a2a4a, sole: 0x9fb0c8, face: 0x22262c, accent: 0x2a6bd8 }, hybrid: { crown: 0x1a2a4a }, iron: { finish: 0xe2e6ea, rough: 0.18, cavity: 0x1a2a4a, accent: 0x2a6bd8 }, wedge: { finish: 0xc9ced3, badge: 0x1a2a4a, accent: 0x2a6bd8 }, putter: { dots: 0x2a6bd8 }, shaft: { band: 0x2a6bd8 } }),
+    srixon: brand("Srixon / Cleveland", { wood: { crown: 0x101114, sole: 0xa4a9af, face: 0x2b2d31, accent: 0xcf1f2e }, iron: { cavity: 0x2a2c30, accent: 0xcf1f2e }, wedge: { finish: 0xb08a5a, rough: 0.4, badge: 0x2a2c30, accent: 0xcf1f2e }, putter: { dots: 0xcf1f2e } }),
+    pxg: brand("PXG", { wood: { crown: 0x0b0b0c, sole: 0x2a2a2c, face: 0x1a1a1c, accent: 0xe8e8e8 }, hybrid: { crown: 0x0b0b0c, sole: 0x2a2a2c }, iron: { finish: 0x2c2d30, rough: 0.35, cavity: 0x0b0b0c, accent: 0xe8e8e8 }, wedge: { finish: 0x2c2d30, badge: 0x0b0b0c, accent: 0xe8e8e8 }, putter: { finish: 0x1a1a1c, dots: 0xffffff }, shaft: { graphite: 0x0b0b0c, band: 0xe8e8e8 }, grip: { base: 0x0b0b0c, cord: 0x8a8a8a } }),
+    lab: brand("L.A.B. Golf", { putter: { finish: 0x2a2c30, sight: 0x9bdc3a, dots: 0x9bdc3a, grip: 0x1d1e20, gripAccent: 0x9bdc3a } }),
+    bettinardi: brand("Bettinardi", { putter: { finish: 0xc9b37a, rough: 0.3, sight: 0x111, dots: 0x1f6fd6, grip: 0x1d1e20, gripAccent: 0x1f6fd6 } }),
+  });
+
   // ---- shared bits ----------------------------------------------------------------------------
   let env = null;
   function envMap() {
@@ -242,9 +257,10 @@
      * s = unit shaft direction (hands → ball), tip = ball centre relative to the hands.
      */
     build(group, spec, s, tip, brandKey) {
-      const B = BRANDS[brandKey] || BRANDS.titleist, type = spec.type;
+      const vr = ClubModels.variant && ClubModels.variant(spec);   // career gear: { look, brand }; quick play = tour look
+      const model = vr && typeof vr === "object" ? vr.look : vr || null;
+      const B = BRANDS[(vr && vr.brand) || brandKey] || BRANDS.titleist, type = spec.type;
       const loftR = (spec.loft || 10) * Math.PI / 180;
-      const model = (ClubModels.variant && ClubModels.variant(spec)) || null;   // career gear model; quick play = tour look
       let head;
       if (type === "putter") head = putterVariant(B.putter, model);
       else if (type === "wood") {

@@ -110,7 +110,7 @@
   }
 
   function course(o) {
-    const th = { ...THEMES[o.theme], ...(o.themeOver || {}) };
+    const th = { ...THEMES[o.theme], ...(o.themeOver || {}), key: o.theme };
     return {
       id: o.id, name: o.name, style: "Tour approximation · 18 holes", approx: true, tour: true,
       tipsYds: o.holes.reduce((a, h) => a + h[1], 0), autoDogleg: false, firmness: o.firm ?? 1, cornerHazard: null,
