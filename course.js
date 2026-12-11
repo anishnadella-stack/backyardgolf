@@ -132,6 +132,8 @@
   }
 
   function buildHole(course, def, index, opts = {}) {
+    const AR = Golf.Architect, useArch = !!AR && course.architect !== false && !def.targets && course.id !== "range";
+    if (useArch && !def._routed) def = { ...AR.route(course, def, index), _routed: true };
     // real-course holes give a scorecard yardage (`yds`): fit the hole so its centreline measures exactly that
     if (def.yds && !def._fit && !def.trace) {
       let d = { ...def, len: def.len || def.yds * 0.95 };
@@ -223,7 +225,7 @@
       const R = TR.raw;
       H.traced = true;
       H.fwPoly = (R.fw || []).map((f) => TR.mapPoly(f, 3));
-      if (R.green) {   // map greens include their outline: pull them in a little round their centre
+      if (R.green && !(def.design && def.design.greenLobes)) {   // map greens include their outline: pull them in a little round their centre
         const gp = TR.mapPoly(R.green, 3), cx = gp.reduce((a, p) => a + p.x, 0) / gp.length, cy = gp.reduce((a, p) => a + p.y, 0) / gp.length;
         const sh = R.land ? 1 : 0.82;
         H.green.poly = gp.map((p) => ({ x: cx + (p.x - cx) * sh, y: cy + (p.y - cy) * sh }));
@@ -283,7 +285,7 @@
       if (type === "island") {
         // water ring around the green: ["island", landMargin, 0, rx, ry]
         const g = H.green, tt = tan(total), nn = nrm(total);
-        H.water.push({ x: g.x, y: g.y, rx: p3, ry: p4, n: nn, t: tt, rot: Math.atan2(nn.y, nn.x), sAlong: total, island: true, inner: g.r + 2.5 + a });
+        H.water.push({ x: g.x, y: g.y, rx: p3, ry: p4, n: nn, t: tt, rot: Math.atan2(nn.y, nn.x), sAlong: total, island: true, inner: g.r + 2.5 + a, margin: 2.5 + a });
         continue;
       }
       if (type === "shrubs") {
@@ -377,6 +379,177 @@
       H.marks.push({ type, x: pos.x, y: pos.y, rot: Math.atan2(t0.y, t0.x), n: n0, t: t0, s, args: mk.slice(3) });
     }
 
+    // ---- ARCHITECT: designed greens, bunkers, fairways and landforms (see architect.js) -------------
+    const D = useArch ? AR.design(course, def, index) : null;
+    H.design = D;
+    {   // line of play into the green
+      const gIn = at(Math.max(0, total - 40)), gdx = H.green.x - gIn.x, gdy = H.green.y - gIn.y, gl = Math.hypot(gdx, gdy) || 1;
+      H.greenFwd = { x: gdx / gl, y: gdy / gl };
+    }
+    const fwd = H.greenFwd;
+    H.green.ax = { x: -fwd.y, y: fwd.x }; H.green.ay = { x: fwd.x, y: fwd.y };
+    if (D && !H.green.poly) {
+      if (TR && def.design && def.design.greenAt) {   // a hand-placed green inside a traced plan
+        const p = TR.map({ x: def.design.greenAt[0], y: def.design.greenAt[1] }); H.green.x = H.pin.x = p.x; H.green.y = H.pin.y = p.y;
+      }
+      const GS = AR.greenShape(D, H.green, fwd, def.green.r);
+      H.green.poly = GS.poly; H.green.ax = GS.ax; H.green.ay = GS.ay; H.green.designed = true;
+    }
+    // edge radius of the green in any direction (outline-following fringe, complexes and island banks)
+    if (H.green.poly) {        // traced / designed green: radius by direction from a ray-cast table
+      const tb = new Float32Array(180), gp = H.green.poly, gx = H.green.x, gy = H.green.y;
+      for (let i = 0; i < 180; i++) {
+        const a = (i / 180) * Math.PI * 2, ux = Math.cos(a), uy = Math.sin(a); let best = 0;
+        for (let j = 0, k = gp.length - 1; j < gp.length; k = j++) {
+          const p = gp[k], q = gp[j], ex = q.x - p.x, ey = q.y - p.y, den = ux * ey - uy * ex;
+          if (Math.abs(den) < 1e-9) continue;
+          const t = ((p.x - gx) * ey - (p.y - gy) * ex) / den, u = ((p.x - gx) * uy - (p.y - gy) * ux) / den;
+          if (t > 0 && u >= 0 && u <= 1) best = Math.max(best, t);
+        }
+        tb[i] = best || H.green.r;
+      }
+      let A = 0; for (let i = 0; i < 180; i++) A += 0.5 * tb[i] * tb[i] * (Math.PI * 2 / 180);
+      if (H.green.designed) H.green.r = Math.sqrt(A / Math.PI);
+      H.green.table = tb;
+      H.greenRAt = (x, y) => { let a = Math.atan2(y - gy, x - gx); if (a < 0) a += Math.PI * 2; const f = (a / (Math.PI * 2)) * 180, i = Math.floor(f) % 180; return U.lerp(tb[i], tb[(i + 1) % 180], f - Math.floor(f)); };
+    } else H.greenRAt = (x, y) => H.green.r * wobble(H.green.wob, Math.atan2(y - H.green.y, x - H.green.x));
+    H.greenEdgeD = (x, y) => Math.hypot(x - H.green.x, y - H.green.y) - H.greenRAt(x, y);   // + outside, - inside
+
+    if (TR && H.green.designed && def.design && def.design.island) {
+      // the island follows the designed green: fringe + collar of rough + a railroad-tie bulkhead at the water
+      const m = def.design.island.margin ?? 4, isl = [];
+      for (let i = 0; i < 120; i++) { const a = (i / 120) * Math.PI * 2, ux = Math.cos(a), uy = Math.sin(a), rr = H.greenRAt(H.green.x + ux, H.green.y + uy) + m; isl.push({ x: H.green.x + ux * rr, y: H.green.y + uy * rr }); }
+      const keep = (H.landPolys || []).filter((lp) => { const c = lp.reduce((a, p) => ({ x: a.x + p.x / lp.length, y: a.y + p.y / lp.length }), { x: 0, y: 0 }); return Math.hypot(c.x - H.green.x, c.y - H.green.y) > H.green.r + 2; });
+      // walkway to the shore (direction in green-local terms: x right, y away from the tee)
+      const wd = def.design.island.walk || [-0.62, 0.78], ax = H.green.ax, ay = H.green.ay;
+      let wx = ax.x * wd[0] + ay.x * wd[1], wy = ax.y * wd[0] + ay.y * wd[1]; const wl = Math.hypot(wx, wy); wx /= wl; wy /= wl;
+      const r0 = H.greenRAt(H.green.x + wx, H.green.y + wy) + m - 2, L = def.design.island.walkLen ?? 26, hw = 1.8, px = -wy, py = wx;
+      const walk = [];
+      for (let k = 0; k <= 8; k++) { const t = r0 + (L * k) / 8; walk.push({ x: H.green.x + wx * t + px * hw, y: H.green.y + wy * t + py * hw }); }
+      for (let k = 8; k >= 0; k--) { const t = r0 + (L * k) / 8; walk.push({ x: H.green.x + wx * t - px * hw, y: H.green.y + wy * t - py * hw }); }
+      H.landPolys = [isl, walk, ...keep]; H.islandPoly = isl;
+      H.water = H.water.map((w) => (w.islandLevel && w.poly ? Object.assign(polyShape(w.poly, 8, H.landPolys), { traced: true, islandLevel: true }) : w));
+    }
+    // landing zones (game yards along the centreline)
+    const landS = def.par >= 5 ? Math.min(total * 0.5, 280 * scale) : Math.min(total * 0.64, 275 * scale);
+    const layS = def.par >= 5 ? Math.max(landS + 90, total - 100 * scale) : null;
+    // inside of the bend at the landing area: +1 = right
+    let turn = 0;
+    {
+      const c = at(landS), n = nrm(landS), ch = { x: H.green.x, y: H.green.y }, L2 = ch.x * ch.x + ch.y * ch.y || 1;
+      const f = (c.x * ch.x + c.y * ch.y) / L2, px = ch.x * f, py = ch.y * f, dev = (px - c.x) * n.x + (py - c.y) * n.y;
+      if (Math.abs(dev) > 6) turn = Math.sign(dev);
+    }
+    H.arch = D ? { land: landS, lay: layS, turn } : null;
+    if (D) {
+      const ctx = { total, at, tan, nrm, W: H.w, par: def.par, land: landS, lay: layS, turn, greenR: H.green.r, green: H.green, from: { x: 0, y: 0 } };
+      // ---- fairway pieces (variable width, wavy independent edges, landing bulges, splits, islands)
+      if (def.fw && !TR) {
+        const s0 = res(def.fw[0]);
+        // the fairway feeds the green unless something guards the front (sand or water across the line)
+        const frontR = H.greenRAt(H.green.x - fwd.x * 50, H.green.y - fwd.y * 50), sFront = total - frontR;
+        let blocked = false;
+        for (let s = sFront - 26; s < sFront; s += 1.5) {
+          const p = at(s);
+          if (H.water.some((w) => ellipseQ(p, w) < 1.1) || H.bunkers.some((b) => ellipseQ(p, b) < 1.15)) { blocked = true; break; }
+        }
+        const s1 = blocked ? Math.min(res(def.fw[1]), sFront - 22) : Math.max(res(def.fw[1]), sFront + 1.5);
+        ctx.s0 = s0; ctx.s1 = s1;
+        if (s1 - s0 > 30) {
+          H.fwPieces = AR.fairwayPieces(D, ctx);
+          H.fwBlocked = blocked;
+        }
+      }
+      // strategic sand in the middle of split fairways and across the gap of three-shot par 5s
+      const addB = (s, off, rx, ry) => { const c = at(s), n = nrm(s), t = tan(s); H.bunkers.push({ x: c.x + n.x * off, y: c.y + n.y * off, rx, ry, n, t, rot: Math.atan2(n.y, n.x), sAlong: s }); };
+      if (ctx.splitAt) addB((ctx.splitAt.ss + ctx.splitAt.se) / 2, 0, Math.max(3, ctx.splitAt.g * 0.6), 9);
+      if (ctx.crossGap) addB(ctx.crossGap.s, (D.seed % 7) - 3, H.w * 0.42, 4);
+      // ---- water: irregular shorelines (bays, points, creek bends) instead of ellipses
+      H.water = H.water.map((w, wi) => {
+        if (w.poly || w.sea || w.island || !w.n) return w;
+        const sh = polyShape(AR.waterShape(D, w, wi), 8);
+        Object.assign(sh, { sAlong: w.sAlong, corner: w.corner, designed: true });
+        return sh;
+      });
+      // ---- bunkers: re-shape every authored ellipse into a designed bunker (or a cluster of pots)
+      const rebuilt = [];
+      let bi = 0;
+      for (const e of H.bunkers) {
+        if (e.poly) {
+          for (let it = 0; it < 6; it++) {
+            let worst = 0; for (const p of e.poly) { const ed = H.greenEdgeD(p.x, p.y); if (ed < 1.4) worst = Math.max(worst, 1.4 - ed); }
+            if (!worst) break;
+            const vx = e.x - H.green.x, vy = e.y - H.green.y, vl = Math.hypot(vx, vy) || 1, mx = (vx / vl) * (worst + 0.3), my = (vy / vl) * (worst + 0.3);
+            const moved = polyShape(e.poly.map((p) => ({ x: p.x + mx, y: p.y + my })), e.S); Object.assign(e, moved);
+          }
+        }
+        if (e.poly) { e.carve = e.carve || { D: 0.85, faceW: 1.6, lip: 0.3, lipW: 2.2, fx: e.x, fy: e.y, style: "flashed" }; if (!e.carve.fdirSet) { const vx = e.x, vy = e.y, l = Math.hypot(vx, vy) || 1; e.carve.fx = vx / l; e.carve.fy = vy / l; e.carve.fdirSet = true; } e.sx = e.x; e.sy = e.y; rebuilt.push(e); continue; }
+        const dG0 = Math.hypot(e.x - H.green.x, e.y - H.green.y), c0 = at(U.clamp(e.sAlong ?? 0, 0, total)), n0 = nrm(U.clamp(e.sAlong ?? 0, 0, total));
+        const lat0 = (e.x - c0.x) * n0.x + (e.y - c0.y) * n0.y;
+        let kind = dG0 < H.green.r + Math.max(e.rx, e.ry) + 16 ? "greenside" : Math.abs(lat0) < 7 && e.rx > e.ry * 1.6 ? "cross" : "fairway";
+        const ee = { ...e };
+        if (kind === "greenside") {
+          // snap to the green's real edge: a collar of fringe, then sand (never on the putting surface)
+          const th = Math.atan2(e.y - H.green.y, e.x - H.green.x), ux = Math.cos(th), uy = Math.sin(th);
+          const rEdge = H.greenRAt(H.green.x + ux, H.green.y + uy), gap = D.style.gsGap || 2.6;
+          const dist = rEdge + gap + Math.min(e.rx, e.ry) * 0.95;
+          ee.x = H.green.x + ux * dist; ee.y = H.green.y + uy * dist;
+        } else if (kind === "fairway" && H.fwPieces) {
+          // bite into the fairway edge at the landing area (strategic), instead of sitting out in the rough
+          const s = U.clamp(e.sAlong ?? 0, 0, total), side = Math.sign(lat0) || 1;
+          let edge = null;
+          for (const p of H.fwPieces) { const ed = AR.pieceEdges(p, s); if (ed) edge = edge == null ? (side > 0 ? ed.r : ed.l) : side > 0 ? Math.max(edge, ed.r) : Math.min(edge, ed.l); }
+          if (edge != null && Math.abs(lat0) < Math.abs(edge) + e.rx + 24) {
+            const off = edge + side * e.rx * (0.35 + ((bi * 37) % 10) / 40);
+            ee.x = c0.x + n0.x * off; ee.y = c0.y + n0.y * off;
+          }
+        }
+        ctx.from = at(Math.max(0, (e.sAlong ?? total) - 60));
+        for (const B2 of AR.bunkerShapes(D, ee, kind, ctx, bi++)) {
+          // keep the putting surface clear: push the shape out if any of it lands on the green
+          let poly = B2.poly, cx = B2.cx, cy = B2.cy;
+          for (let it = 0; it < 6; it++) {
+            let worst = 0;
+            for (const p of poly) { const ed = H.greenEdgeD(p.x, p.y); if (ed < 1.6) worst = Math.max(worst, 1.6 - ed); }
+            if (!worst) break;
+            const vx = cx - H.green.x, vy = cy - H.green.y, vl = Math.hypot(vx, vy) || 1, mx = (vx / vl) * (worst + 0.3), my = (vy / vl) * (worst + 0.3);
+            poly = poly.map((p) => ({ x: p.x + mx, y: p.y + my })); cx += mx; cy += my;
+          }
+          const sh = polyShape(poly, 2.5);
+          sh.carve = B2.carve; sh.kind = kind; sh.sx = cx; sh.sy = cy; sh.sAlong = e.sAlong;
+          rebuilt.push(sh);
+        }
+      }
+      H.bunkers = rebuilt;
+      // ---- landforms (designed terrain)
+      H.landforms = AR.landforms(D, ctx);
+      // ---- green contours & complex
+      H.greenF = AR.greenContours(D, H.green.r, def.green.slope);
+      H.complex = AR.complexParams(D);
+      // design check: at least ~30% of every green must be puttable (< 2.5%) for hole locations;
+      // if the contours overshoot, scale them back (keeps their shape, softens the slopes)
+      if (!D.greenFeatures) for (let it = 0; it < 6; it++) {
+        const g = H.green, ax = g.ax, ay = g.ay, F = H.greenF;
+        const gh = (x, y) => { const lx = x - g.x, ly = y - g.y, e = H.greenRAt(x, y) - Math.hypot(lx, ly); return AR.greenHeight(F, lx * ax.x + ly * ax.y, lx * ay.x + ly * ay.y, e, g.r, lx, ly); };
+        let n = 0, ok = 0;
+        for (let y = g.y - g.r * 2.4; y <= g.y + g.r * 2.4; y += 1.3) for (let x = g.x - g.r * 2.4; x <= g.x + g.r * 2.4; x += 1.3) {
+          if (H.greenEdgeD(x, y) > -0.5) continue;
+          const hx = (gh(x + 0.5, y) - gh(x - 0.5, y)), hy = (gh(x, y + 0.5) - gh(x, y - 0.5)); n++; if (Math.hypot(hx, hy) * 100 < 2.3) ok++;
+        }
+        if (!n || ok / n >= 0.34) break;
+        for (const f of F) { if (f.h != null) f.h *= 0.8; if (f.gu != null) { f.gu *= 0.85; f.gv *= 0.85; } if (f.gx != null) { f.gx *= 0.85; f.gy *= 0.85; } }
+      }
+      // fairway outline polygons (for maps / thumbnails; the game uses the exact grid below)
+      if (H.fwPieces) {
+        H.fwPoly = H.fwPieces.map((p) => {
+          const L = [], R = [];
+          for (let s = p.s0; s <= p.s1 + 0.01; s += Math.min(3, (p.s1 - p.s0) / 8)) { const e = AR.pieceEdges(p, Math.min(s, p.s1)); if (!e) continue; const c = at(s), n = nrm(s); L.push({ x: c.x + n.x * e.l, y: c.y + n.y * e.l }); R.push({ x: c.x + n.x * e.r, y: c.y + n.y * e.r }); }
+          return L.concat(R.reverse());
+        });
+        H.fwPts = null;
+      }
+    }
+
     // ---- elevation ------------------------------------------------------------
     const ev = def.elev || {};
     const er = U.mulberry32(course.seed * 77 + index);
@@ -444,13 +617,28 @@
       const edge = H.w / 2 + H.roughW * 0.5;
       h += frameAmp * U.smooth(edge, edge + 30, d);
       const fwW = 1 - U.smooth(H.w / 2 - 2, H.w / 2 + 8, d);
-      h += noise(x, y) * undAmp * (1 - 0.2 * fwW);
+      // designed holes: the landforms carry the shape, so the random noise is only a soft texture under them
+      h += noise(x, y) * undAmp * (1 - 0.2 * fwW) * (H.landforms ? 0.55 : 1);
+      const dG = Math.hypot(x - H.green.x, y - H.green.y);
+      if (H.landforms) {
+        const dT0 = Math.hypot(x, y), eG = dG - H.greenRAt(x, y);
+        h += AR.landHeight(H.landforms, x, y, s, so) * U.smooth(3, 14, eG) * U.smooth(8, 22, dT0);
+      }
       // tee box
       const dT = Math.hypot(x, y);
       h = U.lerp(h, teeE + teeLift, 1 - U.smooth(6, 16, dT));
-      // green plateau
-      const dG = Math.hypot(x - H.green.x, y - H.green.y);
-      h = U.lerp(h, greenPlane(x, y), 1 - U.smooth(H.green.r + 1.5, H.green.r + 11, dG));
+      // green complex
+      if (H.greenF) {
+        const Rd = H.greenRAt(x, y), dOut = dG - Rd, CP = H.complex;
+        if (dOut < CP.bank + 14) {
+          let lx = x - H.green.x, ly = y - H.green.y;
+          if (dOut > 0) { const f = Rd / (dG || 1); lx *= f; ly *= f; }          // outside: hold the edge height, then the surround
+          const ax = H.green.ax, ay = H.green.ay, u = lx * ax.x + ly * ax.y, v = lx * ay.x + ly * ay.y;
+          let gh = H.elev.greenE + greenLift + (CP.lift || 0) + AR.greenHeight(H.greenF, u, v, -dOut, H.green.r, lx, ly);
+          if (dOut > 0) gh += AR.surroundHeight(CP, dOut, (x - H.green.x) / (dG || 1), (y - H.green.y) / (dG || 1), fwd.x, fwd.y);
+          h = U.lerp(h, gh, 1 - U.smooth(CP.bank + 2, CP.bank + 13, dOut));
+        }
+      } else h = U.lerp(h, greenPlane(x, y), 1 - U.smooth(H.green.r + 1.5, H.green.r + 11, dG));
       // landmark terrain: hollows and mounds (kept off the putting surface)
       for (const b of H.bumps) {
         const dx = x - b.x, dy = y - b.y, u = (dx * b.n.x + dy * b.n.y) / b.rx, v = (dx * b.t.x + dy * b.t.y) / b.ry;
@@ -466,8 +654,21 @@
         h -= dropH * face * U.smooth(sea.s0 - 40, sea.s0, s) * (1 - U.smooth(sea.s1, sea.s1 + 40, s));
       }
       // bunkers: bowls with a slight lip
-      const gk = U.smooth(H.green.r + 0.5, H.green.r + 3.5, dG); // bunkers never dig into the putting surface
+      const gk = U.smooth(0.2, 1.5, dG - H.greenRAt(x, y)); // bunkers never dig into the putting surface
       for (const b of H.bunkers) {
+        if (b.carve) {        // designed bunker: sand floor, flashed or revetted face, raised turf lip
+          if (gk <= 0 || x < b.bb[0] - 4 || x > b.bb[2] + 4 || y < b.bb[1] - 4 || y > b.bb[3] + 4) continue;
+          const C = b.carve, sd = sdOf(b, x, y);
+          if (sd > C.lipW + 0.3) continue;
+          const vx = x - b.sx, vy = y - b.sy, vl = Math.hypot(vx, vy) || 1, along = (vx * C.fx + vy * C.fy), fw = Math.max(0, along / vl);
+          const lipE = C.lip * (0.45 + 0.55 * fw);
+          if (sd < 0) {
+            let dd = C.D * U.smooth(0, C.faceW * (1 + 0.8 * fw), -sd);
+            dd = Math.max(dd * 0.25, dd - C.D * 0.22 * U.clamp(along / (b.rx0 + 1.5), -1, 1));   // floor rises towards the face
+            h += (lipE * (1 - U.smooth(0, 0.7, -sd)) - dd) * gk;
+          } else h += lipE * (1 - U.smooth(0, C.lipW, sd)) * gk;
+          continue;
+        }
         const q = ellipseQ({ x, y }, b);
         if (q < 1.35 && gk > 0) {
           h += 0.12 * U.smooth(1.35, 1.05, q) * (q > 1 ? 1 : 0) * gk;
@@ -482,6 +683,7 @@
     for (const w of H.water) {
       const nc = nearestOnPoly(w.x, w.y, pts, cum);
       w.level = rawHeight(w.x, w.y, nc.s, nc.d) - 0.7;
+      if (w.designed) for (let i = 0; i < w.poly.length; i += 6) { const q = offsetPoly([w.poly[(i + w.poly.length - 1) % w.poly.length], w.poly[i], w.poly[(i + 1) % w.poly.length]], 1)[1], nn = nearestOnPoly(q.x, q.y, pts, cum); w.level = Math.min(w.level, rawHeight(q.x, q.y, nn.s, nn.d) - 0.35); }
       for (const a of [0, 1.5, 3, 4.5]) { // keep the surface below the surrounding bank
         const px = w.x + Math.cos(a) * w.rx * 0.9, py = w.y + Math.sin(a) * w.ry * 0.9;
         const nn = nearestOnPoly(px, py, pts, cum);
@@ -499,37 +701,93 @@
     const nx = Math.ceil((maxX - minX) / GRID) + 1, ny = Math.ceil((maxY - minY) / GRID) + 1;
     H.grid = { minX, minY, nx, ny, step: GRID, maxX: minX + (nx - 1) * GRID, maxY: minY + (ny - 1) * GRID };
 
+    // one height function for everything (coarse grid, fine patches, editor previews): terrain + water carving
+    const cellH = (x, y, nc) => {
+      nc = nc || nearestOnPoly(x, y, pts, cum);
+      let h = rawHeight(x, y, nc.s, nc.d);
+      for (const w of H.water) {
+        const q = ellipseQ({ x, y }, w);
+        if (w.island && q < 1.45) {   // island bank follows the green's own outline
+          const eG = H.greenEdgeD(x, y), m = w.margin ?? (w.inner - H.green.r);
+          const bed = w.level - 1.0;
+          const inWater = U.smooth(m - 1.2, m + 2.0, eG) * (1 - U.smooth(1, 1.45, q));
+          h = U.lerp(h, Math.min(h, bed), inWater);
+          continue;
+        }
+        if (q < 1.45) {
+          const keep = 1 - U.smooth(2.5, 6, H.greenEdgeD(x, y)); // never carve the green
+          if (keep >= 1) continue;
+          const bank = U.lerp(w.level - 1.0, h, Math.max(keep, U.smooth(0.85, 1.45, q)));
+          h = Math.min(h, q < 1 ? Math.min(bank, w.level - 0.25 - 0.8 * (1 - q)) : bank);
+        }
+      }
+      return h;
+    };
+    H.cellH = cellH;
+    // signed distance to the shaped fairway (pieces), with collars of first cut round sand and water
+    const waterSD = (w, x, y) => (w.poly ? sdOf(w, x, y) : (ellipseQ({ x, y }, w) - 1) * Math.min(w.rx, w.ry));
+    const fwSD = (x, y, s) => {
+      const c0 = at(s), n0 = nrm(s), lat = (x - c0.x) * n0.x + (y - c0.y) * n0.y;
+      let sd = AR.fairwaySD(H.fwPieces, s, lat);
+      if (sd < 6) {
+        for (const b of H.bunkers) { if (x < b.bb[0] - 4 || x > b.bb[2] + 4 || y < b.bb[1] - 4 || y > b.bb[3] + 4) continue; sd = Math.max(sd, 1.3 - sdOf(b, x, y)); }
+        for (const w of H.water) if (!w.sea) sd = Math.max(sd, 2.2 - waterSD(w, x, y));
+      }
+      return sd;
+    };
     if (!opts.light) {
       const hg = new Float32Array(nx * ny), dc = new Float32Array(nx * ny), df = new Float32Array(nx * ny);
+      const rg = D ? new Float32Array(nx * ny) : null;
       for (let j = 0; j < ny; j++) {
         const y = minY + j * GRID;
         for (let i = 0; i < nx; i++) {
           const x = minX + i * GRID;
           const nc = nearestOnPoly(x, y, pts, cum);
-          let h = rawHeight(x, y, nc.s, nc.d);
-          for (const w of H.water) {
-            const q = ellipseQ({ x, y }, w);
-            if (w.island && q < 1.45) {
-              const dGi = Math.hypot(x - H.green.x, y - H.green.y);
-              const bed = w.level - 1.0;
-              const inWater = U.smooth(w.inner - 1.2, w.inner + 2.0, dGi) * (1 - U.smooth(1, 1.45, q));
-              h = U.lerp(h, Math.min(h, bed), inWater);
-              continue;
-            }
-            if (q < 1.45) {
-              const keep = 1 - U.smooth(H.green.r + 2.5, H.green.r + 6, Math.hypot(x - H.green.x, y - H.green.y)); // never carve the green
-              if (keep >= 1) continue;
-              const bank = U.lerp(w.level - 1.0, h, Math.max(keep, U.smooth(0.85, 1.45, q)));
-              h = Math.min(h, q < 1 ? Math.min(bank, w.level - 0.25 - 0.8 * (1 - q)) : bank);
-            }
-          }
           const k = j * nx + i;
-          hg[k] = h; dc[k] = nc.d;
-          if (H.fwPoly && H.fwPoly.length) { let sd = Infinity; for (const fp of H.fwPoly) sd = Math.min(sd, polySD(x, y, fp)); df[k] = H.w / 2 + sd; }
+          hg[k] = cellH(x, y, nc); dc[k] = nc.d;
+          let sdF = 1e4;
+          if (H.fwPieces) { sdF = fwSD(x, y, nc.s); df[k] = H.w / 2 + sdF; }
+          else if (H.fwPoly && H.fwPoly.length) { let sd = Infinity; for (const fp of H.fwPoly) sd = Math.min(sd, polySD(x, y, fp)); df[k] = H.w / 2 + sd; sdF = sd; }
           else df[k] = H.fwPts ? nearestOnPoly(x, y, H.fwPts, null).d : 1e4;
+          if (rg) {
+            // rough: a band round the fairway, a walking corridor tee -> green, the green surrounds and the tee
+            const eG = H.greenEdgeD(x, y);
+            rg[k] = Math.min(sdF - H.roughW, nc.d - (H.w * 0.3 + H.roughW * 0.45), eG - (H.roughW * 0.6 + 6), Math.hypot(x, y) - 13);
+          }
         }
       }
-      H.hGrid = hg; H.dGrid = dc; H.fGrid = df;
+      H.hGrid = hg; H.dGrid = dc; H.fGrid = df; H.rGrid = rg;
+      // ---- fine height patches (0.5 yd) round the green complex and every bunker: real contours, faces & lips
+      const boxes = [];
+      { let m = 0; for (let i = 0; i < 180; i++) m = Math.max(m, H.green.table ? H.green.table[i] : H.green.r * 1.3); const R = m + 13; boxes.push([H.green.x - R, H.green.y - R, H.green.x + R, H.green.y + R]); }
+      for (const b of H.bunkers) if (b.bb) boxes.push([b.bb[0] - 3.5, b.bb[1] - 3.5, b.bb[2] + 3.5, b.bb[3] + 3.5]);
+      for (let merged = true; merged;) {
+        merged = false;
+        for (let a = 0; a < boxes.length && !merged; a++) for (let b = a + 1; b < boxes.length; b++) {
+          const A = boxes[a], B = boxes[b];
+          if (A[0] <= B[2] + 3 && B[0] <= A[2] + 3 && A[1] <= B[3] + 3 && B[1] <= A[3] + 3) { boxes[a] = [Math.min(A[0], B[0]), Math.min(A[1], B[1]), Math.max(A[2], B[2]), Math.max(A[3], B[3])]; boxes.splice(b, 1); merged = true; break; }
+        }
+      }
+      const SUB = 3;
+      H.patches = [];
+      for (const bx of boxes) {
+        const i0 = U.clamp(Math.floor((bx[0] - minX) / GRID), 1, nx - 2), i1 = U.clamp(Math.ceil((bx[2] - minX) / GRID), 1, nx - 2);
+        const j0 = U.clamp(Math.floor((bx[1] - minY) / GRID), 1, ny - 2), j1 = U.clamp(Math.ceil((bx[3] - minY) / GRID), 1, ny - 2);
+        if (i1 - i0 < 2 || j1 - j0 < 2) continue;
+        const pnx = (i1 - i0) * SUB + 1, pny = (j1 - j0) * SUB + 1, ph = new Float32Array(pnx * pny), st = GRID / SUB;
+        for (let q = 0; q < pny; q++) for (let p = 0; p < pnx; p++) {
+          const x = minX + i0 * GRID + p * st, y = minY + j0 * GRID + q * st;
+          const edgeX = p === 0 || p === pnx - 1, edgeY = q === 0 || q === pny - 1;
+          let h;
+          if (edgeX || edgeY) {   // border: exactly the coarse mesh's edge (crack-free seams, same physics both sides)
+            const ci = i0 + p / SUB, cj = j0 + q / SUB;
+            if (edgeY) { const a = Math.floor(ci), f = ci - a, jj = j0 + (q ? j1 - j0 : 0); h = U.lerp(hg[jj * nx + a], hg[jj * nx + Math.min(a + 1, nx - 1)], f); }
+            else { const b2 = Math.floor(cj), f = cj - b2, ii = i0 + (p ? i1 - i0 : 0); h = U.lerp(hg[b2 * nx + ii], hg[Math.min(b2 + 1, ny - 1) * nx + ii], f); }
+          } else h = cellH(x, y);
+          ph[q * pnx + p] = h;
+        }
+        H.patches.push({ i0, i1, j0, j1, x0: minX + i0 * GRID, y0: minY + j0 * GRID, x1: minX + i1 * GRID, y1: minY + j1 * GRID, nx: pnx, ny: pny, step: st, h: ph });
+      }
     }
 
     const bil = (arr, x, y) => {
@@ -540,41 +798,37 @@
       const k = j * g.nx + i;
       return U.lerp(U.lerp(arr[k], arr[k + 1], tx), U.lerp(arr[k + g.nx], arr[k + g.nx + 1], tx), ty);
     };
+    const patchAt = (x, y) => {
+      if (H.patches) for (const P of H.patches) if (x >= P.x0 && x <= P.x1 && y >= P.y0 && y <= P.y1) return P;
+      return null;
+    };
+    H.patchAt = patchAt;
+    const pbil = (P, x, y) => {
+      let fx = (x - P.x0) / P.step, fy = (y - P.y0) / P.step;
+      fx = U.clamp(fx, 0, P.nx - 1.001); fy = U.clamp(fy, 0, P.ny - 1.001);
+      const i = Math.floor(fx), j = Math.floor(fy), tx = fx - i, ty = fy - j, k = j * P.nx + i, a = P.h;
+      return U.lerp(U.lerp(a[k], a[k + 1], tx), U.lerp(a[k + P.nx], a[k + P.nx + 1], tx), ty);
+    };
 
-    H.heightAt = (x, y) => bil(H.hGrid, x, y);
+    H.heightAt = (x, y) => { const P = patchAt(x, y); return P ? pbil(P, x, y) : bil(H.hGrid, x, y); };
     H.normalAt = (x, y) => {
-      const e = 0.75;
+      const e = patchAt(x, y) ? 0.5 : 0.75;
       const hx = (H.heightAt(x + e, y) - H.heightAt(x - e, y)) / (2 * e);
       const hy = (H.heightAt(x, y + e) - H.heightAt(x, y - e)) / (2 * e);
       const l = Math.hypot(hx, hy, 1);
       return { x: -hx / l, y: -hy / l, z: 1 / l };
     };
-    // green edge radius in a given direction (organic green shapes)
-    if (H.green.poly) {        // traced green: radius by direction from a ray-cast table
-      const tb = new Float32Array(180), gp = H.green.poly, gx = H.green.x, gy = H.green.y;
-      for (let i = 0; i < 180; i++) {
-        const a = (i / 180) * Math.PI * 2, ux = Math.cos(a), uy = Math.sin(a); let best = 0;
-        for (let j = 0, k = gp.length - 1; j < gp.length; k = j++) {
-          const p = gp[k], q = gp[j], ex = q.x - p.x, ey = q.y - p.y, den = ux * ey - uy * ex;
-          if (Math.abs(den) < 1e-9) continue;
-          const t = ((p.x - gx) * ey - (p.y - gy) * ex) / den, u = ((p.x - gx) * uy - (p.y - gy) * ux) / den;
-          if (t > 0 && u >= 0 && u <= 1) best = Math.max(best, t);
-        }
-        tb[i] = best || H.green.r;
-      }
-      H.greenRAt = (x, y) => { let a = Math.atan2(y - gy, x - gx); if (a < 0) a += Math.PI * 2; const f = (a / (Math.PI * 2)) * 180, i = Math.floor(f) % 180; return U.lerp(tb[i], tb[(i + 1) % 180], f - Math.floor(f)); };
-    } else H.greenRAt = (x, y) => H.green.r * wobble(H.green.wob, Math.atan2(y - H.green.y, x - H.green.x));
     const edgeN = makeNoise(course.seed * 97 + index * 5);
     H.edgeWave = (x, y) => edgeN(x * 3, y * 3);           // ~-0.6..0.6, wavelength ~5-25 yds
     H.waterAt = (x, y) => {
       const dG = Math.hypot(x - H.green.x, y - H.green.y);
       if (dG <= H.greenRAt(x, y) + 2.5) return null; // greens & fringes are always dry land
-      for (const w of H.water) if (ellipseQ({ x, y }, w) < 1 && (!w.island || dG > w.inner)) return w;
+      for (const w of H.water) if (ellipseQ({ x, y }, w) < 1 && (!w.island || dG - H.greenRAt(x, y) > (w.margin ?? (w.inner - H.green.r)))) return w;
       return null;
     };
     H.surfaceAt = (x, y) => {
       const dG = Math.hypot(x - H.green.x, y - H.green.y);
-      const gR = dG < H.green.r * 1.5 + 3 ? H.greenRAt(x, y) : H.green.r;
+      const gR = dG < H.green.r * 2.6 + 3 ? H.greenRAt(x, y) : H.green.r;
       if (dG <= gR) return "green";
       if (Math.abs(x) < 5 && y > -4 && y < 4) return "tee";
       if (H.waterAt(x, y)) return "water";
@@ -582,6 +836,14 @@
       for (const b of H.bunkers) if (ellipseQ({ x, y }, b) < 1) return "bunker";
       const dfw = H.fGrid ? bil(H.fGrid, x, y) : 1e4;
       const wv = H.edgeWave(x, y);                     // natural, wavy mowing lines
+      if (H.rGrid) {        // designed hole: every boundary comes from the shaped grids (painted from the same data)
+        if (dfw <= H.w / 2) return "fairway";
+        if (dfw <= H.w / 2 + H.cutW) return "firstCut";
+        const rv = bil(H.rGrid, x, y) - H.roughW * 0.22 * wv;
+        if (rv <= 0) return "rough";
+        if (rv <= H.deepW * 0.55 || bil(H.dGrid, x, y) <= H.w / 2 + H.roughW + H.deepW * (1 + 0.15 * wv)) return "deep";
+        return "oob";
+      }
       const fwHalf = H.w / 2 * (1 + (H.fwPoly ? 0.03 : 0.22) * wv);
       if (dfw <= fwHalf) return "fairway";
       const dc = bil(H.dGrid, x, y);
@@ -591,18 +853,27 @@
       return "oob";
     };
     H.ellipseQ = ellipseQ;
+    // signed distances the renderer paints from (identical to the classification above)
+    H.sdFairway = (x, y) => (H.fGrid ? bil(H.fGrid, x, y) - H.w / 2 : 1e4);
+    H.sdRough = (x, y) => (H.rGrid ? bil(H.rGrid, x, y) - H.roughW * 0.22 * H.edgeWave(x, y) : 1e4);
 
     // edge trees (only in deep rough), then tree bases
     const every = course.theme.treeEvery;
     if (every && course.theme.trees !== "none" && !opts.light) {
+      // trees grow in groves with open gaps (views, wind corridors), thicker on the outside of bends
+      // and framing the green — not a picket fence every N yards
+      const grove = makeNoise(course.seed * 211 + index * 19);
       for (const side of [-1, 1]) {
         let s = 25 + rng() * every;
         while (s < total + 25) {
           const c = at(s), n = nrm(s);
-          const off = side * (H.w / 2 + H.roughW + 3 + rng() * (H.deepW - 5));
-          const p = { x: c.x + n.x * off, y: c.y + n.y * off };
-          if (H.surfaceAt(p.x, p.y) === "deep") H.trees.push(makeTree(p.x, p.y));
-          s += every * (0.5 + rng());
+          const g = grove(c.x * 1.6 + side * 40, c.y * 1.6) + (H.arch && H.arch.turn && side === -H.arch.turn && Math.abs(s - H.arch.land) < 70 ? 0.25 : 0) + (s > total - 40 ? 0.15 : 0);
+          if (!H.design || g > -0.12) {
+            const off = side * (H.w / 2 + H.roughW + 3 + rng() * (H.deepW - 5));
+            const p = { x: c.x + n.x * off, y: c.y + n.y * off };
+            if (H.surfaceAt(p.x, p.y) === "deep") H.trees.push(makeTree(p.x, p.y));
+          }
+          s += every * (H.design ? 0.35 + rng() * 0.8 : 0.5 + rng());
         }
       }
     }
@@ -760,6 +1031,11 @@
     H.stakes = [];
     if (!opts.light) {
       for (const w of H.water) {
+        if (w.poly) {     // stakes along the real (offset) shoreline
+          const ol = offsetPoly(w.poly, 0.6); let acc = 0;
+          for (let i = 0; i < ol.length; i++) { const a = ol[i], b = ol[(i + 1) % ol.length]; acc += Math.hypot(b.x - a.x, b.y - a.y); if (acc >= 7) { acc = 0; if (Math.hypot(a.x - H.green.x, a.y - H.green.y) > H.green.r + 3) H.stakes.push({ x: a.x, y: a.y, color: w.color }); } }
+          continue;
+        }
         const per = Math.PI * (w.rx + w.ry) * 1.12, n = Math.max(6, Math.floor(per / 7));
         for (let k = 0; k < n; k++) {
           const a = (k / n) * Math.PI * 2, u = Math.cos(a) * w.rx * 1.12, v = Math.sin(a) * w.ry * 1.12;
@@ -801,8 +1077,11 @@
       return { dMin, haz };
     };
     for (let k = 0; k < (tuck == null ? 40 : 60); k++) {
-      const a = rng() * Math.PI * 2, rr = Math.sqrt(rng()) * H.green.r * (tuck == null ? 0.62 : 0.88);
+      // sample inside the real outline (lobes, fingers and all), never closer than ~3 yds to the edge
+      const a = rng() * Math.PI * 2, Re = H.greenRAt(H.green.x + Math.cos(a), H.green.y + Math.sin(a));
+      const rr = Math.sqrt(rng()) * Math.max(0.5, Re - 3) * (tuck == null ? 0.78 : 1);
       const x = H.green.x + Math.cos(a) * rr, y = H.green.y + Math.sin(a) * rr;
+      if (H.surfaceAt && H.surfaceAt(x, y) !== "green") continue;
       const n = H.normalAt(x, y), pct = (Math.hypot(n.x, n.y) / n.z) * 100;
       if (pct < 2.3) ok.push({ x, y });
       if (pct < bestPct) { bestPct = pct; best = { x, y }; }
@@ -823,7 +1102,10 @@
   /** Front/back of green distances along the line from a point. */
   function greenDistances(H, from) {
     const d = Math.hypot(H.green.x - from.x, H.green.y - from.y);
-    return { front: Math.max(0, d - H.green.r), center: d, back: d + H.green.r };
+    if (!H.greenRAt || d < 0.5) return { front: Math.max(0, d - H.green.r), center: d, back: d + H.green.r };
+    const ux = (from.x - H.green.x) / d, uy = (from.y - H.green.y) / d;
+    const rf = H.greenRAt(H.green.x + ux, H.green.y + uy), rb = H.greenRAt(H.green.x - ux, H.green.y - uy);
+    return { front: Math.max(0, d - rf), center: d, back: d + rb };
   }
 
   // ---- tee boxes ----------------------------------------------------------------
@@ -855,5 +1137,5 @@
     for (const w of H.water) { const m = w.poly ? { ...w, rx: w.rx0 + 0.6 } : { ...w, rx: w.rx * 1.12, ry: w.ry * 1.12 }; if (ellipseQ({ x, y }, w.poly ? { ...w, S: w.S, poly: offsetPoly(w.poly, 0.6), holes: w.holes } : m) < 1) return w; }
     return null;
   }
-  Golf.Course = { inPenaltyArea, ellipseQ, polySD, offsetPoly, buildHole, setPin, greenDistances, GRID, FT, TEES, teePlan, baseHoles, outline, wobble };
+  Golf.Course = { inPenaltyArea, ellipseQ, polySD, sdOf, polyShape, smoothPoly, offsetPoly, buildHole, setPin, greenDistances, GRID, FT, TEES, teePlan, baseHoles, outline, wobble };
 })();

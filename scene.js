@@ -195,8 +195,25 @@
         for (const e of [pts[0], pts[pts.length - 1]]) { ctx2.beginPath(); ctx2.arc(e.x, e.y, half, 0, 7); ctx2.fill(); }
       };
       const strokeOn = (ctx2, pts, w, col) => { ctx2.strokeStyle = col; ctx2.lineWidth = w; ctx2.beginPath(); ctx2.moveTo(pts[0].x, pts[0].y); for (const p of pts) ctx2.lineTo(p.x, p.y); ctx2.stroke(); };
+      // designed holes: rough / first cut / fairway are painted straight from the course's signed-distance
+      // grids (exactly what the physics classifies), anti-aliased, at up to 3 px per yard then smoothed up
+      const raster = (fn, col) => {
+        const rp = Math.min(ppy, 3), W2 = Math.ceil(tw * rp), H2 = Math.ceil(thh * rp);
+        const oc = document.createElement("canvas"); oc.width = W2; oc.height = H2;
+        const ox = oc.getContext("2d"), im = ox.createImageData(W2, H2), dd = im.data, cc = new T.Color(col);
+        const R = Math.round(cc.r * 255), G = Math.round(cc.g * 255), B = Math.round(cc.b * 255);
+        for (let j = 0; j < H2; j++) { const y = g.minY + (j + 0.5) / rp; for (let i = 0; i < W2; i++) {
+          const sd = fn(g.minX + (i + 0.5) / rp, y); if (sd > 1) continue;
+          const a = Math.max(0, Math.min(1, 0.5 - sd * rp)); if (!a) continue;
+          const o = (j * W2 + i) * 4; dd[o] = R; dd[o + 1] = G; dd[o + 2] = B; dd[o + 3] = a * 255;
+        } }
+        ox.putImageData(im, 0, 0);
+        return oc;
+      };
+      const rasterOn = (ctx2, fn, col) => { const oc = raster(fn, col); ctx2.save(); ctx2.imageSmoothingEnabled = true; ctx2.drawImage(oc, g.minX, g.minY, tw, thh); ctx2.restore(); };
       // rough: wide diagonal bands
-      striped((mx, col) => band(mx, H.pts, H.w / 2 + H.roughW, 0.25 * H.roughW / (H.w / 2 + H.roughW), col), th.rough, shade(th.rough, 1.16), 7, holeAng + 0.75, 0.55);
+      if (H.rGrid) striped((mx, col) => rasterOn(mx, (x, y) => Math.min(H.sdRough(x, y), H.sdFairway(x, y) - H.cutW), col), th.rough, shade(th.rough, 1.16), 7, holeAng + 0.75, 0.55);
+      else striped((mx, col) => band(mx, H.pts, H.w / 2 + H.roughW, 0.25 * H.roughW / (H.w / 2 + H.roughW), col), th.rough, shade(th.rough, 1.16), 7, holeAng + 0.75, 0.55);
       // natural mottling in the deep rough / scrub only
       const mr = U.mulberry32(H.index * 13 + 5);
       for (let k = 0; k < 700; k++) {
@@ -205,12 +222,15 @@
         c.fillStyle = mr() < 0.5 ? "rgba(0,0,0,0.07)" : "rgba(255,255,210,0.05)";
         c.beginPath(); c.ellipse(c0.x + n0.x * off, c0.y + n0.y * off, 3 + mr() * 9, 2 + mr() * 6, mr() * 3, 0, 7); c.fill();
       }
-      if (H.fwPoly && H.fwPoly.length) {     // traced fairways: first cut ring, then the striped fairway
+      if (H.rGrid && H.fwPieces) {     // designed fairways: first cut collar, then mowing that follows the hole
+        rasterOn(c, (x, y) => H.sdFairway(x, y) - H.cutW, shade(th.rough, 1.22));
+        striped((mx, col) => rasterOn(mx, (x, y) => H.sdFairway(x, y), col), th.fairway, shade(th.fairway, 1.18), 6, holeAng - 0.75, 0.7, true);
+      } else if (H.fwPoly && H.fwPoly.length) {     // traced fairways: first cut ring, then the striped fairway
         const fillPolys = (ctx2, grow, col) => { ctx2.fillStyle = col; for (const fp of H.fwPoly) { const pl = grow ? Golf.Course.offsetPoly(fp, grow) : fp; ctx2.beginPath(); pl.forEach((p, i) => (i ? ctx2.lineTo(p.x, p.y) : ctx2.moveTo(p.x, p.y))); ctx2.closePath(); ctx2.fill(); } };
         fillPolys(c, H.cutW, shade(th.rough, 1.22));
         striped((mx, col) => fillPolys(mx, 0, col), th.fairway, shade(th.fairway, 1.18), 6, holeAng - 0.75, 0.7, true);
       }
-      if (H.fwPts) {
+      if (H.fwPts && !H.rGrid) {
         band(c, H.fwPts, H.w / 2 + H.cutW, 0.22 * (H.w / 2) / (H.w / 2 + H.cutW), shade(th.rough, 1.22));   // crisp first cut
         striped((mx, col) => band(mx, H.fwPts, H.w / 2, 0.22, col), th.fairway, shade(th.fairway, 1.18), 6, holeAng - 0.75, 0.7, true);
       }
@@ -232,8 +252,10 @@
         c.fillStyle = th.rough; polyPath(c, lp); c.fill();
       }
       for (const w of H.water) if (w.island) {
-        c.fillStyle = "#3c4e3a"; c.beginPath(); c.arc(H.green.x, H.green.y, w.inner + 0.6, 0, 7); c.fill();
-        c.fillStyle = th.rough; c.beginPath(); c.arc(H.green.x, H.green.y, w.inner, 0, 7); c.fill();
+        const m = w.margin ?? (w.inner - H.green.r);
+        const ring = (grow) => { const pts = []; for (let i = 0; i < 120; i++) { const a = (i / 120) * Math.PI * 2, rr = H.greenRAt(H.green.x + Math.cos(a), H.green.y + Math.sin(a)) + grow; pts.push({ x: H.green.x + Math.cos(a) * rr, y: H.green.y + Math.sin(a) * rr }); } return pts; };
+        c.fillStyle = "#3c4e3a"; polyPath(c, ring(m + 0.6)); c.fill();
+        c.fillStyle = th.rough; polyPath(c, ring(m)); c.fill();
       }
       for (const b of H.bunkers) { ell(b, 0.9, shade(th.rough, 0.92)); ell(b, 0.25, th.bunkerEdge); ell(b, 0, th.bunker); }
       {   // raked sand: grain speckle and soft rake lines inside each bunker
@@ -255,8 +277,8 @@
       // green mowing pattern
       c.save(); polyPath(c, greenPoly(0)); c.clip();
       c.translate(gr.x, gr.y); c.rotate(holeAng + 0.6);
-      c.fillStyle = "rgba(255,255,255,0.075)"; for (let k = -gr.r; k < gr.r; k += 3.2) c.fillRect(k, -gr.r, 1.6, gr.r * 2);
-      c.rotate(Math.PI / 2); c.fillStyle = "rgba(0,0,0,0.045)"; for (let k = -gr.r; k < gr.r; k += 3.2) c.fillRect(k, -gr.r, 1.6, gr.r * 2);
+      { const R2 = gr.r * 2.4; c.fillStyle = "rgba(255,255,255,0.075)"; for (let k = -R2; k < R2; k += 3.2) c.fillRect(k, -R2, 1.6, R2 * 2);
+        c.rotate(Math.PI / 2); c.fillStyle = "rgba(0,0,0,0.045)"; for (let k = -R2; k < R2; k += 3.2) c.fillRect(k, -R2, 1.6, R2 * 2); }
       c.restore();
       c.strokeStyle = "rgba(255,255,255,0.08)"; c.lineWidth = 0.6;
       for (let rr = 1.2; rr < 2.5; rr += 1.2) { polyPath(c, greenPoly(rr)); c.stroke(); }
@@ -313,27 +335,49 @@
       const map = new T.CanvasTexture(tex.canvas);
       map.anisotropy = this.maxAniso;
       const nx = g.nx, ny = g.ny;
-      const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2);
+      // normals straight from the height function (same at both sides of a patch seam)
+      const nrmAt = (x, y, out, o) => { const e = 0.5, hx = (H.heightAt(x + e, y) - H.heightAt(x - e, y)) / (2 * e), hy = (H.heightAt(x, y + e) - H.heightAt(x, y - e)) / (2 * e), l = Math.hypot(hx, hy, 1); out[o] = -hx / l; out[o + 1] = 1 / l; out[o + 2] = -hy / l; };
+      const pos = new Float32Array(nx * ny * 3), uv = new Float32Array(nx * ny * 2), nrm = new Float32Array(nx * ny * 3);
       for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
         const k = j * nx + i, x = g.minX + i * g.step, y = g.minY + j * g.step;
         pos[k * 3] = x; pos[k * 3 + 1] = H.hGrid[k]; pos[k * 3 + 2] = y;
         uv[k * 2] = (x - g.minX) / (g.maxX - g.minX); uv[k * 2 + 1] = 1 - (y - g.minY) / (g.maxY - g.minY);
+        nrmAt(x, y, nrm, k * 3);
       }
-      const idx = new Uint32Array((nx - 1) * (ny - 1) * 6);
-      let q = 0;
+      const P = H.patches || [];
+      const inPatch = (i, j) => { for (const p of P) if (i >= p.i0 && i < p.i1 && j >= p.j0 && j < p.j1) return true; return false; };
+      const idxA = [];
       for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+        if (P.length && inPatch(i, j)) continue;          // the fine patch mesh covers this cell
         const a = j * nx + i, b = a + 1, c2 = a + nx, d2 = c2 + 1;
-        idx[q++] = a; idx[q++] = c2; idx[q++] = b; idx[q++] = b; idx[q++] = c2; idx[q++] = d2;
+        idxA.push(a, c2, b, b, c2, d2);
       }
       const geo = new T.BufferGeometry();
       geo.setAttribute("position", new T.BufferAttribute(pos, 3));
       geo.setAttribute("uv", new T.BufferAttribute(uv, 2));
-      geo.setIndex(new T.BufferAttribute(idx, 1));
-      geo.computeVertexNormals();
+      geo.setAttribute("normal", new T.BufferAttribute(nrm, 3));
+      geo.setIndex(new T.BufferAttribute(new Uint32Array(idxA), 1));
+      // 0.5-yard patches round greens and bunkers: green contours, false fronts, bunker faces and lips in the mesh
+      this.patchMeshes = [];
+      const patchGeo = (p) => {
+        const n = p.nx * p.ny, ps = new Float32Array(n * 3), us = new Float32Array(n * 2), ns = new Float32Array(n * 3), id = [];
+        for (let q = 0; q < p.ny; q++) for (let r = 0; r < p.nx; r++) {
+          const k = q * p.nx + r, x = p.x0 + r * p.step, y = p.y0 + q * p.step;
+          ps[k * 3] = x; ps[k * 3 + 1] = p.h[k]; ps[k * 3 + 2] = y;
+          us[k * 2] = (x - g.minX) / (g.maxX - g.minX); us[k * 2 + 1] = 1 - (y - g.minY) / (g.maxY - g.minY);
+          nrmAt(x, y, ns, k * 3);
+        }
+        for (let q = 0; q < p.ny - 1; q++) for (let r = 0; r < p.nx - 1; r++) { const a = q * p.nx + r, b = a + 1, c2 = a + p.nx, d2 = c2 + 1; id.push(a, c2, b, b, c2, d2); }
+        const gq = new T.BufferGeometry();
+        gq.setAttribute("position", new T.BufferAttribute(ps, 3)); gq.setAttribute("uv", new T.BufferAttribute(us, 2)); gq.setAttribute("normal", new T.BufferAttribute(ns, 3));
+        gq.setIndex(new T.BufferAttribute(new Uint32Array(id), 1));
+        return gq;
+      };
       const terrain = new T.Mesh(geo, this.turfMat(new T.MeshLambertMaterial({ map })));
       terrain.receiveShadow = true;
       grp.add(terrain);
       this.terrain = terrain;
+      for (const p of P) { const pm = new T.Mesh(patchGeo(p), terrain.material); pm.receiveShadow = true; grp.add(pm); this.patchMeshes.push(pm); }
       this.buildBunkers(H, grp, th);
 
       // skirt / outer ground
@@ -400,6 +444,16 @@
           ol.forEach((p, i) => (i ? sh.lineTo(p.x, -p.y) : sh.moveTo(p.x, -p.y)));
           const gq = new T.ShapeGeometry(sh, 1); gq.rotateX(-Math.PI / 2);
           const m = new T.Mesh(gq, waterMat); m.position.set(0, w.level, 0); m.receiveShadow = true; grp.add(m);
+          continue;
+        }
+        if (w.island && H.green.table) {   // island: the bank follows the green's own outline
+          const m = w.margin ?? (w.inner - H.green.r), sh = new T.Shape();
+          for (let i = 0; i <= 96; i++) { const a = (i / 96) * Math.PI * 2, f = Golf.Course.wobble(w.wob, a), vv = Math.sin(a) * f, u = (Math.cos(a) * f + (w.bend || 0) * vv * vv) * w.rx * 1.08, v = vv * w.ry * 1.08; const x = w.x + w.n.x * u + w.t.x * v, y = w.y + w.n.y * u + w.t.y * v; i ? sh.lineTo(x, -y) : sh.moveTo(x, -y); }
+          const hole = new T.Path();
+          for (let i = 0; i <= 120; i++) { const a = -(i / 120) * Math.PI * 2, rr = H.greenRAt(H.green.x + Math.cos(a), H.green.y + Math.sin(a)) + m - 0.6, x = H.green.x + Math.cos(a) * rr, y = H.green.y + Math.sin(a) * rr; i ? hole.lineTo(x, -y) : hole.moveTo(x, -y); }
+          sh.holes.push(hole);
+          const gq = new T.ShapeGeometry(sh, 1); gq.rotateX(-Math.PI / 2);
+          const m2 = new T.Mesh(gq, waterMat); m2.position.set(0, w.level, 0); m2.receiveShadow = true; grp.add(m2);
           continue;
         }
         const shape = new T.Shape();
@@ -933,13 +987,13 @@
      */
     buildBunkers(H, grp, th) {
       if (!H.bunkers || !H.bunkers.length) return;
-      const OL = Golf.Course.outline, RINGS = 7, SEG = 72, tex = this.sandTexture();
+      const OL = Golf.Course.outline, RINGS = 12, SEG = 96, tex = this.sandTexture();
       const sandMat = new T.MeshLambertMaterial({ color: new T.Color(th.bunker).lerp(new T.Color("#ffffff"), 0.3).multiplyScalar(1.08), map: tex, vertexColors: true });
       const lipMat = new T.MeshLambertMaterial({ color: new T.Color(th.rough).multiplyScalar(0.92), vertexColors: true });
       const sandCol = new T.Color(th.bunker), edgeCol = new T.Color(th.bunkerEdge || th.bunker);
       for (const bk of H.bunkers) {
         let edge = OL({ ...bk, rx: bk.rx + 0.08, ry: bk.ry + 0.08 }, SEG); if (edge.length !== SEG) { const e2 = []; for (let i = 0; i < SEG; i++) e2.push(edge[Math.floor(i * edge.length / SEG)]); edge = e2; }
-        let cx = edge.reduce((a, p) => a + p.x, 0) / SEG, cy = edge.reduce((a, p) => a + p.y, 0) / SEG;
+        let cx = bk.sx ?? edge.reduce((a, p) => a + p.x, 0) / SEG, cy = bk.sy ?? edge.reduce((a, p) => a + p.y, 0) / SEG;
         // keep the sand inside what the game treats as bunker: where a bunker runs into a green / fringe / fairway,
         // pull the edge back so the outline never sits on top of the putting surface
         if (H.surfaceAt(cx, cy) !== "bunker") { const c0 = OL({ ...bk, rx: bk.rx * 0.2, ry: bk.ry * 0.2 }, 12).find((p) => H.surfaceAt(p.x, p.y) === "bunker"); if (c0) { cx = c0.x; cy = c0.y; } }
@@ -1213,9 +1267,16 @@
           put(board, m.x, m.y, z + 2.2 + h / 2, m.rot + (A[2] ?? 0));
           for (const k of [-w / 2 + 0.6, w / 2 - 0.6]) put(new T.Mesh(new T.BoxGeometry(0.3, 2.4, 0.3), M(0x1f5a33)), m.x + Math.cos(m.rot) * k, m.y + Math.sin(m.rot) * k, z + 1.2, m.rot);
         } else if (m.type === "bulkhead") {    // railroad-tie wall round an island green
-          const g = H.green, r = (A[0] ?? (g.r + 3.5));
-          const ring = new T.Mesh(new T.CylinderGeometry(r, r, 1.0, 64, 1, true), new T.MeshLambertMaterial({ color: 0x4a3626, side: T.DoubleSide }));
-          ring.position.set(g.x, hAt(g.x, g.y) - 0.8, g.y); ring.castShadow = true; grp.add(ring);
+          const g = H.green, mat = new T.MeshLambertMaterial({ color: 0x4a3626, side: T.DoubleSide });
+          const wl = (H.water.find((w) => w.island || w.islandLevel) || { level: hAt(g.x, g.y) - 1.2 }).level;
+          // the wall follows the island's real shoreline (or a ring if there is none)
+          let ol = H.islandPoly;
+          if (!ol) { ol = []; const r = (A[0] ?? (g.r + 3.5)); for (let i = 0; i < 64; i++) { const a = (i / 64) * Math.PI * 2; ol.push({ x: g.x + Math.cos(a) * r, y: g.y + Math.sin(a) * r }); } }
+          const ps = [], id = [];
+          ol.forEach((p) => { ps.push(p.x, wl - 0.4, p.y, p.x, Math.max(wl + 0.25, hAt(p.x, p.y) - 0.05), p.y); });
+          for (let i = 0; i < ol.length; i++) { const j = (i + 1) % ol.length, a = i * 2, b = j * 2; id.push(a, b, a + 1, b, b + 1, a + 1); }
+          const gq = new T.BufferGeometry(); gq.setAttribute("position", new T.Float32BufferAttribute(ps, 3)); gq.setIndex(id); gq.computeVertexNormals();
+          const wall = new T.Mesh(gq, mat); wall.castShadow = true; grp.add(wall);
         }
       }
       // sea cliffs: rocks along the cliff edge
@@ -1679,7 +1740,7 @@
       const el = this.renderer.domElement;
       const ndc = new T.Vector2((px / el.clientWidth) * 2 - 1, -(py / el.clientHeight) * 2 + 1);
       const rc = new T.Raycaster(); rc.setFromCamera(ndc, this.camera);
-      const hit = rc.intersectObject(this.terrain, false)[0];
+      const hit = rc.intersectObjects([this.terrain, ...(this.patchMeshes || [])], false)[0];
       if (!hit) return null;
       return { x: hit.point.x, y: hit.point.z, z: hit.point.y };
     },

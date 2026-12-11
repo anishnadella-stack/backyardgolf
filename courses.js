@@ -211,7 +211,15 @@ const COURSES = [
       { trace: SG_TRACE("16"), marks: [["mound", -30, 40, 10, 45, 3], ["mound", 250, -38, 10, 40, 2.5]], par: 5, yds: 537, dog: -30, end: -8, fw: [190, -20, 32], elev: { tee: 5, mid: 3, green: 2, greenLift: 2 }, green: { r: 13, slope: [0.25, 0.1] },
         haz: [W(-40, 31, 14, 60), T(300, 18, 3, 1), B(260, -24, 8, 14), B(-3, -16, 4, 7)] },
       // 17 — the island green
-      { trace: SG_TRACE("17"), marks: [["bulkhead", 0, 0], ["mound", "g+48", 0, 34, 9, 4], ["mound", -10, -46, 9, 26, 3.5], ["mound", -10, 44, 9, 26, 3.5]], par: 3, yds: 141, dog: 0, end: 0, fw: null, elev: { tee: 8, mid: 2, green: 3, greenLift: 2 }, green: { r: 12, slope: [-0.15, 0.15], shape: 0.4 },
+      { trace: SG_TRACE("17"), marks: [["bulkhead", 0, 0], ["mound", "g+48", 0, 34, 9, 4], ["mound", -10, -46, 9, 26, 3.5], ["mound", -10, 44, 9, 26, 3.5]], par: 3, yds: 141, dog: 0, end: 0, fw: null, elev: { tee: 8, mid: 2, green: 3, greenLift: 2 }, 
+        // hand-designed island complex (approximation from public photos & yardage-book drawings): wider than deep,
+        // a bulge back-left by the walkway, pinched front-right where the "volcano" pot bunker sits; tilted back-to-front
+        // and right-to-left with a soft spine, the edges shedding towards the collar and the water
+        design: { arch: "carry", complex: "flush", island: { margin: 4.2 },
+          greenLobes: [{ x: 0.05, y: 0.02, a: 0.98, b: 0.78, rot: 0.12 }, { x: -0.58, y: 0.42, a: 0.55, b: 0.5, rot: 0.4 }, { x: -0.45, y: -0.5, a: 0.5, b: 0.42 }, { x: 0.55, y: 0.42, a: 0.42, b: 0.36 }],
+          greenFeatures: [{ k: "tilt", gu: 0.007, gv: 0.013 }, { k: "ridge", cu: 1, cv: 1, au: 0.75, av: 0.66, len: 14, w: 4.2, h: 0.17 },
+            { k: "blob", cu: 6, cv: -5, r: 4, h: -0.12 }, { k: "blob", cu: -7, cv: 6, r: 4.5, h: 0.1 }, { k: "edge", du: 0, dv: 0, spread: -2, h: -0.16, w: 2.8 }] },
+        green: { r: 12, slope: [-0.15, 0.15], shape: 0.4 },
         haz: [["island", 1.5, 0, 34, 30], W(70, 0, 38, 30), B(-2, 13, 2.5, 3.5), S(20, -30, 12, 10)] },
       // 18 — water all down the left to the clubhouse
       { trace: SG_TRACE("18"), marks: [["clubhouse", "g+70", 22, 64, 20, 11, "med"], ["mound", -60, 40, 10, 60, 3.5], ["mound", 200, 40, 10, 50, 2.5]], par: 4, yds: 462, dog: -42, end: -26, fw: [195, -22, 32], elev: { tee: 6, mid: 2, green: 4, greenLift: 3 }, green: { r: 13, slope: [0.15, -0.2] },

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backyard Golf — Course Inspector & Editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0f1512; --panel:#17211c; --line:#2a3a31; --ink:#e8f0ea; --dim:#9db3a5; --acc:#7ed36b; --warn:#f2c14e; --err:#ef6b5b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.4 Inter, system-ui, sans-serif; display:grid; grid-template-columns:280px 1fr 330px; height:100vh; overflow:hidden; }
+  aside, section { overflow:auto; }
+  aside { background:var(--panel); border-right:1px solid var(--line); padding:12px; }
+  aside.r { border-right:0; border-left:1px solid var(--line); }
+  h1 { font-size:15px; margin:0 0 10px; letter-spacing:.04em; } h1 b { color:var(--acc); }
+  h2 { font-size:11px; text-transform:uppercase; letter-spacing:.12em; color:var(--dim); margin:16px 0 6px; }
+  label { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:4px 0; color:var(--dim); }
+  select, input[type=number] { background:#0c120f; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:4px 6px; width:150px; }
+  input[type=range] { width:150px; }
+  button { background:#22322a; color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:5px 9px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--acc); } button.on { background:var(--acc); color:#0b140e; border-color:var(--acc); }
+  .tools { display:flex; flex-wrap:wrap; gap:5px; }
+  #stage { position:relative; display:flex; flex-direction:column; }
+  #bar { display:flex; gap:6px; align-items:center; padding:8px 10px; border-bottom:1px solid var(--line); background:var(--panel); }
+  #bar .sp { flex:1; } #info { color:var(--dim); }
+  #wrap { position:relative; flex:1; overflow:hidden; }
+  canvas#plan { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; }
+  #prof { width:100%; height:120px; display:block; border-top:1px solid var(--line); background:#0c120f; }
+  .flag { padding:5px 7px; border-radius:6px; margin:4px 0; background:#0c120f; border-left:3px solid var(--dim); }
+  .flag.warn { border-color:var(--warn); } .flag.error { border-color:var(--err); } .flag.ok { border-color:var(--acc); }
+  table { width:100%; border-collapse:collapse; } td { padding:2px 0; } td:last-child { text-align:right; color:var(--acc); }
+  textarea { width:100%; height:150px; background:#0c120f; color:#cfe; border:1px solid var(--line); border-radius:6px; font:11px/1.35 ui-monospace, monospace; }
+  .hint { color:var(--dim); font-size:12px; }
+  #legend span { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 3px 0 8px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>BACKYARD GOLF <b>COURSE EDITOR</b></h1>
+  <label>Course <select id="course"></select></label>
+  <label>Hole <select id="hole"></select></label>
+  <label>Tees <select id="tees"><option>tips</option><option>standard</option><option>reds</option></select></label>
+  <h2>Architecture</h2>
+  <label>Archetype <select id="arch"></select></label>
+  <label>Green shape <select id="shape"></select></label>
+  <label>Green contours <select id="contour"></select></label>
+  <label>Green complex <select id="complex"></select></label>
+  <label>Landing landform <select id="land"></select></label>
+  <label>Mirror <select id="mirror"><option value="1">normal</option><option value="-1">mirrored</option></select></label>
+  <label>Green angle <input type="range" id="rot" min="-0.9" max="0.9" step="0.05"></label>
+  <label>Contour strength <input type="range" id="camp" min="0.4" max="1.8" step="0.05"></label>
+  <label>Seed <input type="number" id="seed"></label>
+  <h2>Tools (click the plan)</h2>
+  <div class="tools" id="tools">
+    <button data-t="pan" class="on">Inspect</button><button data-t="pin">Pin</button>
+    <button data-t="raise">Raise green</button><button data-t="lower">Lower green</button>
+    <button data-t="bunker">+ Bunker</button><button data-t="water">+ Water</button><button data-t="tree">+ Tree</button>
+    <button data-t="erase">Delete hazard</button>
+    <button data-t="lobe">Drag green lobes</button><button data-t="knot">Drag fairway edges</button>
+  </div>
+  <label>Brush (yd) <input type="range" id="brush" min="1.5" max="7" step="0.5" value="3"></label>
+  <label>Bunker / water size <input type="range" id="hsize" min="2" max="30" step="1" value="6"></label>
+  <p class="hint">Raise/Lower sculpt the green in 0.1 ft steps of real mesh height. "Drag" tools copy the current generated lobes / fairway into editable data first.</p>
+  <h2>Hole data</h2>
+  <div class="tools"><button id="reset">Reset hole to automatic</button><button id="play">Open in game</button></div>
+</aside>
+<section id="stage">
+  <div id="bar">
+    <button id="vHole" class="on">Whole hole</button><button id="vGreen">Green complex</button>
+    <label style="margin:0 0 0 8px">Exaggerate <input type="range" id="exag" min="1" max="8" step="0.5" value="3" style="width:90px"></label>
+    <span class="sp"></span><span id="info"></span>
+  </div>
+  <div id="wrap"><canvas id="plan"></canvas></div>
+  <canvas id="prof"></canvas>
+  <div id="legend" class="hint" style="padding:4px 10px">1-ft contour lines · hillshade exaggerated · <span style="background:#7cc35a"></span>green <span style="background:#5aab3c"></span>fairway <span style="background:#418331"></span>rough <span style="background:#ecdcb0"></span>sand <span style="background:#2a6a95"></span>water · red dot = pin</div>
+</section>
+<aside class="r">
+  <h2>Validation — this hole</h2><div id="vhole"></div>
+  <h2>Metrics</h2><table id="metrics"></table>
+  <h2>Validation — whole course</h2><div class="tools"><button id="vcourse">Run course check</button></div><div id="vcourseOut"></div>
+  <h2>Export</h2>
+  <p class="hint">Edits are kept in this browser. Export writes <code>course-designs.js</code> — drop it next to index.html and every mode (Quick Play, Career, Online) uses it.</p>
+  <div class="tools"><button id="copy">Copy</button><button id="dl">Download course-designs.js</button></div>
+  <textarea id="out" spellcheck="false"></textarea>
+</aside>
+
+<script>window.__noBoot = true;</script>
+<script src="three.min.js"></script>
+<script src="config.js"></script>
+<script src="environment.js"></script>
+<script src="physics.js"></script>
+<script src="clubs.js"></script>
+<script src="sawgrass-trace.js"></script>
+<script src="courses.js"></script>
+<script src="courses-tour.js"></script>
+<script src="course-designs.js"></script>
+<script src="architect.js"></script>
+<script src="course.js"></script>
+<script src="course-validate.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id), C = Golf.Course, AR = Golf.Architect, V = Golf.CourseValidate;
+  const KEY = "bg_course_designs";
+  // merge saved editor work into the global overrides
+  try { const saved = JSON.parse(localStorage.getItem(KEY) || "{}"); for (const cid in saved) COURSE_DESIGNS[cid] = { ...(COURSE_DESIGNS[cid] || {}), ...saved[cid] }; } catch (e) {}
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(COURSE_DESIGNS)); } catch (e) {} };
+  const st = { ci: 0, hi: 0, tool: "pan", view: "hole", H: null, img: null, xf: null, drag: null };
+  const course = () => COURSES[st.ci];
+  const over = () => { const id = course().id; COURSE_DESIGNS[id] = COURSE_DESIGNS[id] || {}; return (COURSE_DESIGNS[id][st.hi] = COURSE_DESIGNS[id][st.hi] || {}); };
+  const opt = (sel, list, val) => { sel.innerHTML = list.map((v) => `<option ${v === val ? "selected" : ""}>${v}</option>`).join(""); };
+
+  COURSES.forEach((c, i) => $("course").insertAdjacentHTML("beforeend", `<option value="${i}">${c.name}</option>`));
+  const holeOpts = () => { $("hole").innerHTML = course().holes.map((h, i) => `<option value="${i}">${i + 1} · par ${h.par}</option>`).join(""); };
+  holeOpts();
+
+  function rebuild(keepView) {
+    const c = course(), def = c.holes[st.hi];
+    // the planner caches per course object: a fresh shallow copy picks up edited overrides
+    const cc = { ...c };
+    const tp = C.teePlan(cc, $("tees").value);
+    const H = C.buildHole(cc, def, st.hi, { scale: tp.scale });
+    C.setPin(H, Golf.util.mulberry32(5));
+    const o = (COURSE_DESIGNS[c.id] || {})[st.hi];
+    if (o && o.pin) H.pin = { x: o.pin[0], y: o.pin[1], z: H.heightAt(o.pin[0], o.pin[1]) };
+    st.H = H;
+    const d = H.design || {}, S = d.style || AR.styleFor(c);
+    const p3 = def.par === 3, p5 = def.par >= 5;
+    opt($("arch"), Object.keys(p3 ? S.p3 : p5 ? S.p5 : S.p4).concat(["cape", "narrowLanding", "offsetLanding", "hourglass", "diagonal", "funnel", "split", "broad", "target", "threeShot", "reachable", "doubleDogleg", "split5", "carry", "plateau", "redan", "punchbowl", "biarritz"]).filter((v, i, a) => a.indexOf(v) === i), d.arch);
+    opt($("shape"), Object.keys(AR.GREEN_SHAPES), d.shape);
+    opt($("contour"), ["tiered", "falseFront", "spine", "saddle", "backstop", "bowl", "shelf3", "crowned", "redan", "biarritz", "subtle"], d.contour);
+    opt($("complex"), ["plinth", "runoff", "bowl", "flush"], d.complex);
+    opt($("land"), ["ridge", "plateau", "sidehill", "bowl", "upslope", "downslope"], d.land);
+    $("mirror").value = String(d.mirror || 1); $("rot").value = d.rot || 0; $("camp").value = d.contourAmp || 1; $("seed").value = d.seed || 0;
+    render(keepView); report(); exportText();
+  }
+
+  // ---- plan rendering: surfaces + hillshade + 1 ft contours, straight from the game's height & surface functions
+  const COL = { green: [126, 205, 96], fringe: [112, 186, 82], fairway: [92, 170, 62], firstCut: [80, 146, 56], rough: [64, 124, 47], deep: [74, 92, 52], oob: [46, 62, 40], bunker: [236, 220, 176], water: [42, 106, 149], tee: [112, 186, 82] };
+  function frame() {
+    const H = st.H, cv = $("plan"), W = cv.clientWidth, Hh = cv.clientHeight;
+    let x0, y0, x1, y1;
+    if (st.view === "green") { const R = H.green.r * 2.6 + 16; x0 = H.green.x - R; x1 = H.green.x + R; y0 = H.green.y - R; y1 = H.green.y + R; }
+    else { const g = H.grid; x0 = Infinity; x1 = -Infinity; y0 = Infinity; y1 = -Infinity; const pad = H.w / 2 + H.roughW + 22; for (const p of H.pts) { x0 = Math.min(x0, p.x - pad); x1 = Math.max(x1, p.x + pad); y0 = Math.min(y0, p.y - pad); y1 = Math.max(y1, p.y + pad); } y1 += 10; void g; }
+    const s = Math.min(W / (x1 - x0), Hh / (y1 - y0));
+    return { s, ox: (W - (x1 - x0) * s) / 2 - x0 * s, oy: (Hh - (y1 - y0) * s) / 2 - y0 * s, W, Hh };
+  }
+  function render() {
+    const H = st.H, cv = $("plan"); cv.width = cv.clientWidth; cv.height = cv.clientHeight;
+    const xf = (st.xf = frame()), c = cv.getContext("2d"), step = st.view === "green" ? 1 : 2;   // px per sample
+    const W = Math.ceil(xf.W / step), Hh = Math.ceil(xf.Hh / step), hs = new Float32Array(W * Hh), sf = new Array(W * Hh);
+    for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) { const x = (i * step - xf.ox) / xf.s, y = (j * step - xf.oy) / xf.s, k = j * W + i; hs[k] = H.heightAt(x, y); sf[k] = H.surfaceAt(x, y); }
+    const im = c.createImageData(W, Hh), d = im.data, yd = step / xf.s, ex = +$("exag").value;
+    for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) {
+      const k = j * W + i, col = COL[sf[k]] || COL.oob;
+      const gx = ((hs[k + (i < W - 1 ? 1 : 0)] - hs[k - (i > 0 ? 1 : 0)]) / (2 * yd)) * ex, gy = ((hs[k + (j < Hh - 1 ? W : 0)] - hs[k - (j > 0 ? W : 0)]) / (2 * yd)) * ex;
+      const sh = Math.max(0.25, (gx * 0.55 + gy * 0.55 + 0.62) / Math.sqrt(gx * gx + gy * gy + 1));
+      let f = 0.45 + 0.75 * sh;
+      const c0 = Math.floor(hs[k] * 3);
+      if ((i < W - 1 && Math.floor(hs[k + 1] * 3) !== c0) || (j < Hh - 1 && Math.floor(hs[k + W] * 3) !== c0)) f *= 0.78;
+      d[k * 4] = col[0] * f; d[k * 4 + 1] = col[1] * f; d[k * 4 + 2] = col[2] * f; d[k * 4 + 3] = 255;
+    }
+    const tmp = document.createElement("canvas"); tmp.width = W; tmp.height = Hh; tmp.getContext("2d").putImageData(im, 0, 0);
+    c.imageSmoothingEnabled = true; c.drawImage(tmp, 0, 0, W * step, Hh * step);
+    const P = (p) => [xf.ox + p.x * xf.s, xf.oy + p.y * xf.s];
+    // centreline, landing zones
+    c.strokeStyle = "rgba(255,255,255,.25)"; c.setLineDash([4, 4]); c.beginPath(); H.pts.forEach((p, i) => { const [x, y] = P(p); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]);
+    if (H.arch) for (const s of [H.arch.land, H.arch.lay]) if (s) { const q = H.at(s), [x, y] = P(q); c.strokeStyle = "rgba(255,255,255,.55)"; c.beginPath(); c.arc(x, y, 12 * xf.s, 0, 7); c.stroke(); c.fillStyle = "#fff"; c.font = "11px sans-serif"; c.fillText(`${Math.round(s)} yd`, x + 14 * xf.s, y); }
+    // pin & handles
+    { const [x, y] = P(H.pin); c.fillStyle = "#ff3b3b"; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
+    if (st.tool === "lobe" && H.green.lobesW) for (const L of H.green.lobesW) { const [x, y] = P(L); c.strokeStyle = "#ffd84d"; c.lineWidth = 2; c.beginPath(); c.arc(x, y, L.r * xf.s, 0, 7); c.stroke(); c.fillStyle = "#ffd84d"; c.fillRect(x - 4, y - 4, 8, 8); }
+    if (st.tool === "knot" && H.fwPieces) for (const h of knotHandles()) { const [x, y] = P(h); c.fillStyle = "#4fc3ff"; c.fillRect(x - 4, y - 4, 8, 8); }
+    $("info").textContent = `${course().name} · hole ${st.hi + 1} · par ${H.par} · ${Math.round(H.total)} yds · ${H.design ? `${H.design.arch} / ${H.design.shape} / ${H.design.contour} / ${H.design.complex}` : "no architect"}`;
+    profile();
+  }
+  function profile() {
+    const H = st.H, cv = $("prof"); cv.width = cv.clientWidth; cv.height = cv.clientHeight; const c = cv.getContext("2d");
+    const N = 300, zs = []; for (let k = 0; k <= N; k++) { const s = (k / N) * (H.total + 20), p = H.at(s); zs.push(H.heightAt(p.x, p.y)); }
+    const lo = Math.min(...zs) - 0.5, hi = Math.max(...zs) + 0.5;
+    c.fillStyle = "#0c120f"; c.fillRect(0, 0, cv.width, cv.height);
+    c.beginPath(); zs.forEach((z, k) => { const x = (k / N) * cv.width, y = cv.height - 12 - ((z - lo) / (hi - lo)) * (cv.height - 24); k ? c.lineTo(x, y) : c.moveTo(x, y); });
+    c.strokeStyle = "#7ed36b"; c.lineWidth = 2; c.stroke();
+    c.fillStyle = "#9db3a5"; c.font = "11px sans-serif"; c.fillText(`centreline profile · ${((hi - lo) * 3).toFixed(0)} ft of relief · tee left, green right`, 8, 14);
+  }
+  function report() {
+    const r = V.hole(st.H), m = r.metrics;
+    $("vhole").innerHTML = r.flags.length ? r.flags.map((f) => `<div class="flag ${f.sev}">${f.code} — ${f.msg}</div>`).join("") : `<div class="flag ok">No issues: shaped fairway, designed green & contours, real relief.</div>`;
+    const row = (k, v) => `<tr><td>${k}</td><td>${v}</td></tr>`, f1 = (v, k = 1, u = "") => (v == null ? "—" : (v * k).toFixed(1) + u);
+    $("metrics").innerHTML = row("Bend (max offset / length)", f1(m.bend, 100, "%")) + row("Fairway width min–max", m.fwMin ? `${m.fwMin.toFixed(0)}–${m.fwMax.toFixed(0)} yd` : "—") + row("Fairway width sd", f1(m.fwSd, 1, " yd")) + row("Fairway centre shift", f1(m.fwShift, 1, " yd")) +
+      row("Green oval-fit residual", f1(m.greenOval, 100, "%")) + row("Green relief (de-tilted)", f1(m.greenRelief, 3, " ft")) + row("Green max slope", f1(m.greenMaxPct, 1, "%")) + row("Pinnable area (<2.5%)", f1(m.pinnable, 100, "%")) +
+      row("Corridor relief sd", f1(m.terrainSd, 3, " ft")) + row("Bunkers (plain ellipses)", `${m.bunkers} (${m.roundBunkers})`) + row("Green area", `${Math.round(Math.PI * st.H.green.r ** 2 * 9)} sq ft`);
+  }
+  function exportText() {
+    const clean = {}; for (const cid in COURSE_DESIGNS) { const h = {}; for (const k in COURSE_DESIGNS[cid]) if (Object.keys(COURSE_DESIGNS[cid][k]).length) h[k] = COURSE_DESIGNS[cid][k]; if (Object.keys(h).length) clean[cid] = h; }
+    $("out").value = "// course-designs.js — exported from editor.html\nvar COURSE_DESIGNS = " + JSON.stringify(clean, null, 1) + ";\n";
+  }
+
+  // ---- editing
+  const toWorld = (ev) => { const r = $("plan").getBoundingClientRect(); return { x: (ev.clientX - r.left - st.xf.ox) / st.xf.s, y: (ev.clientY - r.top - st.xf.oy) / st.xf.s }; };
+  const local = (p) => { const g = st.H.green, dx = p.x - g.x, dy = p.y - g.y; return { u: dx * g.ax.x + dy * g.ax.y, v: dx * g.ay.x + dy * g.ay.y }; };
+  const holeCoords = (p) => { // centreline s and offset (for haz entries)
+    const H = st.H; let best = { d: Infinity, s: 0 }; for (let s = 0; s <= H.total; s += 1) { const q = H.at(s), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < best.d) best = { d, s }; }
+    const q = H.at(best.s), n = H.nrm(best.s); return { s: best.s, off: (p.x - q.x) * n.x + (p.y - q.y) * n.y };
+  };
+  function ensureFeatures() { const o = over(); if (!o.greenFeatures) o.greenFeatures = st.H.greenF.map((f) => ({ ...f })); return o.greenFeatures; }
+  function ensureHaz() { const o = over(); if (!o.haz) o.haz = (course().holes[st.hi].haz || []).map((h) => h.slice()); return o.haz; }
+  function knotHandles() {
+    const H = st.H, out = [];
+    H.fwPieces.forEach((p, pi) => p.knots.forEach((k, ki) => { for (const side of [-1, 1]) { const s = k[0], e = AR.pieceEdges(p, Math.min(Math.max(s, p.s0 + 0.01), p.s1 - 0.01)); if (!e) continue; const c = H.at(s), n = H.nrm(s), off = side < 0 ? e.l : e.r; out.push({ x: c.x + n.x * off, y: c.y + n.y * off, pi, ki, side }); } }));
+    return out;
+  }
+  function lobesWorld() {   // current lobes as world handles
+    const H = st.H, d = H.design, g = H.green;
+    const GS = AR.greenShape(d, g, H.greenFwd, course().holes[st.hi].green.r);
+    g.lobesW = GS.lobes.map((L) => ({ x: g.x + GS.ax.x * L.x * GS.scale + GS.ay.x * L.y * GS.scale, y: g.y + GS.ax.y * L.x * GS.scale + GS.ay.y * L.y * GS.scale, r: Math.max(L.a, L.b) * GS.scale * 0.5, L }));
+    g.GS = GS;
+  }
+  $("plan").addEventListener("pointerdown", (ev) => {
+    const p = toWorld(ev), o = over(), H = st.H, br = +$("brush").value, hs = +$("hsize").value;
+    if (st.tool === "pin") { o.pin = [p.x, p.y]; }
+    else if (st.tool === "raise" || st.tool === "lower") { const l = local(p); ensureFeatures().push({ k: "sculpt", cu: l.u, cv: l.v, r: br, h: (st.tool === "raise" ? 1 : -1) * 0.1 / 3 }); }
+    else if (st.tool === "bunker" || st.tool === "water") { const hc = holeCoords(p); ensureHaz().push([st.tool, Math.round(hc.s), Math.round(hc.off), Math.round(hs * (st.tool === "water" ? 1.5 : 0.7)), Math.round(hs)]); }
+    else if (st.tool === "tree") { const hc = holeCoords(p); (o.marks = o.marks || []).push(["tree1", Math.round(hc.s), Math.round(hc.off), 5, 18, "oak"]); }
+    else if (st.tool === "erase") { const haz = ensureHaz(); let bi = -1, bd = 1e9; haz.forEach((h, i) => { const c = H.at(h[1] < 0 ? H.total + h[1] : h[1]), n = H.nrm(h[1] < 0 ? H.total + h[1] : h[1]), d = Math.hypot(c.x + n.x * h[2] - p.x, c.y + n.y * h[2] - p.y); if (d < bd) { bd = d; bi = i; } }); if (bi >= 0 && bd < 25) haz.splice(bi, 1); }
+    else if (st.tool === "lobe") { lobesWorld(); const L = H.green.lobesW.find((L) => Math.hypot(L.x - p.x, L.y - p.y) < Math.max(3, L.r)); if (L) st.drag = { kind: "lobe", L, start: p, shift: ev.shiftKey }; return; }
+    else if (st.tool === "knot") { const h = knotHandles().find((h) => Math.hypot(h.x - p.x, h.y - p.y) < 6 / st.xf.s + 1.5); if (h) { if (!o.fairway) o.fairway = H.fwPieces.map((q) => ({ s0: q.s0, s1: q.s1, knots: q.knots.map((k) => k.slice()), capA: q.capA, capB: q.capB, jit: q.jit })); st.drag = { kind: "knot", h }; } return; }
+    else return;
+    save(); rebuild(true);
+  });
+  window.addEventListener("pointermove", (ev) => {
+    if (!st.drag) return; const p = toWorld(ev), H = st.H, o = over();
+    if (st.drag.kind === "lobe") {
+      const GS = H.green.GS, idx = GS.lobes.indexOf(st.drag.L.L);
+      if (!o.greenLobes) o.greenLobes = GS.lobes.map((L) => ({ x: L.x * H.design.mirror, y: L.y, a: L.a, b: L.b, rot: L.rot * H.design.mirror }));
+      const l = local(p), L = o.greenLobes[idx];
+      if (st.drag.shift) { const c = st.drag.L, k = Math.hypot(p.x - c.x, p.y - c.y) / Math.max(0.5, c.r); L.a = Math.max(0.15, st.drag.L.L.a * k); L.b = Math.max(0.15, st.drag.L.L.b * k); }
+      else { L.x = (l.u / GS.scale) * H.design.mirror; L.y = l.v / GS.scale; }
+    } else {
+      const h = st.drag.h, k = o.fairway[h.pi].knots[h.ki], c = H.at(k[0]), n = H.nrm(k[0]), off = (p.x - c.x) * n.x + (p.y - c.y) * n.y;
+      if (h.side < 0) k[1] = Math.max(-40, -off); else k[2] = Math.max(-40, off);
+    }
+    save(); rebuild(true); if (st.tool === "lobe") { lobesWorld(); render(); }
+  });
+  window.addEventListener("pointerup", () => (st.drag = null));
+
+  // ---- controls
+  for (const id of ["arch", "shape", "contour", "complex", "land", "mirror", "rot", "camp", "seed"]) $(id).addEventListener("change", () => {
+    const o = over(), v = $(id).value, key = { camp: "contourAmp" }[id] || id;
+    o[key] = ["mirror", "rot", "camp", "seed"].includes(id) ? +v : v;
+    if (id === "contour" || id === "camp") delete o.greenFeatures;
+    if (id === "shape" || id === "mirror") delete o.greenLobes;
+    if (id === "arch") delete o.fairway;
+    save(); rebuild();
+  });
+  $("course").onchange = () => { st.ci = +$("course").value; st.hi = 0; holeOpts(); rebuild(); };
+  $("hole").onchange = () => { st.hi = +$("hole").value; rebuild(); };
+  $("tees").onchange = () => rebuild();
+  $("exag").oninput = () => render();
+  document.querySelectorAll("#tools button").forEach((b) => (b.onclick = () => { document.querySelectorAll("#tools button").forEach((x) => x.classList.remove("on")); b.classList.add("on"); st.tool = b.dataset.t; if (st.tool === "lobe") lobesWorld(); if (st.tool === "lobe" || st.tool === "knot") { st.view = st.tool === "lobe" ? "green" : "hole"; } render(); }));
+  $("vHole").onclick = () => { st.view = "hole"; $("vHole").classList.add("on"); $("vGreen").classList.remove("on"); render(); };
+  $("vGreen").onclick = () => { st.view = "green"; $("vGreen").classList.add("on"); $("vHole").classList.remove("on"); render(); };
+  $("reset").onclick = () => { const id = course().id; if (COURSE_DESIGNS[id]) delete COURSE_DESIGNS[id][st.hi]; save(); rebuild(); };
+  $("play").onclick = () => { save(); window.open(`index.html#play=${course().id}:${st.hi}`, "_blank"); };
+  $("vcourse").onclick = () => {
+    $("vcourseOut").innerHTML = `<div class="flag">Checking ${course().holes.length} holes…</div>`;
+    setTimeout(() => {
+      const r = V.course({ ...course() }), all = r.flags.concat(...r.holes.map((h) => h.flags.map((f) => ({ ...f, msg: `#${h.i + 1} ${f.msg}` }))));
+      $("vcourseOut").innerHTML = `<div class="flag ${r.pass ? "ok" : "error"}"><b>${r.pass ? "PASS" : "FAIL"}</b> · score ${r.score}</div>` + all.filter((f) => f.sev !== "info").map((f) => `<div class="flag ${f.sev}">${f.code} — ${f.msg}</div>`).join("");
+    }, 30);
+  };
+  $("copy").onclick = () => { $("out").select(); document.execCommand("copy"); };
+  $("dl").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([$("out").value], { type: "text/javascript" })); a.download = "course-designs.js"; a.click(); };
+  window.addEventListener("resize", () => render());
+  const m = location.hash.match(/c=(\d+)&h=(\d+)/); if (m) { st.ci = +m[1]; st.hi = +m[2]; $("course").value = st.ci; holeOpts(); $("hole").value = st.hi; }
+  rebuild();
+  window.__ed = st;
+})();
+</script>
+</body>
+</html>

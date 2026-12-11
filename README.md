@@ -369,3 +369,17 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
 - **Range venues**: course range, Topgolf (scoring rings), Titleist Performance Institute (launch-monitor read-out).
 - Career home shows a **course preview** of the signature hole, points/field/purse tiles and a season timeline. Old saves migrate onto the 34-week calendar. LIV is a full 54-man league.
 - Visuals: animated fresnel water, richer turf grading, homes/condos in each course's style past the tree lines, hospitality chalets on feature holes, fuller golfer bodies with cloth/skin materials, bunkers clipped so they never overlap greens.
+
+## Course geometry overhaul (permanent standard)
+Every course, including existing ones, tour approximations, traced plans and anything added later, now goes through `js/architect.js`. Full details are in **COURSE_DESIGN.md**.
+- **Holes:** each hole gets an archetype per course style: cape, narrow or offset landing, hourglass, diagonal, funnel, split fairway, three-shot or reachable par 5, double dogleg, redan, plateau, punchbowl or biarritz par 3. Near-straight holes get a designed bend, and neighbouring holes never share a design.
+- **Fairways:** variable-width pieces with independently wavy edges, rounded noses, landing bulges and pinches, split routes and target islands. A first-cut collar wraps round the sand and water, and the approach feeds the green unless the front is guarded.
+- **Greens:** lobed outlines (kidney, pear, peanut, boomerang, redan, clover with fingers, double ...), area-matched to the old sizes. Real mesh contours include tiers, false fronts, spines, swales, crowns, shoulders and backstops. The complexes (plinth, runoff/collection, bowl, flush) follow the actual outline. A self-check keeps at least about a third of every green puttable for hole locations.
+- **Bunkers:** capes-and-bays shapes carved into the terrain, with styles for flashed parkland, rugged coastal, links pots and sandy waste. Greensiders snap to the green edge (never on the putting surface), and fairway bunkers bite into the landing zone.
+- **Terrain:** designed landforms (ridges, plateaus, sidehills, swales, framing mounds, links humps & hollows). Green complexes and bunkers sit on 0.5-yard height patches, and the same grid drives both the mesh and the physics.
+- **Water:** irregular shorelines, stakes on the real edge, and island banks that follow the green.
+- **TPC Sawgrass 17:** a hand-designed island complex with a bulkhead that follows the shoreline, a walkway and the front-right pot bunker.
+- **Tools:**
+  - `editor.html` is a course inspector/editor: plan with contours, sculpt green, drag lobes and fairway edges, add hazards, validate and export `course-designs.js`.
+  - `node tools/validate-courses.js` is the quality gate.
+  - `tools/osm-import.js` converts OpenStreetMap golf features to traced plans.
