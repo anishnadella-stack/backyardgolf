@@ -1030,7 +1030,7 @@
       return m + this.assetFx(k);
     },
     grow(xp, focusBonus = 0) {
-      const st = this.st, a = st.attrs, mul = st.growth * 0.75;   // a long career: growth is earned
+      const st = this.st, a = st.attrs, mul = st.growth * 0.6;   // a long career: growth is earned
       const coachMul = (k) => 1 + 0.35 * (k === "putt" ? st.staff.pcoach || 0 : k === "comp" ? 0 : st.staff.coach || 0);
       const potB = this.potBonus ? this.potBonus() : 0;
       const I = D.GEAR.intensity[st.intensity || "standard"] || D.GEAR.intensity.standard;

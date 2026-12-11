@@ -119,7 +119,7 @@
   // ---- hole builder ------------------------------------------------------------
   // length along the centreline at scale 1 (same curve as buildHole; straight-dogleg courses only)
   function curveTotal(def) {
-    const len = def.len, cf = def.par >= 5 ? 0.5 : 0.6;
+    const len = def.len, cf = def.corner ?? (def.par >= 5 ? 0.5 : 0.6);
     const C = { x: (def.dog || 0) * 1.15, y: -len * cf }, P3 = { x: def.end || 0, y: -len };
     const C2 = def.dog2 != null ? { x: def.dog2 * 1.15, y: -len * 0.82 } : C;
     let tot = 0, px = 0, py = 0;
@@ -156,7 +156,7 @@
       dogY = sg * (38 + dr() * 34) * scale;
       endY = end + dogY * (0.25 + dr() * 0.25);
     }
-    const cornerFrac = def.par >= 5 ? 0.5 : 0.6;
+    const cornerFrac = def.corner ?? (def.par >= 5 ? 0.5 : 0.6);   // def.corner: where the bend sits (fraction of len)
     const P0 = { x: 0, y: 0 }, C = { x: dogY * 1.15, y: -len * cornerFrac }, P3 = { x: endY, y: -len };
     // optional second bend (S-shaped holes): def.dog2 pulls the late part of the hole
     const C2 = def.dog2 != null ? { x: def.dog2 * scale * 1.15, y: -len * 0.82 } : C;
@@ -211,7 +211,7 @@
     };
     const tan = (s) => { const a = at(s - 1), b = at(s + 1); return unit({ x: b.x - a.x, y: b.y - a.y }); };
     const nrm = (s) => { const t = tan(s); return { x: -t.y, y: t.x }; };
-    const res = (v) => (v < 0 ? total + v : v * scale);
+    const res = (v) => (typeof v === "string" ? (v[0] === "t" ? +v.slice(1) * scale : total + +v.slice(1)) : v < 0 ? total + v : v * scale);   // "g+12" = 12 yds past the green centre, "t40" = 40 yds from the tee
 
     const H = {
       index, def, course, par: def.par, pts, cum, total, at, tan, nrm,
@@ -288,15 +288,43 @@
         H.water.push({ x: g.x, y: g.y, rx: p3, ry: p4, n: nn, t: tt, rot: Math.atan2(nn.y, nn.x), sAlong: total, island: true, inner: g.r + 2.5 + a, margin: 2.5 + a });
         continue;
       }
+      if (type === "pit") {
+        // a bunker inside the putting surface (Riviera's 6th): ["pit", at, off, halfWidth, halfLength], "g+0" = the green centre
+        const e = { x: pos.x, y: pos.y, rx: p3, ry: p4, n, t, wob: [0.05, 1, 0.03, 2, 0, 0], bend: 0 };
+        const sh = polyShape(outline(e, 48), 2.5);
+        sh.carve = { D: 1.0, faceW: 1.0, lip: 0.15, lipW: 1.2, fx: t.x, fy: t.y, style: "pot", fdirSet: true };
+        sh.sx = sh.x; sh.sy = sh.y; sh.sAlong = s; sh.kind = "pit"; sh.pit = true; sh.raw = true;
+        H.bunkers.push(sh);
+        continue;
+      }
+      if (type === "sand" || type === "pews") {
+        // authored sand kept exactly where it is drawn (no snapping or re-shaping by the architect):
+        //  ["sand", at, off, halfWidth, halfLength]   one big organic bunker (Oakmont's Sahara, waste areas)
+        //  ["pews", at, off, halfWidth, halfLength, n] Church Pews: n strips of sand across the hole, grass ridges between
+        const strips = type === "pews" ? hz[5] || 8 : 1;
+        for (let k = 0; k < strips; k++) {
+          const sAl = strips > 1 ? s - p4 + (2 * p4 * (k + 0.5)) / strips : s;
+          const cA = at(sAl), nA = nrm(sAl), tA = tan(sAl), ctr = { x: cA.x + nA.x * off, y: cA.y + nA.y * off };
+          const hw = p3 * (strips > 1 ? 0.92 + 0.16 * Math.sin(k * 2.1) : 1), hl = strips > 1 ? Math.max(1.2, (p4 / strips) * 0.62) : p4;
+          const e = { x: ctr.x, y: ctr.y, rx: hw, ry: hl, n: nA, t: tA, wob: strips > 1 ? [0.04, rng() * 6, 0.02, rng() * 6, 0.01, 0] : makeWob(rng, 1.4), bend: strips > 1 ? 0 : (rng() - 0.5) * 0.5 };
+          let poly = outline(e, 72);
+          if (strips > 1) poly = poly.map((p) => { const dx = p.x - ctr.x, dy = p.y - ctr.y, u = dx * nA.x + dy * nA.y, v = dx * tA.x + dy * tA.y, f = Math.min(1, Math.pow(Math.abs(u) / hw, 6)); return { x: ctr.x + nA.x * u + tA.x * v * (1 + 0.35 * (1 - f)), y: ctr.y + nA.y * u + tA.y * v * (1 + 0.35 * (1 - f)) }; });
+          const sh = polyShape(poly, 2.5);
+          sh.carve = { D: strips > 1 ? 0.6 : 0.75, faceW: 1.5, lip: 0.25, lipW: 2.2, fx: tA.x, fy: tA.y, style: "fairway", fdirSet: true };
+          sh.sx = sh.x; sh.sy = sh.y; sh.sAlong = sAl; sh.kind = "fairway"; sh.raw = true;
+          H.bunkers.push(sh);
+        }
+        continue;
+      }
       if (type === "shrubs") {
         for (let k = 0; k < p4; k++) {
           const ang = rng() * Math.PI * 2, r = Math.sqrt(rng()) * p3;
-          H.shrubs.push(makeShrub(pos.x + Math.cos(ang) * r, pos.y + Math.sin(ang) * r, true));
+          const sb = makeShrub(pos.x + Math.cos(ang) * r, pos.y + Math.sin(ang) * r, true); sb.placed = true; H.shrubs.push(sb);
         }
       } else if (type === "trees") {
         for (let k = 0; k < p4; k++) {
           const ang = rng() * Math.PI * 2, r = Math.sqrt(rng()) * p3;
-          H.trees.push(makeTree(pos.x + Math.cos(ang) * r, pos.y + Math.sin(ang) * r));
+          const tr = makeTree(pos.x + Math.cos(ang) * r, pos.y + Math.sin(ang) * r); tr.placed = true; H.trees.push(tr);
         }
       } else {
         const e = { x: pos.x, y: pos.y, rx: p3, ry: p4, n, t, rot: Math.atan2(n.y, n.x), sAlong: s, wob: makeWob(rng, type === "water" ? 1.8 : 1.5), bend: (rng() - 0.5) * (type === "water" ? 0.7 : 0.9) };
@@ -475,6 +503,7 @@
       const rebuilt = [];
       let bi = 0;
       for (const e of H.bunkers) {
+        if (e.pit) { rebuilt.push(e); continue; }
         if (e.poly) {
           for (let it = 0; it < 6; it++) {
             let worst = 0; for (const p of e.poly) { const ed = H.greenEdgeD(p.x, p.y); if (ed < 1.4) worst = Math.max(worst, 1.4 - ed); }
@@ -499,7 +528,7 @@
           const s = U.clamp(e.sAlong ?? 0, 0, total), side = Math.sign(lat0) || 1;
           let edge = null;
           for (const p of H.fwPieces) { const ed = AR.pieceEdges(p, s); if (ed) edge = edge == null ? (side > 0 ? ed.r : ed.l) : side > 0 ? Math.max(edge, ed.r) : Math.min(edge, ed.l); }
-          if (edge != null && Math.abs(lat0) < Math.abs(edge) + e.rx + 24) {
+          if (edge != null && Math.abs(lat0) < Math.abs(edge) + e.rx + 24 && Math.abs(lat0) + e.rx > Math.abs(edge) * 0.7) {   // in-fairway bunkers (Hell, Principal's Nose) stay put
             const off = edge + side * e.rx * (0.35 + ((bi * 37) % 10) / 40);
             ee.x = c0.x + n0.x * off; ee.y = c0.y + n0.y * off;
           }
@@ -521,6 +550,31 @@
         }
       }
       H.bunkers = rebuilt;
+      // ---- greenside sand never vanishes into water: shrink it towards the green, then keep a dry collar round it
+      {
+        const wSD = (w, x, y) => (w.poly ? sdOf(w, x, y) : (ellipseQ({ x, y }, w) - 1) * Math.min(w.rx, w.ry));
+        const wet = (poly, m) => H.water.some((w) => !w.sea && !w.island && poly.some((p) => wSD(w, p.x, p.y) < m));
+        H.bunkers = H.bunkers.map((b) => {
+          if (b.kind !== "greenside" || !b.poly || !wet(b.poly, 1.2)) return b;
+          // anchor: the bunker point nearest the green (it sits on the collar, which is always dry)
+          let an = b.poly[0], best = Infinity;
+          for (const p of b.poly) { const d = H.greenEdgeD(p.x, p.y); if (d < best) { best = d; an = p; } }
+          let poly = b.poly;
+          for (let k = 1; k <= 5 && wet(poly, 1.2); k++) { const f = 1 - 0.08 * k; poly = b.poly.map((p) => ({ x: an.x + (p.x - an.x) * f, y: an.y + (p.y - an.y) * f })); }
+          const nb = Object.assign(polyShape(poly, b.S || 2.5), { carve: b.carve, kind: b.kind, sAlong: b.sAlong });
+          nb.sx = nb.x; nb.sy = nb.y;
+          if (wet(poly, 1.2)) {
+            // still wet: the bank pushes back, a grass collar round the sand (water poly gets a dry pocket)
+            const collar = offsetPoly(poly, 2.2);
+            H.water = H.water.map((w) => {
+              if (!w.poly || w.sea || w.island || !poly.some((p) => wSD(w, p.x, p.y) < 2.2)) return w;
+              const nw = Object.assign(polyShape(w.poly, w.S || 8, (w.holes || []).concat([collar])), { sAlong: w.sAlong, corner: w.corner, designed: w.designed, traced: w.traced });
+              return nw;
+            });
+          }
+          return nb;
+        });
+      }
       // ---- landforms (designed terrain)
       H.landforms = AR.landforms(D, ctx);
       // ---- green contours & complex
@@ -654,8 +708,9 @@
         h -= dropH * face * U.smooth(sea.s0 - 40, sea.s0, s) * (1 - U.smooth(sea.s1, sea.s1 + 40, s));
       }
       // bunkers: bowls with a slight lip
-      const gk = U.smooth(0.2, 1.5, dG - H.greenRAt(x, y)); // bunkers never dig into the putting surface
+      const gk0 = U.smooth(0.2, 1.5, dG - H.greenRAt(x, y)); // bunkers never dig into the putting surface
       for (const b of H.bunkers) {
+        const gk = b.pit ? 1 : gk0;
         if (b.carve) {        // designed bunker: sand floor, flashed or revetted face, raised turf lip
           if (gk <= 0 || x < b.bb[0] - 4 || x > b.bb[2] + 4 || y < b.bb[1] - 4 || y > b.bb[3] + 4) continue;
           const C = b.carve, sd = sdOf(b, x, y);
@@ -826,8 +881,10 @@
       for (const w of H.water) if (ellipseQ({ x, y }, w) < 1 && (!w.island || dG - H.greenRAt(x, y) > (w.margin ?? (w.inner - H.green.r)))) return w;
       return null;
     };
+    const pits = H.bunkers.filter((b) => b.pit);
     H.surfaceAt = (x, y) => {
       const dG = Math.hypot(x - H.green.x, y - H.green.y);
+      for (const b of pits) { const sd = sdOf(b, x, y); if (sd < 0) return "bunker"; if (sd < 1.1) return "fringe"; }
       const gR = dG < H.green.r * 2.6 + 3 ? H.greenRAt(x, y) : H.green.r;
       if (dG <= gR) return "green";
       if (Math.abs(x) < 5 && y > -4 && y < 4) return "tee";
@@ -857,6 +914,14 @@
     H.sdFairway = (x, y) => (H.fGrid ? bil(H.fGrid, x, y) - H.w / 2 : 1e4);
     H.sdRough = (x, y) => (H.rGrid ? bil(H.rGrid, x, y) - H.roughW * 0.22 * H.edgeWave(x, y) : 1e4);
 
+    // scattered hazard trees and shrubs never stand in play: not on greens, fringes, tees, fairways,
+    // first cut, sand or water (explicit "tree1" landmarks are kept as placed)
+    if (!opts.light) {
+      const BAN = { green: 1, fringe: 1, tee: 1, fairway: 1, firstCut: 1, bunker: 1, water: 1 };
+      const clear = (o, k) => { if (BAN[H.surfaceAt(o.x, o.y)]) return false; for (let a = 0; a < 6.28; a += 1.57) if (BAN[H.surfaceAt(o.x + Math.cos(a) * o.r * k, o.y + Math.sin(a) * o.r * k)]) return false; return true; };
+      H.trees = H.trees.filter((t) => !t.placed || clear(t, 0.35));
+      H.shrubs = H.shrubs.filter((sh) => !sh.placed || clear(sh, 0.8));
+    }
     // edge trees (only in deep rough), then tree bases
     const every = course.theme.treeEvery;
     if (every && course.theme.trees !== "none" && !opts.light) {
@@ -929,6 +994,25 @@
       const clearGround = (x, y) => { const s2 = H.surfaceAt(x, y); return (s2 === "deep" || s2 === "oob" || s2 === "rough") && !H.waterAt(x, y); };
       const treeFree = (x, y) => !H.treesNear(x, y).some((tr) => Math.hypot(x - tr.x, y - tr.y) < 3 + tr.r * 0.4);
       const stands = [];
+      // hand-placed grandstands from the hole's marks: ["stand", at, off, width, depth, "green"|undefined]
+      // (TPC Scottsdale's enclosed 16th, the 18th amphitheatres): they face the green, or the line of play
+      for (const mk of def.marks || []) {
+        if (mk[0] !== "stand") continue;
+        const P = posAt(mk[1], mk[2]), W2 = mk[3] || 24, Dd = mk[4] || 9;
+        const tgt = mk[5] === "line" ? at(U.clamp(P.s, 0, total)) : H.green;
+        let ux = P.x - tgt.x, uy = P.y - tgt.y; const ul = Math.hypot(ux, uy) || 1; ux /= ul; uy /= ul;   // from the target out to the stand
+        const side2 = { x: -uy, y: ux };
+        let lo = Infinity;
+        for (const fw of [-0.5, 0, 0.5]) for (const fd of [-0.5, 0.5]) lo = Math.min(lo, H.heightAt(P.x + side2.x * fw * W2 + ux * fd * Dd, P.y + side2.y * fw * W2 + uy * fd * Dd));
+        const st = { x: P.x, y: P.y, u: { x: -ux, y: -uy }, w: W2, d: Dd, steps: STEPS, stepH: 0.55, base: lo, fixed: true };
+        stands.push(st); H.stands.push(st);
+        const fill = hi ? 0.97 : lowQ ? 0.55 : 0.92, face = Math.atan2(-ux, -uy);
+        for (let k = 0; k < st.steps; k++) for (let w2 = -st.w / 2 + 0.6; w2 < st.w / 2; w2 += 0.72) {
+          if (cr() > fill) continue;
+          const back = -st.d / 2 + (k + 0.5) * (st.d / st.steps);
+          add(P.x - st.u.x * back + side2.x * w2, P.y - st.u.y * back + side2.y * w2, st.base + (k + 1) * st.stepH, face, true);
+        }
+      }
       // big stands first; if the ground won't take 3, try smaller ones further out
       for (const [W2, dists, maxTilt] of [[30, [g.r + 24, g.r + 31, g.r + 40], 2.6], [20, [g.r + 22, g.r + 30, g.r + 40, g.r + 50], 3.4], [14, [g.r + 20, g.r + 28, g.r + 38, g.r + 50, g.r + 60], 4]])
       for (const ang of [0, 0.8, -0.8, 1.55, -1.55, 0.4, -0.4, 1.2, -1.2, 1.9, -1.9, 2.2, -2.2]) {
@@ -1001,6 +1085,7 @@
         const back = tan(total);
         for (let k = 0; k < 18; k++) { const a = (rng() - 0.5) * 2.2, r = H.green.r + 9 + rng() * 14; const dx = back.x * Math.cos(a) - back.y * Math.sin(a), dy = back.x * Math.sin(a) + back.y * Math.cos(a); const x = H.green.x + dx * r, y = H.green.y + dy * r; if (okShrub(x, y)) H.shrubs.push(makeShrub(x, y, true)); }
       }
+      H.shrubs = H.shrubs.filter((sh) => { const s2 = H.surfaceAt(sh.x, sh.y); return s2 !== "green" && s2 !== "fringe" && s2 !== "tee" && s2 !== "fairway" && s2 !== "firstCut" && s2 !== "bunker" && s2 !== "water"; });
       for (const s of H.shrubs) s.base = H.heightAt(s.x, s.y);
       for (let k = 0; k < 60; k++) { // behind the green
         const c = at(total + 25 + rng() * 70), n = nrm(total);

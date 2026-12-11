@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Model preview</title><style>body{margin:0;background:#9cc3e6}</style></head><body>
+<script src="three.min.js"></script><script>window.Golf = window.Golf || {};</script>
+<script src="gltf-loader.js"></script><script src="models.js"></script>
+<script>
+// Preview of the GLB models (served over http): node tools/screens or open in a browser.
+const T = THREE, r = new T.WebGLRenderer({ antialias: true }); r.setSize(innerWidth, innerHeight); r.shadowMap.enabled = true; document.body.appendChild(r.domElement);
+const sc = new T.Scene(); sc.background = new T.Color(0x9cc3e6);
+const cam = new T.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 500); cam.position.set(0, 9, 46); cam.lookAt(0, 7, 0);
+sc.add(new T.HemisphereLight(0xdfefff, 0x4a5a30, 0.75)); const sun = new T.DirectionalLight(0xfff2dd, 0.9); sun.position.set(30, 50, 25); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40 }); sc.add(sun);
+const g = new T.Mesh(new T.PlaneGeometry(200, 200), new T.MeshLambertMaterial({ color: 0x5aa83a })); g.rotation.x = -Math.PI / 2; g.receiveShadow = true; sc.add(g);
+const tints = { pine: 0x1d4325, liveoak: 0x2e5a2c, magnolia: 0x24452a, palm: 0x3f7a33, azalea: 0x2c582c };
+const lay = [["pine", -24, 4, 22], ["liveoak", -10, 6, 14], ["magnolia", 3, 5, 10], ["palm", 13, 4, 13], ["azalea", 21, 2, 1.6], ["grandstand", 0, 20, 3.3]];
+Golf.Models.onReady.push(() => {
+  for (const [n, x, rad, h] of lay) {
+    const P = Golf.Models.get(n); if (!P) continue;
+    for (const k in P) {
+      if (k.endsWith("Map")) continue;
+      const map = P[k + "Map"];
+      const m = new T.Mesh(P[k], new T.MeshLambertMaterial(map ? { vertexColors: true, map, alphaTest: 0.5, side: T.DoubleSide } : { vertexColors: true }));
+      if (k === "foliage" || k === "core") m.material.color.set(tints[n]).multiplyScalar(k === "foliage" ? 1.3 : 1.3);
+      if (n === "azalea" && k === "bloom") m.material.color.set(0xe8579a);
+      m.castShadow = m.receiveShadow = true;
+      if (n === "grandstand") { m.scale.set(30, h, 9); m.position.set(x, 0, -rad); } else { m.scale.set(rad, h, rad); m.position.set(x, 0, 0); }
+      sc.add(m);
+    }
+  }
+  r.render(sc, cam); window.__done = true;
+});
+</script></body></html>

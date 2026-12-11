@@ -583,3 +583,10 @@ body.atHome.attractOn #attractCap { display: flex; flex-direction: column; gap: 
 .hbtn.dim { opacity: .45; }
 .appRow { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: start; margin: 4px 0; } .appSlot { font-weight: 700; font-size: 12px; padding-top: 6px; opacity: .8; }
 .loadEdit { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; } .ldRow { display: flex; gap: 6px; align-items: center; } .ldRow .crIn { max-width: 190px; }
+
+#calibHud { left: 50%; top: 78px; transform: translateX(-50%); background: rgba(30,90,160,.92); padding: 6px 14px; border-radius: 14px; font-weight: 900; letter-spacing: 1px; font-size: 12px; display: flex; align-items: center; gap: 8px; }
+#calibHud.hidden { display: none; }
+#calibHud .cdots { display: inline-flex; gap: 4px; }
+#calibHud .cdots i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #fff; display: inline-block; }
+#calibHud .cdots i.on { background: #fff; }
+#calibHud .cx { font-weight: 600; opacity: .8; letter-spacing: 0; }

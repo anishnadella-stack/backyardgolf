@@ -27,6 +27,7 @@ Each hole opens with a flyover; click or press Space to skip it. The **⌨ Contr
 | Change club | **E** club up (longer) · **Q** club down (shorter), or click the club card for the full bag |
 | Shot type | **Z / X** cycle through the shot types this club and lie allow (the yellow box on top of the club card; click it to cycle) |
 | Practice swing | **C** toggles practice mode: swings show your tempo and path on the dial but don't hit the ball |
+| Calibrate swing | **K** (or Menu → Calibrate swing timing): 8 natural full swings set your personal tempo and path centre, saved for every round |
 | Penalty relief | Click an option or press **1–4** to preview the drop, then **Enter** to confirm or **Esc** to go back |
 | Green reading | Turns on automatically when you putt on the green; G turns it off and on |
 | Look around / zoom | Right-drag / mouse wheel |
@@ -383,3 +384,14 @@ Every course, including existing ones, tour approximations, traced plans and any
   - `editor.html` is a course inspector/editor: plan with contours, sculpt green, drag lobes and fairway edges, add hazards, validate and export `course-designs.js`.
   - `node tools/validate-courses.js` is the quality gate.
   - `tools/osm-import.js` converts OpenStreetMap golf features to traced plans.
+
+## Real 3D models (trees, azaleas, grandstands)
+- `pine.glb`, `liveoak.glb`, `magnolia.glb`, `palm.glb`, `azalea.glb` and `grandstand.glb` are binary glTF models built by `make-models.py` (with leaf, needle and frond textures from `make-textures.py`; numpy + Pillow). Rebuild them with `python3 make-models.py`.
+- `gltf-loader.js` is three.js r149's GLTFLoader converted to a classic script; `models.js` loads the models once and `scene.js` instances them (pines, live oaks — also used for oaks, maples and rounded trees — magnolias with blossoms, palms, flowering azaleas, and the gallery grandstands on High quality).
+- The models load over http(s) (GitHub Pages, or `python3 -m http.server`). Opened straight from disk (file://) or on Low graphics quality, the game keeps its generated meshes; if the models finish loading after a hole is drawn, its trees and bushes are swapped in place.
+- `model-preview.html` shows all six models side by side.
+
+## Course accuracy pass (Dec 2026)
+- Every real course now follows its most recent tournament scorecard (par and yardage per hole) and its signature features: Augusta (Golden Bell, Amen Corner), Sawgrass, Pebble Beach (hourglass 17th, the 8th's chasm), St Andrews (Road Hole, Hell Bunker), Oakmont (Church Pews, Sahara), Pinehurst, Shinnecock (Redan 7th), Bethpage Black, Carnoustie (Hogan's Alley, Barry Burn), Royal Birkdale (2026 Open), Whistling Straits, Kiawah, Torrey Pines, Riviera (bunker in the 6th green, split 8th), Quail Hollow, Muirfield Village, Bay Hill, Harbour Town (lighthouse), East Lake, TPC Scottsdale (stadium 16th, island 15th), PGA National (Bear Trap), Kapalua, Waialae (redan 17th), PGA West (Alcatraz), Bellerive, Aronimink, Colonial (Horseshoe), Memorial Park, Doral (peninsula 15th), TPC Louisiana, Innisbrook (Snake Pit), TPC San Antonio, Craig Ranch (enclosed 17th), River Highlands, Deere Run, Detroit GC, Twin Cities, Sedgefield, Southwind (island 11th), Sea Island, Black Desert.
+- New hazard forms in courses.js / courses-tour.js: `"g+N"` positions past the green, `def.corner` for where a dogleg bends, `["sand", ...]` raw waste/big bunkers, `["pews", ...]` Church Pews, `["pit", ...]` a bunker inside the green, `["stand", ...]` hand-placed grandstands, a `lighthouse` landmark, and an optional 5th element on tour holes for per-hole detail (`haz`, `hazOnly`, `marks`, `design`, `green`, `dog2`).
+- Shapes, contours and exact bunker outlines remain our own approximations from public hole guides and yardage books.

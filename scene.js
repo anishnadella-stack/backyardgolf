@@ -282,6 +282,11 @@
       c.restore();
       c.strokeStyle = "rgba(255,255,255,0.08)"; c.lineWidth = 0.6;
       for (let rr = 1.2; rr < 2.5; rr += 1.2) { polyPath(c, greenPoly(rr)); c.stroke(); }
+      for (const b of H.bunkers) if (b.pit) {   // a bunker in the middle of the green (Riviera's 6th): collar, then sand
+        c.fillStyle = th.fringe; polyPath(c, Golf.Course.offsetPoly(b.poly, 1.1)); c.fill();
+        c.fillStyle = th.bunkerEdge; polyPath(c, Golf.Course.offsetPoly(b.poly, 0.2)); c.fill();
+        c.fillStyle = th.bunker; polyPath(c, b.poly); c.fill();
+      }
       for (const m of H.marks || []) if (m.type === "road") {   // tarmac road (the Road Hole)
         const [len = 60, wid = 4] = m.args;
         c.save(); c.translate(m.x, m.y); c.rotate(m.rot + (m.args[2] ?? 0)); c.fillStyle = "#6b6a66"; c.fillRect(-len / 2, -wid / 2, len, wid);
@@ -469,8 +474,10 @@
       }
 
       // --- trees (physics trees + decor)
-      this.addTrees(grp, [...H.trees, ...H.decor], th);
-      this.addShrubs(grp, H.shrubs || []);
+      this.vegGrp = new T.Group(); grp.add(this.vegGrp); this.vegHole = H; this.vegTh = th;
+      this.vegModels = !!(Golf.Models && Golf.Models.ready);
+      this.addTrees(this.vegGrp, H.trees, th, H.decor);
+      this.addShrubs(this.vegGrp, H.shrubs || []);
       this.addCrowd(grp, H);
       this.addTargets(grp, H);
       this.addLandmarks(grp, H);
@@ -507,7 +514,77 @@
       this.showGreenGrid(null);
     },
 
-    addTrees(grp, trees, th) {
+    /** Grandstands: the real model when loaded (scaffold, bench rows, back wall, canopy), else stepped blocks. */
+    addStands(grp, H) {
+      const GS = Golf.Models && Golf.Models.ready ? Golf.Models.get("grandstand") : null;
+      if (GS) {
+        const mat = new T.MeshLambertMaterial({ color: 0xffffff, vertexColors: true });
+        for (const st of H.stands || []) {
+          const side = { x: -st.u.y, y: st.u.x }, g2 = new T.Group();
+          for (const k in GS) { const m = new T.Mesh(GS[k], mat); m.castShadow = true; m.receiveShadow = true; g2.add(m); }
+          g2.position.set(st.x, st.base, st.y); g2.rotation.y = -Math.atan2(side.y, side.x);
+          g2.scale.set(st.w, st.steps * st.stepH, st.d); grp.add(g2);
+        }
+      }
+      for (const st of GS ? [] : H.stands || []) {
+        const side = { x: -st.u.y, y: st.u.x };
+        for (let k = 0; k < st.steps; k++) {
+          const back = -st.d / 2 + (k + 0.5) * (st.d / st.steps), h = (k + 1) * st.stepH;
+          const m = new T.Mesh(new T.BoxGeometry(st.w, h, st.d / st.steps), new T.MeshLambertMaterial({ color: k % 2 ? 0x2f5d3a : 0x3a6e47 }));
+          m.position.set(st.x - st.u.x * back, st.base + h / 2, st.y - st.u.y * back);
+          m.rotation.y = -Math.atan2(side.y, side.x);
+          m.castShadow = true; m.receiveShadow = true; grp.add(m);
+        }
+      }
+    },
+
+    /** The 3D models finished loading after this hole was built: swap its trees and bushes for them. */
+    refreshVegetation() {
+      if (!this.vegGrp || this.vegModels || !(Golf.Models && Golf.Models.ready)) return;
+      this.vegGrp.clear(); this.vegModels = true;
+      this.addTrees(this.vegGrp, this.vegHole.trees, this.vegTh, this.vegHole.decor);
+      this.addShrubs(this.vegGrp, this.vegHole.shrubs || []);
+      if (this.standGrp && !this.standModels && this.standHole) { this.standGrp.clear(); this.standModels = true; this.addStands(this.standGrp, this.standHole); }
+    },
+
+    /** Real 3D models (models.js) for one kind of tree: trunk + foliage (+ blossoms), instanced. */
+    modelTrees(grp, parts, list, th, name) {
+      const dummy = new T.Object3D(), vc = (map) => new T.MeshLambertMaterial(map ? { color: 0xffffff, vertexColors: true, map, alphaTest: 0.5, side: T.DoubleSide } : { color: 0xffffff, vertexColors: true });
+      const sx = name === "liveoak" ? 0.92 : name === "palm" ? 1.05 : 1;
+      const lob = name === "pine" && th.loblolly;       // Georgia pines: lift the crown up a bare trunk
+      const place = (t, d) => {
+        d.position.set(t.x, t.base, t.y);
+        d.rotation.set(0, t.v * 6.283, (t.v - 0.5) * (name === "palm" ? 0.14 : 0.04));
+        d.scale.set(t.r * sx, t.h * (lob ? 1.0 : 1), t.r * sx);
+      };
+      const tint = (t, k) => {
+        if (name === "magnolia") return new T.Color(0x24452a).lerp(new T.Color(0x2f5a33), t.v).multiplyScalar(k ? 1.6 : 1.25);
+        if (name === "palm") return new T.Color(0x3f7a33).lerp(new T.Color(0x6c9a3e), t.v).multiplyScalar(1.35);
+        return new T.Color(th.tree).lerp(new T.Color(th.treeHi), U.clamp(t.v * 0.8 + k * 0.12 + 0.05, 0, 1)).multiplyScalar(k ? 1.65 : 1.35);
+      };
+      const inst = (geo, mat, colorFn) => {
+        if (!geo) return;
+        const im = new T.InstancedMesh(geo, mat, list.length);
+        list.forEach((t, i) => { place(t, dummy); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (colorFn) im.setColorAt(i, colorFn(t)); });
+        im.castShadow = true; im.receiveShadow = name !== "pine"; grp.add(im);
+      };
+      inst(parts.trunk, vc(), null);
+      inst(parts.core, this.swayMat(vc()), (t) => tint(t, 0));
+      inst(parts.foliage, this.swayMat(vc(parts.foliageMap)), (t) => tint(t, 1));
+      inst(parts.bloom, vc(), null);
+    },
+
+    addTrees(grp, trees, th, decor) {
+      // in-play trees use the real models once they have loaded; far scenery keeps the light generated meshes
+      const MD = Golf.Models && Golf.Models.ready && this.quality !== "low" ? Golf.Models : null;
+      if (MD && decor) { trees = trees.concat(decor); decor = null; }    // scenery trees use the models too
+      if (MD && trees.length) {
+        const MAP = { pine: "pine", oak: "liveoak", round: "liveoak", maple: "liveoak", magnolia: "magnolia", palm: "palm" }, by = {}, rest = [];
+        for (const t of trees) { const m = MAP[t.kind]; if (m && MD.has(m)) (by[m] = by[m] || []).push(t); else rest.push(t); }
+        for (const m in by) this.modelTrees(grp, MD.get(m), by[m], th, m);
+        trees = rest;
+      }
+      if (decor) trees = trees.concat(decor);
       const kinds = { pine: [], round: [], cactus: [], palm: [], magnolia: [], oak: [], maple: [], birch: [] };
       for (const t of trees) (kinds[t.kind] || kinds.round).push(t);
       const dummy = new T.Object3D();
@@ -821,17 +898,8 @@
         }
       }
       if (ropePts.length) grp.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(ropePts), new T.LineBasicMaterial({ color: 0xf5f5f5 })));
-      // grandstands: stepped blocks
-      for (const st of H.stands || []) {
-        const side = { x: -st.u.y, y: st.u.x };
-        for (let k = 0; k < st.steps; k++) {
-          const back = -st.d / 2 + (k + 0.5) * (st.d / st.steps), h = (k + 1) * st.stepH;
-          const m = new T.Mesh(new T.BoxGeometry(st.w, h, st.d / st.steps), new T.MeshLambertMaterial({ color: k % 2 ? 0x2f5d3a : 0x3a6e47 }));
-          m.position.set(st.x - st.u.x * back, st.base + h / 2, st.y - st.u.y * back);
-          m.rotation.y = -Math.atan2(side.y, side.x);
-          m.castShadow = true; m.receiveShadow = true; grp.add(m);
-        }
-      }
+      this.standGrp = new T.Group(); grp.add(this.standGrp); this.standHole = H; this.standModels = !!(Golf.Models && Golf.Models.ready);
+      this.addStands(this.standGrp, H);
     },
 
     /** A ball finished in the gallery: the nearest fans gather round in a horseshoe, leaving a clear lane
@@ -1266,6 +1334,18 @@
           const board = new T.Mesh(new T.BoxGeometry(w, h, 0.4), [M(0x1f5a33), M(0x1f5a33), M(0x1f5a33), M(0x1f5a33), new T.MeshLambertMaterial({ map: new T.CanvasTexture(cv) }), M(0x1f5a33)]);
           put(board, m.x, m.y, z + 2.2 + h / 2, m.rot + (A[2] ?? 0));
           for (const k of [-w / 2 + 0.6, w / 2 - 0.6]) put(new T.Mesh(new T.BoxGeometry(0.3, 2.4, 0.3), M(0x1f5a33)), m.x + Math.cos(m.rot) * k, m.y + Math.sin(m.rot) * k, z + 1.2, m.rot);
+        } else if (m.type === "lighthouse") {  // red-and-white striped octagonal tower with a lantern room (Harbour Town)
+          const [h = 30, r = 3.2] = A, bands = 3, g2 = new T.Group();
+          for (let k = 0; k < bands * 2; k++) {
+            const t0 = k / (bands * 2), t1 = (k + 1) / (bands * 2);
+            const seg = new T.Mesh(new T.CylinderGeometry(r * (1 - 0.3 * t1), r * (1 - 0.3 * t0), h * (t1 - t0), 8), M(k % 2 ? 0xffffff : 0xc0322b));
+            seg.position.y = h * (t0 + t1) / 2; g2.add(seg);
+          }
+          const gal = new T.Mesh(new T.CylinderGeometry(r * 0.95, r * 0.95, 0.4, 8), M(0x222222)); gal.position.y = h + 0.2; g2.add(gal);
+          const lan = new T.Mesh(new T.CylinderGeometry(r * 0.5, r * 0.5, 2.6, 8), new T.MeshLambertMaterial({ color: 0xfff6c8, emissive: 0x665c2a })); lan.position.y = h + 1.7; g2.add(lan);
+          const cap = new T.Mesh(new T.ConeGeometry(r * 0.62, 1.8, 8), M(0x222222)); cap.position.y = h + 3.9; g2.add(cap);
+          g2.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+          g2.position.set(m.x, z - 0.2, m.y); grp.add(g2);
         } else if (m.type === "bulkhead") {    // railroad-tie wall round an island green
           const g = H.green, mat = new T.MeshLambertMaterial({ color: 0x4a3626, side: T.DoubleSide });
           const wl = (H.water.find((w) => w.island || w.islandLevel) || { level: hAt(g.x, g.y) - 1.2 }).level;
@@ -1426,6 +1506,22 @@
     },
 
     addShrubs(grp, shrubs) {
+      // flowering bushes (azaleas) use the real model when it has loaded
+      const MD = Golf.Models && Golf.Models.ready && this.quality !== "low" ? Golf.Models : null;
+      if (MD && MD.has("azalea")) {
+        const fl = shrubs.filter((s) => s.flower);
+        if (fl.length && fl.length < 900) {
+          const P = MD.get("azalea"), dummy = new T.Object3D(), vc = (map) => new T.MeshLambertMaterial(map ? { color: 0xffffff, vertexColors: true, map, alphaTest: 0.5, side: T.DoubleSide } : { color: 0xffffff, vertexColors: true });
+          const place = (s, d) => { d.position.set(s.x, s.base - 0.05, s.y); d.rotation.set(0, s.v * 6.283, 0); d.scale.set(s.r * 1.05, s.h * 1.25, s.r * 1.05 * (0.85 + s.v * 0.3)); };
+          for (const [geo, mat, col] of [[P.core, this.swayMat(vc()), (s) => new T.Color(s.color).multiplyScalar(1.15 + s.v * 0.2)], [P.foliage, this.swayMat(vc(P.foliageMap)), (s) => new T.Color(s.color).multiplyScalar(1.25 + s.v * 0.2)], [P.bloom, new T.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, emissive: 0x1a0010 }), (s) => new T.Color(s.flower)]]) {
+            if (!geo) continue;
+            const im = new T.InstancedMesh(geo, mat, fl.length);
+            fl.forEach((s, i) => { place(s, dummy); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); im.setColorAt(i, col(s)); });
+            im.castShadow = true; grp.add(im);
+          }
+          shrubs = shrubs.filter((s) => !s.flower);
+        }
+      }
       if (!shrubs.length) return;
       const dummy = new T.Object3D();
       // irregular clumps: three overlapping, squashed lumps per bush instead of one smooth dome

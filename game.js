@@ -49,6 +49,7 @@
       Golf.Swing.onCancel = (why) => { Golf.Golfer.resetAddress(); Golf.UI.toast(why === "slow" ? "Backswing too slow — swing cancelled" : "Swing cancelled"); };
       Golf.Swing.onClick = (x, y) => { const p = Golf.Scene.pick(x, y, G.hole); if (p) this.setTarget(p, true); };
       if (P.settings) this.applySettings(P.settings, true);
+      if (P.swingCal && P.swingCal.tempo) Golf.Swing.cal = { tempo: +P.swingCal.tempo, path: +P.swingCal.path || 0 };
       Golf.Online.boot();
       this.last = performance.now();
       requestAnimationFrame((t) => this.loop(t));
@@ -185,6 +186,37 @@
       G.state = "address";
       this.addressCamera(false);
       this.markPred();
+      if (!Golf.Swing.cal && !this.prefs.calibTip && G.mode !== "attract") {
+        this.savePrefs({ calibTip: true });
+        setTimeout(() => Golf.UI.toast("Tip: press K to calibrate the swing timing to your mouse or trackpad (8 practice swings)", 4800), 1800);
+      }
+    },
+
+    // ------------------------------------------------------------------ swing timing calibration
+    startCalibration() {
+      if (G.state !== "address" || Golf.Swing.phase !== "idle") { Golf.UI.toast("Calibrate from address", 1500); return; }
+      Golf.UI.close && Golf.UI.close();
+      G.calib = { swings: [], need: 8 };
+      Golf.UI.calibHud(G.calib);
+      Golf.UI.toast("Calibration: make 8 smooth, natural full swings (Esc cancels)", 3200);
+    },
+    cancelCalibration() { G.calib = null; Golf.UI.calibHud(null); Golf.UI.toast("Calibration cancelled", 1400); },
+    calibSwing(sw) {
+      const C = G.calib;
+      Golf.Audio.whoosh(sw.power); Golf.Golfer.startFollow(sw.power);
+      G.practiceBusy = true;
+      setTimeout(() => { Golf.Golfer.resetAddress(); G.practiceBusy = false; }, 1100);
+      if (sw.power < 0.6) { Golf.UI.toast("Take a fuller swing (60%+ power)", 1400); return; }
+      C.swings.push({ t: sw.downswingTime, a: sw.rawAng || 0 });
+      Golf.UI.calibHud(C);
+      if (C.swings.length < C.need) return;
+      const med = (arr) => { const v = arr.slice().sort((a, b) => a - b); const n = v.length; return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2; };
+      // trimmed medians: drop the 2 fastest and 2 slowest
+      const ts = C.swings.map((x) => x.t).sort((a, b) => a - b).slice(2, -2), as = C.swings.slice().sort((a, b) => a.t - b.t).slice(2, -2).map((x) => x.a);
+      const cal = { tempo: +U.clamp(med(ts), 0.12, 0.6).toFixed(3), path: +U.clamp(med(as), -0.12, 0.12).toFixed(3) };
+      Golf.Swing.cal = cal; this.savePrefs({ swingCal: cal });
+      G.calib = null; Golf.UI.calibHud(null);
+      Golf.UI.toast(`Calibrated: your tempo ${(cal.tempo * 1000) | 0} ms, path ${cal.path >= 0 ? "+" : ""}${(cal.path * 57.3).toFixed(1)}° — saved`, 3600);
     },
 
     nextHole() {
@@ -365,6 +397,7 @@
     // ------------------------------------------------------------------ the shot
     strike(sw) {
       if (G.state !== "address") return;
+      if (G.calib) { G.lastTrail = Golf.Swing.trail.slice(); Golf.UI.swingDial(sw, G.lastTrail, true); this.calibSwing(sw); return; }
       const H = G.hole, club = this.club();
       G.lastTrail = Golf.Swing.trail.slice();
       Golf.UI.swingDial(sw, G.lastTrail, !!G.practice);
@@ -1060,6 +1093,7 @@
         if (k === "Enter") { if (G.view === "target") this.toggleTargetView(); else this.nextHole(); return; }
         if (k === "`") { G.debug = !G.debug; if (G.debug) this.showDebug(); else { Golf.UI.debug(null); Golf.Scene.showDebug(null); } return; }
         if (k === "?" || kl === "h") { Golf.UI.toggleControls(); return; }
+        if (k === "Escape" && G.calib) { this.cancelCalibration(); return; }
         if (k === "Escape") { if (G.view === "target") this.toggleTargetView(); $("spinPanel").classList.add("hidden"); Golf.UI.toggleControls(false); return; }
         if (G.mode === "putting" && (k === "[" || k === "]" || /^[1-6]$/.test(k))) { if (G.state === "address") this.setCup(k === "[" ? G.cupIdx - 1 : k === "]" ? G.cupIdx + 1 : +k - 1, true); return; }
         if (!addr) return;
@@ -1070,6 +1104,7 @@
           case "z": this.cycleType(-1); break;
           case "x": this.cycleType(1); break;
           case "c": this.togglePractice(); break;
+          case "k": if (!this.club().putter) this.startCalibration(); else Golf.UI.toast("Calibrate with a full-swing club", 1400); break;
           case "g": this.toggleGreenRead(); break;
           case "f": this.toggleFlag(); break;
           case "m": Golf.UI.toggleMap(); break;

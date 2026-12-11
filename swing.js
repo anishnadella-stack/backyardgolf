@@ -27,6 +27,7 @@
     putting: false,
     onImpact: null, onCancel: null, onClick: null,
     last: null,
+    cal: null,              // personal calibration {tempo (s), path (rad)}; see Game.startCalibration
 
     reset() { this.phase = "idle"; this.back = 0; this.fwd = 0; this.trail = []; },
 
@@ -76,7 +77,12 @@
 
     _impact(x, y, t) {
       const cfg = S();
-      const dtDown = (t - this.tTop) / 1000;
+      const rawDown = (t - this.tTop) / 1000;
+      let dtDown = rawDown;
+      const mid0 = (cfg.tempoIdealLo + cfg.tempoIdealHi) / 2;
+      const cal = !this.putting && this.cal ? this.cal : null;
+      // personal tempo: shift the measured time so your natural downswing lands in the window centre (same width)
+      if (cal && cal.tempo) dtDown = rawDown - (U.clamp(cal.tempo, 0.12, 0.6) - mid0);
       const sc = this.putting ? cfg.puttTempoScale : 1;
       const dif = this.putting ? 1 : Math.max(1, this.difficulty || 1);           // >1 = harder lie/club: tighter windows (never on putts)
       const mid = (cfg.tempoIdealLo + cfg.tempoIdealHi) / 2, half = (cfg.tempoIdealHi - cfg.tempoIdealLo) / 2 / (dif * 1.15);   // a touch tighter than before
@@ -84,7 +90,8 @@
       let tempoErr = 0;
       if (dtDown < lo) tempoErr = -U.clamp((lo - dtDown) / ((cfg.tempoIdealLo - cfg.tempoFast) * sc + 0.03), 0, 1);
       else if (dtDown > hi) tempoErr = U.clamp((dtDown - hi) / ((cfg.tempoSlow - cfg.tempoIdealHi) * sc), 0, 1);
-      const ang = Math.atan2(x - this.xTop, Math.max(1, this.maxY - y));
+      const rawAng = Math.atan2(x - this.xTop, Math.max(1, this.maxY - y));
+      const ang = rawAng - (cal && cal.path ? U.clamp(cal.path, -0.12, 0.12) : 0);
       let pathErr = 0;
       const tol = this.putting ? cfg.pathTolerance * 1.25 : cfg.pathTolerance / (dif * 1.12);
       if (Math.abs(ang) > tol) pathErr = U.clamp((ang - Math.sign(ang) * tol) / (cfg.pathMax - tol), -1, 1);
@@ -92,7 +99,7 @@
       const over = Math.max(0, this.power - 1);
       let quality = 1 - (this.putting ? 0.1 : 0.45) * Math.abs(tempoErr) - 0.5 * Math.abs(pathErr) - 0.25 * U.clamp(backDrift - 0.25, 0, 1) - over * 2 - (dif - 1) * 0.03;
       quality = U.clamp(quality, 0, 1);
-      this.finish({ power: this.power, tempoErr, pathErr, quality, overswing: over, downswingTime: dtDown });
+      this.finish({ power: this.power, tempoErr, pathErr, quality, overswing: over, downswingTime: rawDown, judgedTime: dtDown, rawAng });
     },
 
     update(dt) {

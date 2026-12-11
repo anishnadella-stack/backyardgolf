@@ -273,6 +273,7 @@
         ["E / Q", "Club up (longer) / club down (shorter)"],
         ["Z / X", "Previous / next shot type"],
         ["C", "Practice swing mode on/off (feedback only, no ball)"],
+        ["K", "Calibrate swing timing (8 practice swings)"],
         ["1 – 4", "Preview a relief option after a penalty · Enter confirm · Esc back"],
         ["G", "Green-reading grid (auto on when putting)"],
         ["R", "Reset shot settings to stock (replay: ⟲ button)"],
@@ -416,6 +417,14 @@
     },
     holeOutBanner(text) { const el = $("holeOut"); if (!text) { el.classList.add("hidden"); return; } el.querySelector("b").textContent = text; el.classList.remove("hidden"); },
 
+    /** Calibration progress pill: 8 dots, filled as swings are recorded (null hides it). */
+    calibHud(c) {
+      let el = $("calibHud");
+      if (!el) { el = document.createElement("div"); el.id = "calibHud"; el.className = "hud hidden"; document.body.appendChild(el); }
+      if (!c) { el.classList.add("hidden"); return; }
+      el.innerHTML = `CALIBRATING <span class="cdots">${Array.from({ length: c.need }, (_, i) => `<i class="${i < c.swings.length ? "on" : ""}"></i>`).join("")}</span> <span class="cx">Esc cancels</span>`;
+      el.classList.remove("hidden");
+    },
     practiceBadge(on) { $("practiceBadge").classList.toggle("hidden", !on); },
 
     relief(title, sub, opts, onPick) {
@@ -498,11 +507,13 @@
           <button class="hbtn" id="pResume">Resume</button>
           ${practice ? "" : '<button class="hbtn" id="pCard">Scorecard</button>'}
           <button class="hbtn" id="pSettings">Settings</button>
+          ${practice && G.mode === "putting" ? "" : `<button class="hbtn" id="pCalib"><b>Calibrate swing timing</b><br><small>${Golf.Swing.cal ? `Current: ${Math.round(Golf.Swing.cal.tempo * 1000)} ms tempo` : "8 practice swings (K)"}</small></button>`}
           <button class="hbtn danger" id="pQuit">${practice ? "Leave practice" : G.mode === "mp" ? "Leave game" : "Quit round"}</button>
         </div>`);
       $("pResume").onclick = () => this.close();
       if (!practice) $("pCard").onclick = () => { this.close(); this.showScorecard(); };
       $("pSettings").onclick = () => this.showSettingsHub(true);
+      if ($("pCalib")) $("pCalib").onclick = () => { this.close(); this.g.startCalibration(); };
       $("pQuit").onclick = () => this.g.quitToHome();
     },
     /** Saved replays: watch or delete. */
