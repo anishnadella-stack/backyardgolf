@@ -650,7 +650,7 @@
           const line = b[Math.min(ev.stage === "final" ? 5 : 20, b.length) - 1].tot;
           if (Math.abs(me.tot - line) <= 2) P += late ? 0.25 : 0.12;
         }
-        P *= 1 - 0.2 * (st.knowledge[ev.course] || 0);
+        P *= 1 - 0.35 * (st.knowledge[ev.course] || 0);                       // practice rounds calm the heartbeat
       }
       if (withLie) P += this.lieStress();
       P *= this.diffCfg().pressure;
@@ -1030,7 +1030,7 @@
       return m + this.assetFx(k);
     },
     grow(xp, focusBonus = 0) {
-      const st = this.st, a = st.attrs, mul = st.growth * 0.6;   // a long career: growth is earned
+      const st = this.st, a = st.attrs, mul = st.growth * 0.6;   // a long career: growth is earned (slower since the difficulty pass)
       const coachMul = (k) => 1 + 0.35 * (k === "putt" ? st.staff.pcoach || 0 : k === "comp" ? 0 : st.staff.coach || 0);
       const potB = this.potBonus ? this.potBonus() : 0;
       const I = D.GEAR.intensity[st.intensity || "standard"] || D.GEAR.intensity.standard;
@@ -1407,7 +1407,10 @@
       if (ryder && st.team === "INT") return null;
       const other = ryder ? "EU" : "INT", name = ryder ? "Ryder Cup" : "Presidents Cup";
       const homeUS = ryder ? st.year % 4 === 1 : st.year % 4 === 2;
-      const course = ryder ? (homeUS ? "straits" : "carnoustie") : (homeUS ? "quail" : "pinehurst");
+      // Ryder Cup venues rotate like the real event (US: Bethpage, Hazeltine, Straits — Europe: Adare, Le Golf National, Marco Simone)
+      const has = (id) => COURSES.some((c) => c.id === id), cyc = Math.floor(st.year / 4);
+      const pickV = (list) => { const L = list.filter(has); return L.length ? L[((cyc % L.length) + L.length) % L.length] : null; };
+      const course = ryder ? (homeUS ? pickV(["bethpage", "hazeltine", "straits"]) || "straits" : pickV(["adare", "legolfnational", "marcosimone"]) || "carnoustie") : (homeUS ? "quail" : "pinehurst");
       const team = (t) => {
         const pool = Object.values(st.world).filter((p) => p.team === t && p.tour !== "mini").sort((a, b) => b.pts - a.pts);
         const auto = pool.slice(0, 6), rest = pool.slice(6, 22).sort((a, b) => (b.pts + b.form * 30 + (b.real ? 20 : 0)) - (a.pts + a.form * 30 + (a.real ? 20 : 0)));
@@ -1747,11 +1750,11 @@
     },
     endPractice() {
       const G = Golf.Game.state, cc = G.career, e = this.curEvent();
-      const k = Math.min(1, (cc.holes || 0) / 9);
+      const k = Math.min(1, (cc.holes || 0) / 18);
       this.st.knowledge[e.course] = Math.max(this.st.knowledge[e.course] || 0, k);
       this.save();
       this.leaveGame();
-      Golf.UI.toast(`Course knowledge: ${Math.round(this.st.knowledge[e.course] * 100)}%`, 2600);
+      Golf.UI.toast(`Knowledge ${Math.round(this.st.knowledge[e.course] * 100)}% · pressure −${Math.round(this.st.knowledge[e.course] * 35)}%`, 2600);
       this.showHub();
     },
 
@@ -1763,7 +1766,7 @@
       el.classList.remove("hidden");
       const G = Golf.Game.state, cc = G.career;
       if (cc.kind === "playoff") el.innerHTML = `<div class="chT">${esc(this.ev.name)} · PLAYOFF</div><div class="chM">Sudden death · 18th hole</div><div class="chS">vs ${this.ev.po.alive.map((id) => esc(this.st.world[id].name)).join(", ")}</div>`;
-      else if (cc.kind === "practice") el.innerHTML = `<div class="chT">Practice round</div><div class="chS">Holes played: ${cc.holes || 0} · knowledge ${Math.min(100, Math.round(((cc.holes || 0) / 9) * 100))}%</div>`;
+      else if (cc.kind === "practice") el.innerHTML = `<div class="chT">Practice round</div><div class="chS">${cc.holes || 0}/18 · calm ${Math.min(100, Math.round(((cc.holes || 0) / 18) * 100))}%</div>`;
       else if (cc.kind === "match") el.innerHTML = `<div class="chT">${esc(cc.match.title || (this.st.cup && this.st.cup.name) || "Match play")} · ${cc.match.fmt}</div><div class="chM ${cc.match.status > 0 ? "up" : cc.match.status < 0 ? "dn" : ""}">${this.matchTxt(cc.match)}</div>`;
       else {
         const b = this.board(), me = b.find((r) => r.me), ev = this.ev;
@@ -1817,10 +1820,10 @@
       const paint = () => {
         UI.modal(`<h2>Create your pro</h2>
           <div class="setupRow"><div class="lbl">NAME</div><input id="crName" class="crIn" maxlength="24" value="${esc(f.name)}" placeholder="Your name"></div>
-          <div class="setupRow"><div class="lbl">AGE <small>(${ageRange[f.path][0]}–${ageRange[f.path][1]} for this path · decline starts in your late 30s)</small></div><input id="crAge" class="crIn" type="number" min="${ageRange[f.path][0]}" max="${ageRange[f.path][1]}" value="${f.age || D.PATHS[f.path].age}" style="max-width:110px"></div>
-          <div class="setupRow"><div class="lbl">NATIONALITY <small>(decides Ryder Cup or Presidents Cup team)</small></div><select id="crNat" class="crIn">${NATIONS.map(([n, t]) => `<option ${n === f.nation ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+          <div class="setupRow"><div class="lbl">AGE <small>(${ageRange[f.path][0]}–${ageRange[f.path][1]})</small></div><input id="crAge" class="crIn" type="number" min="${ageRange[f.path][0]}" max="${ageRange[f.path][1]}" value="${f.age || D.PATHS[f.path].age}" style="max-width:110px"></div>
+          <div class="setupRow"><div class="lbl">NATIONALITY <small>(cup team)</small></div><select id="crNat" class="crIn">${NATIONS.map(([n, t]) => `<option ${n === f.nation ? "selected" : ""}>${n}</option>`).join("")}</select></div>
           <div class="setupRow"><div class="lbl">STARTING PATH</div><div class="opts">${Object.entries(D.PATHS).map(([k, p]) => `<button class="opt ${f.path === k ? "on" : ""}" data-path="${k}"><b>${p.name}</b><small>${p.desc}</small></button>`).join("")}</div></div>
-          ${f.path === "college" ? `<div class="setupRow"><div class="lbl">COLLEGE <small>(bigger program = more NIL, better teammates and coaching, stronger fields worth more ranking points)</small></div>
+          ${f.path === "college" ? `<div class="setupRow"><div class="lbl">COLLEGE <small>(bigger = more NIL, tougher fields)</small></div>
             <select id="crSchool" class="crIn">${D.COLLEGES.map(([n, t]) => `<option value="${esc(n)}" ${n === f.school ? "selected" : ""}>${esc(n)} — ${"★".repeat(6 - t)}${"☆".repeat(t - 1)} · NIL ~${money(D.COLLEGE_TIERS[t].nil)}/yr</option>`).join("")}</select></div>` : ""}
           <div class="setupRow"><div class="lbl">DIFFICULTY</div><div class="opts">${Object.entries(D.DIFFICULTY).map(([k, d]) => `<button class="opt ${f.diff === k ? "on" : ""}" data-diff="${k}"><b>${d.name}</b><small>${k === "rookie" ? "Weaker fields, gentler pressure" : k === "pro" ? "Tour-realistic" : "Stronger fields, heavy pressure"}</small></button>`).join("")}</div></div>
           <div class="setupRow"><div class="lbl">SWING</div><div class="opts">${["scott", "tiger", "gilmore", "phil", "bubba"].map((k) => [k, Gf.STYLES[k]]).map(([k, s]) => `<button class="opt ${f.style === k ? "on" : ""}" data-sty="${k}"><b>${esc(s.name || k)}</b></button>`).join("")}</div></div>
@@ -1868,7 +1871,7 @@
       const C = COURSES[ci(e.course)], inField = this.fieldFor(e).includes("me"), kn = Math.round((st.knowledge[e.course] || 0) * 100);
       const kind = { sig: "SIGNATURE EVENT · LIMITED FIELD", fall: "FEDEXCUP FALL · CARD RACE", major: "MAJOR CHAMPIONSHIP", playoff: "FEDEXCUP PLAYOFFS", flagship: "FLAGSHIP EVENT", finals: "SEASON FINALS", reg: "TOUR EVENT", college: "COLLEGE EVENT · 54 HOLES · TEAM + INDIVIDUAL", conf: "CONFERENCE CHAMPIONSHIP", regional: "NCAA REGIONAL · TOP 5 TEAMS + LOW INDIVIDUAL ADVANCE", ncaa: "NCAA CHAMPIONSHIP · STROKE PLAY", ncaamp: "NCAA CHAMPIONSHIP · TEAM MATCH PLAY" }[e.kind] || "EVENT";
       if (e.kind === "off") return `<div class="crEvent off"><div class="crKind">OFF WEEK</div><h3>No ${esc(this.tourName(st.tour))} event this week</h3><div class="meta">Rest, train and spend your money. Next up: ${esc(this.nextEventName())}</div></div>
-          <div class="homeBtns"><button class="hbtn" id="crSkip"><b>Rest &amp; train</b><small>Go to next week</small></button><button class="hbtn" id="crDrill"><b>Range session</b><small>Arcade drill for bonus growth</small></button>${st.tour !== "college" && st.sponsors.length ? '<button class="hbtn" id="crAppear"><b>Sponsor appearance</b><small>Corporate day: counts toward obligations, small fee</small></button>' : ""}${st.shootWeek === st.year * 100 + st.week || st.tour === "college" ? "" : '<button class="hbtn" id="crShoot"><b>Sponsor shootout</b><small>Closest-to-the-pin for prize money</small></button>'}${this.simAheadBtn()}</div>
+          <div class="homeBtns"><button class="hbtn" id="crSkip"><b>Rest &amp; train</b><small>Go to next week</small></button><button class="hbtn" id="crDrill"><b>Range session</b><small>Arcade drill for bonus growth</small></button>${st.tour !== "college" && st.sponsors.length ? '<button class="hbtn" id="crAppear"><b>Sponsor appearance</b><small>Sponsor day · small fee</small></button>' : ""}${st.shootWeek === st.year * 100 + st.week || st.tour === "college" ? "" : '<button class="hbtn" id="crShoot"><b>Sponsor shootout</b><small>Closest-to-the-pin for prize money</small></button>'}${this.simAheadBtn()}</div>
           <div class="setupRow"><div class="lbl">TRAINING FOCUS</div><div class="opts">${[["drive", "Power"], ["acc", "Driving accuracy"], ["app", "Approach"], ["sg", "Short game"], ["putt", "Putting"], ["comp", "Composure"]].map(([k, n]) => `<button class="opt mini ${st.focus === k ? "on" : ""}" data-focus="${k}">${n} <small>${Math.round(st.attrs[k])}</small></button>`).join("")}</div></div>`;
       if (e.kind === "ncaamp") {
         const alive = st.college && st.college.mp && st.college.mp.alive;
@@ -1882,11 +1885,11 @@
       return `<div class="crEvent ${e.kind}" style="background:linear-gradient(135deg, ${C.theme.fairway}cc, ${C.theme.oob}ee)">
           <div class="crKind">${kind}${e.sponsorInvite ? " · SPONSOR INVITE" : e.invite ? " · INVITATION" : ""}</div><h3>${esc(e.name)}</h3>
           <div class="meta">${esc(C.name)}${C.approx ? " (approximation)" : ""} · Par ${C.holes.reduce((a, h) => a + h.par, 0)} · ${Golf.Course.teePlan(C, "tips").total | 0} yds · ${e.tour === "college" ? "Amateur — no prize money" : "Purse " + money(e.purse)}${fee ? ` · Entry fee ${money(fee)}` : ""}</div>
-          <div class="meta">Course knowledge: ${kn}%${e.kind === "major" ? " · Set up harder: firmer, thicker rough" : ""}</div></div>
+          <div class="meta">Knowledge ${kn}%${e.kind === "major" ? " · Major setup" : ""}</div></div>
         ${inField ? `<div class="homeBtns">
-          <button class="hbtn" id="crPlay" ${fee > st.money ? "disabled" : ""}><b>Play tournament</b><small>${fee > st.money ? "Can't afford the entry fee" : nr === 3 ? "3 rounds, no cut" : e.kind === "ncaa" ? "4 rounds — after round 2, top 15 teams + 9 individuals" : "4 rounds, cut after round 2"}</small></button>
-          <button class="hbtn" id="crPrac"><b>Practice round</b><small>Play the course — 9+ holes gives full course knowledge</small></button>
-          <button class="hbtn" id="crPracSim"><b>Quick practice</b><small>Arcade range challenge vs the pros: up to 85% knowledge</small></button>
+          <button class="hbtn" id="crPlay" ${fee > st.money ? "disabled" : ""}><b>Play tournament</b><small>${fee > st.money ? "Can't afford the entry fee" : nr === 3 ? "3 rounds, no cut" : e.kind === "ncaa" ? "4 rounds · team cut" : "4 rounds, cut after round 2"}</small></button>
+          <button class="hbtn" id="crPrac"><b>Practice round</b><small>All 18 — lowers pressure</small></button>
+          <button class="hbtn" id="crPracSim"><b>Quick practice</b><small>Range game · up to 85%</small></button>
           <button class="hbtn" id="crSkip"><b>Skip this week</b><small>Rest and train — the event is simulated</small></button>${this.simAheadBtn()}</div>`
         : `<p class="msub">You're not in this week's field (${e.kind === "major" ? "majors invite the world top 50, this season's PGA Tour winners and past champions" : e.kind === "ncaa" ? "your team didn't advance from regionals" : "playoff fields come from the season points list"}).</p>
            <div class="homeBtns"><button class="hbtn" id="crSkip"><b>Sim the week</b><small>Train at home while it's played</small></button>${this.simAheadBtn()}</div>`}
@@ -2004,7 +2007,7 @@
       }));
       document.querySelectorAll("[data-staff]").forEach((b) => (b.onclick = () => {
         const k = b.dataset.staff, i = +b.dataset.i, sal = D.STAFF[k].tiers[i][1];
-        if (i > st.staff[k] && st.money < sal * 2) { Golf.UI.toast(`You need at least ${money(sal * 2)} (two weeks' wages) to hire them`, 2400); return; }
+        if (i > st.staff[k] && st.money < sal * 2) { Golf.UI.toast(`Need ${money(sal * 2)}`, 2400); return; }
         st.staff[k] = i; this.save(); this.showHub("gear");
       }));
     },
@@ -2085,7 +2088,7 @@
         <h3>Offers</h3>${st.offers.filter((o) => o.nil).length ? st.offers.map((o, i) => o.nil ? `<div class="crSp"><b>${esc(o.name)}</b><span>${money(o.amount)} this season</span><button class="btn" data-acc="${i}">Sign</button><button class="btn alt" data-dec="${i}">Decline</button></div>` : "").join("") : '<p class="msub">No open offers — play well.</p>'}`;
       return `<div class="msub">Real brand names, original badge artwork. One sponsor per category; paid weekly.</div>
         <h3>Your sponsors</h3>${st.sponsors.length ? st.sponsors.map((s) => `<div class="crSp">${this.badge(s.id)}<b>${esc(S(s.id).name)}</b><span>${money(s.amount)}/yr · ${s.years} season${s.years > 1 ? "s" : ""} left${s.req ? `<br><small>Must: ${this.reqText(s.req)} — ${this.obl()[s.req[0]] || 0}/${s.req[1]} · Bonus: win ${money(s.bonus.win)}, major ${money(s.bonus.major)}, top-10 ${money(s.bonus.top10)}</small>` : ""}</span></div>`).join("") : '<p class="msub">None yet — play well and offers will come.</p>'}
-        <h3>Offers</h3>${st.offers.length ? st.offers.map((o, i) => `<div class="crSp">${this.badge(o.id)}<b>${esc(S(o.id).name)}</b><span>${money(o.amount)}/yr for ${o.years} seasons${o.req ? `<br><small>Must: ${this.reqText(o.req)} each season (miss = fine + pay cut) · bonus per win ${money(o.bonus.win)}</small>` : ""}</span><button class="btn" data-acc="${i}">Sign</button><button class="btn alt" data-dec="${i}">Decline</button></div>`).join("") : '<p class="msub">No open offers.</p>'}`;
+        <h3>Offers</h3>${st.offers.length ? st.offers.map((o, i) => `<div class="crSp">${this.badge(o.id)}<b>${esc(S(o.id).name)}</b><span>${money(o.amount)}/yr for ${o.years} seasons${o.req ? `<br><small>Must: ${this.reqText(o.req)} each season · win bonus ${money(o.bonus.win)}</small>` : ""}</span><button class="btn" data-acc="${i}">Sign</button><button class="btn alt" data-dec="${i}">Decline</button></div>`).join("") : '<p class="msub">No open offers.</p>'}`;
     },
     wire_spons() {
       const st = this.st;
@@ -2135,7 +2138,7 @@
         ${ev.warmRound === ev.round ? `<div class="msub">Warm-up: ${ev.warm > 0.6 ? "dialed in — calmer opening holes" : ev.warm > 0.3 ? "a few loose ones" : "rusty — nerves early"}</div>` : `<div class="btns"><button class="btn mini" id="crWarm">Warm up on the range first (4 balls)</button></div>`}
         <div class="homeBtns">
           <button class="hbtn" data-mode="all"><b>Play it out</b><small>All 18 holes by hand</small></button>
-          <button class="hbtn" data-mode="key"><b>Key moments</b><small>4 holes by hand (different ones each day), the rest simulated — plus a spotlight on 18 if it decides the cut or the title</small></button>
+          <button class="hbtn" data-mode="key"><b>Key moments</b><small>4 holes + key moments</small></button>
           <button class="hbtn" data-mode="sim"><b>Sim round</b><small>Simulate the whole round</small></button></div>
         ${tb ? `<div class="lbl">TEAM STANDINGS (best 4 of 5)</div><table class="crTbl">${tb.slice(0, 8).concat(tb.slice(0, 8).some((t) => t.mine) ? [] : tb.filter((t) => t.mine)).map((t) => `<tr class="${t.mine ? "me" : ""}"><td>${t.pos}</td><td>${esc(t.school)}</td><td>${tp(t.tot)}</td></tr>`).join("")}</table><div class="lbl">INDIVIDUAL</div>` : ""}
         ${this.boardTable(rows)}

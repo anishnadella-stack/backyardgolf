@@ -216,6 +216,7 @@
   };
 
   const DIFFICULTY = {
+    // field: strokes per round the AI gains; swing: tighter timing windows; pressure: nerves in contention
     rookie: { name: "Rookie", field: -0.6, swing: 0.9, pressure: 0.75, money: 1.15 },
     pro: { name: "Pro", field: 0.9, swing: 1.08, pressure: 1.2, money: 0.9 },
     legend: { name: "Legend", field: 1.9, swing: 1.18, pressure: 1.45, money: 0.75 },

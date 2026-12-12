@@ -108,7 +108,7 @@
       const st = this.st, M = this.market(), c = M.cands.find((x) => x.id === id); if (!c || c.asked) return;
       c.asked = true;
       const pay = Math.round(c.salary * (sweet ? 1.25 : 1));
-      if (st.money < pay * 2) { c.asked = false; Golf.UI.toast(`You need ${money(pay * 2)} (two weeks' wages) to make that offer`, 2400); return; }
+      if (st.money < pay * 2) { c.asked = false; Golf.UI.toast(`Need ${money(pay * 2)}`, 2400); return; }
       if (rnd() < this.offerChance(c, sweet)) {
         const T = this.team(); if (T[c.role]) this.news(`${st.name} parts ways with ${T[c.role].name}`, `${T[c.role].title} replaced.`, "press");
         T[c.role] = { ...c, salary: pay, rel: 65 }; st.staff[c.role] = c.tier;
@@ -147,7 +147,7 @@
       const fx = { coach: "Swing growth", pcoach: "Putting growth", caddie: "Calmer under pressure, course knowledge", manager: "Sponsor offers", social: "Followers & image control" };
       return `<div class="msub">${esc(this.personaLabel())} · ${fmtK(I.followers)} followers · likeability ${Math.round(this.likeability())}/100 — staff pick who they work for. Villains get clutch; favourites get options.</div>
         <div class="teamGrid">${ROLES.map((r) => { const s = T[r]; return `<div class="teamCard ${s ? "" : "empty"}"><div class="lbl">${D.STAFF[r].name.toUpperCase()}</div>${s ? `<b>${esc(s.name)}</b><small>${esc(s.title)} · ${money(s.salary)}/wk${s.pct ? ` + ${Math.round(s.pct * 100)}%` : ""}</small><div class="msub">Rapport ${rel(s.rel)} · likes ${s.want === "any" ? "anyone" : s.want === "hero" ? "good guys" : "edgy players"}</div><button class="btn mini alt" data-fire="${r}">Let go</button>` : `<b>Vacant</b><small>${fx[r]}</small>`}</div>`; }).join("")}</div>
-        <div class="setupRow"><div class="lbl">AVAILABLE NOW <small>new names every 5 weeks · one offer each</small></div><div class="candList">${M.cands.map((c) => {
+        <div class="setupRow"><div class="lbl">AVAILABLE NOW <small>refreshes every 5 weeks</small></div><div class="candList">${M.cands.map((c) => {
           const ch = Math.round(this.offerChance(c) * 100);
           return `<div class="cand ${c.asked ? "asked" : ""}"><div><b>${esc(c.name)}</b> <small>${esc(D.STAFF[c.role].name)} · ${esc(c.title)}</small><div class="msub">${money(c.salary)}/wk${c.pct ? ` + ${Math.round(c.pct * 100)}%` : ""} · wants ${c.want === "any" ? "results" : c.want === "hero" ? "a good guy" : "a player with an edge"}${c.declined ? ` · <i>"${esc(c.declined)}"</i>` : ""}</div></div>
             ${c.asked ? `<span class="tag">${c.declined ? "Declined" : ""}</span>` : `<div class="candBtns"><button class="btn mini" data-hire="${c.id}">Offer <small>${ch}%</small></button><button class="btn mini alt" data-hire2="${c.id}">+25% pay <small>${Math.round(this.offerChance(c, 1) * 100)}%</small></button></div>`}</div>`; }).join("")}</div></div>`;
@@ -337,7 +337,7 @@
     apparelUI() {
       const W = this.wardrobe(), st = this.st;
       const fx = (f) => Object.entries(f).map(([k, v]) => (k === "pot" ? `Potential +${v}` : `${ATTR_N[k]} +${v}`)).join(" · ");
-      return `<div class="setupRow"><div class="lbl">APPAREL & ACCESSORIES <small>bonuses apply while worn · potential raises your ceiling</small></div>
+      return `<div class="setupRow"><div class="lbl">APPAREL & ACCESSORIES <small>active while worn</small></div>
         ${Object.entries(D.APPAREL_SLOTS).map(([slot, nm]) => `<div class="appRow"><div class="appSlot">${nm}</div><div class="opts">${D.APPAREL[slot].map(([id, n, price, f, blurb, brand]) => {
           const own = W.own.includes(id), on = W.wear[slot] === id;
           return `<button class="opt mini ${on ? "on" : ""}" data-app="${slot}:${id}" title="${esc(blurb)}">${esc(n)} <small>${own ? (on ? "Wearing" : "Owned") : money(price)} · ${fx(f)}</small></button>`; }).join("")}</div></div>`).join("")}</div>`;
@@ -413,7 +413,7 @@
     if (e && e.course) try { this.coursePreview($("crPrev"), e.course, (COURSES.find((x) => x.id === e.course) || { holes: [] }).holes.findIndex((h, i, arr) => h.par === 3 && i > arr.length / 2) >= 0 ? (COURSES.find((x) => x.id === e.course)).holes.findIndex((h, i, arr) => h.par === 3 && i > arr.length / 2) : 17); } catch (x) { console.warn("preview", x); }
     document.querySelectorAll("[data-mq]").forEach((b) => (b.onclick = () => this.mondayQ(b.dataset.mq)));
     const play = $("crPlay");
-    if (play && st.injury && st.injury.weeks > 0 && st.injury.mode === "rest") { play.classList.add("dim"); play.onclick = () => Golf.UI.toast("You're resting an injury — skip the week (or change your mind in Training)", 2600); }
+    if (play && st.injury && st.injury.weeks > 0 && st.injury.mode === "rest") { play.classList.add("dim"); play.onclick = () => Golf.UI.toast("Resting injury", 2600); }
   };
 
   // ================================================================== bag chooser (shown before rounds)
