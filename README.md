@@ -27,6 +27,7 @@ Each hole opens with a flyover; click or press Space to skip it. The **⌨ Contr
 | Change club | **E** club up (longer) · **Q** club down (shorter), or click the club card for the full bag |
 | Shot type | **Z / X** cycle through the shot types this club and lie allow (the yellow box on top of the club card; click it to cycle) |
 | Practice swing | **C** toggles practice mode: swings show your tempo and path on the dial but don't hit the ball |
+| Calibrate swing | **K** (or Menu → Calibrate swing timing): 8 natural full swings set your personal tempo and path centre, saved for every round |
 | Penalty relief | Click an option or press **1–4** to preview the drop, then **Enter** to confirm or **Esc** to go back |
 | Green reading | Turns on automatically when you putt on the green; G turns it off and on |
 | Look around / zoom | Right-drag / mouse wheel |
@@ -311,7 +312,7 @@ Change values in `js/config.js` and reload. The clubs recalibrate automatically.
   - Paths: High School Phenom (Mini Tour, high ceiling), College / PGA Tour U (Korn Ferry), Mini Tour Grinder. Ladder: Mini Tour top 5 → Korn Ferry, KFT top 20 → PGA Tour, PGA top 100 keep cards.
   - 14-event seasons: 8 regular, 4 majors (set up harder), 2 playoffs (top 70 → top 30). 18-course pool, ~14 used per year.
   - 4 rounds, cut after R2, live leaderboard HUD. Each round: Play it out / Key moments / Sim. Sunday back nine is hand-played unless you sim the round. Quitting mid-round sims the rest.
-  - Practice rounds: all 18 holes = full course knowledge and up to 35% less pressure (lower heart rate) that week.
+  - Practice rounds give course knowledge (9+ holes = 100%, quick sim = 50%).
   - Field of real pros (ratings are game estimates from public stats), world ranking (top 50 → majors), season points, form, rivalries.
   - Pressure meter: tighter perfect window, tempo wobble, spinless spin shots; softened by composure, caddie, course knowledge.
   - Money buys equipment tiers (stock / tour-fitted / custom; distance / spin / control balls) that change the numbers in Career only. Staff: coach, caddie, manager with weekly salaries. Sponsors use real names with original badge art.
@@ -384,21 +385,13 @@ Every course, including existing ones, tour approximations, traced plans and any
   - `node tools/validate-courses.js` is the quality gate.
   - `tools/osm-import.js` converts OpenStreetMap golf features to traced plans.
 
-## Swing calibration, harder career, real-course pass (Dec 11)
-- **Swing calibration:** press **K** on any hole (or Menu → Calibrate swing timing) and take 8 relaxed swings. No ball is hit. The timing window then centres on your natural tempo and corrects mouse/trackpad drift. The window stays the same width, so it isn't easier.
-- **Harder career:**
-  - On Pro, the field scores about 0.9 strokes per round better.
-  - Timing windows and pressure are tighter, and prize money is slightly lower.
-  - Only the top 3 on the mini tour are promoted, and attributes grow more slowly.
-- **Accuracy fixes:**
-  - Nothing grows on playing surfaces any more (no shrubs on greens). Greenside bunkers can no longer vanish into water, and hazards can sit behind greens (`"g+N"` positions).
-  - Augusta: 12 Golden Bell is rebuilt (shallow diagonal green, creek, front bunker, two back bunkers, azalea bank behind). 5, 7, 11 and 13 have their bunkers where they really are, and 16's green falls towards the pond.
-  - Other signature holes in `course-designs.js`: Pebble 6/7/8/17/18, St Andrews 1/11/17/18, Riviera 6 (bunker inside the green) and 10, Shinnecock 7 redan, PGA West 17 and Southwind 11 (true island greens, `ISL` flag), Kiawah 17, Straits 17, Harbour Town 18, TPC Scottsdale 16, Sawgrass 16 and 18, Pinehurst 18.
-- **Hole-by-hole pass using published course guides (AP, USGA/PGA of America, GolfPass, club sites):**
-  - Fully re-checked: Pinehurst No. 2, Shinnecock Hills, Torrey Pines South, Royal Birkdale (2026 routing, par 70), Quail Hollow, Muirfield Village, TPC Scottsdale (island 15th), Aronimink (2026 routing, par 70), Bellerive.
-  - Signature-hole fixes: Riviera, Harbour Town, PGA National (Bear Trap), Colonial (Horrible Horseshoe).
-  - Already matched their real layouts: Augusta (after these fixes), TPC Sawgrass (traced from the course map), Pebble Beach, St Andrews and Oakmont (hand-built), plus Bethpage, Carnoustie, Whistling Straits and Kiawah.
-  - The remaining tour courses keep their scorecard pars/yardages with approximate hazard sides.
+## Real 3D models (trees, azaleas, grandstands)
+- `pine.glb`, `liveoak.glb`, `magnolia.glb`, `palm.glb`, `azalea.glb` and `grandstand.glb` are binary glTF models built by `make-models.py` (with leaf, needle and frond textures from `make-textures.py`; numpy + Pillow). Rebuild them with `python3 make-models.py`.
+- `gltf-loader.js` is three.js r149's GLTFLoader converted to a classic script; `models.js` loads the models once and `scene.js` instances them (pines, live oaks — also used for oaks, maples and rounded trees — magnolias with blossoms, palms, flowering azaleas, and the gallery grandstands on High quality).
+- The models load over http(s) (GitHub Pages, or `python3 -m http.server`). Opened straight from disk (file://) or on Low graphics quality, the game keeps its generated meshes; if the models finish loading after a hole is drawn, its trees and bushes are swapped in place.
+- `model-preview.html` shows all six models side by side.
 
-### Ryder Cup venues
-Adare Manor (2027), Le Golf National (2018), Marco Simone (2023) and Hazeltine (2016/2028) are now real courses, alongside Bethpage and Whistling Straits. The Ryder Cup rotates through them by year and home side.
+## Course accuracy pass (Dec 2026)
+- Every real course now follows its most recent tournament scorecard (par and yardage per hole) and its signature features: Augusta (Golden Bell, Amen Corner), Sawgrass, Pebble Beach (hourglass 17th, the 8th's chasm), St Andrews (Road Hole, Hell Bunker), Oakmont (Church Pews, Sahara), Pinehurst, Shinnecock (Redan 7th), Bethpage Black, Carnoustie (Hogan's Alley, Barry Burn), Royal Birkdale (2026 Open), Whistling Straits, Kiawah, Torrey Pines, Riviera (bunker in the 6th green, split 8th), Quail Hollow, Muirfield Village, Bay Hill, Harbour Town (lighthouse), East Lake, TPC Scottsdale (stadium 16th, island 15th), PGA National (Bear Trap), Kapalua, Waialae (redan 17th), PGA West (Alcatraz), Bellerive, Aronimink, Colonial (Horseshoe), Memorial Park, Doral (peninsula 15th), TPC Louisiana, Innisbrook (Snake Pit), TPC San Antonio, Craig Ranch (enclosed 17th), River Highlands, Deere Run, Detroit GC, Twin Cities, Sedgefield, Southwind (island 11th), Sea Island, Black Desert.
+- New hazard forms in courses.js / courses-tour.js: `"g+N"` positions past the green, `def.corner` for where a dogleg bends, `["sand", ...]` raw waste/big bunkers, `["pews", ...]` Church Pews, `["pit", ...]` a bunker inside the green, `["stand", ...]` hand-placed grandstands, a `lighthouse` landmark, and an optional 5th element on tour holes for per-hole detail (`haz`, `hazOnly`, `marks`, `design`, `green`, `dog2`).
+- Shapes, contours and exact bunker outlines remain our own approximations from public hole guides and yardage books.

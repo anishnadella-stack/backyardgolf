@@ -583,7 +583,10 @@ body.atHome.attractOn #attractCap { display: flex; flex-direction: column; gap: 
 .hbtn.dim { opacity: .45; }
 .appRow { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: start; margin: 4px 0; } .appSlot { font-weight: 700; font-size: 12px; padding-top: 6px; opacity: .8; }
 .loadEdit { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; } .ldRow { display: flex; gap: 6px; align-items: center; } .ldRow .crIn { max-width: 190px; }
-#calibHud { position: fixed; left: 50%; bottom: 128px; transform: translateX(-50%); z-index: 40; background: rgba(10,22,16,.88); border: 1px solid rgba(126,211,107,.5); border-radius: 12px; padding: 8px 14px; color: #e8f0ea; font: 12px/1.4 Inter, system-ui, sans-serif; display: flex; gap: 12px; align-items: center; letter-spacing: .04em; }
-#calibHud b { color: #7ed36b; } #calibHud small { color: #9db3a5; }
-#calibHud i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 2px; background: rgba(255,255,255,.18); }
-#calibHud i.on { background: #7ed36b; box-shadow: 0 0 6px #7ed36b; }
+
+#calibHud { left: 50%; top: 78px; transform: translateX(-50%); background: rgba(30,90,160,.92); padding: 6px 14px; border-radius: 14px; font-weight: 900; letter-spacing: 1px; font-size: 12px; display: flex; align-items: center; gap: 8px; }
+#calibHud.hidden { display: none; }
+#calibHud .cdots { display: inline-flex; gap: 4px; }
+#calibHud .cdots i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #fff; display: inline-block; }
+#calibHud .cdots i.on { background: #fff; }
+#calibHud .cx { font-weight: 600; opacity: .8; letter-spacing: 0; }

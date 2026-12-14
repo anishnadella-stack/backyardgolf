@@ -459,9 +459,11 @@
 
     if (style === "pot") {
       // links: one to three small, deep, steep-faced pots instead of one large shape
-      const n = kind === "cross" ? 3 : Math.min(3, Math.max(1, Math.round((a * b) / 14)));
+      // a single big authored bunker (Hell Bunker, the Coffins...) stays one large revetted bunker
+      const big = kind !== "cross" && a * b >= 30;
+      const n = big ? 1 : kind === "cross" ? 3 : Math.min(3, Math.max(1, Math.round((a * b) / 14)));
       for (let k = 0; k < n; k++) {
-        const off = n === 1 ? 0 : ((k / (n - 1)) - 0.5) * a * 1.5, r0 = 1.8 + rng() * 1.1;
+        const off = n === 1 ? 0 : ((k / (n - 1)) - 0.5) * a * 1.5, r0 = big ? Math.sqrt(a * b) * 0.78 : 1.8 + rng() * 1.1;
         const lob = [{ x: 0, y: 0, a: r0 * (1 + rng() * 0.25), b: r0 * (0.85 + rng() * 0.2), rot: rng() * 0.8 }];
         const sh = radialShape(lob, { N: 64, k: 0.3, jag: P.jag, rng, center: { x: 0, y: 0 } });
         // flatten the revetted face side a touch
