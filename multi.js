@@ -144,10 +144,13 @@
     effectiveHost(r = this.room) {
       if (!r || !r.players) return null;
       if (r.players[r.host] && r.players[r.host].connected !== false) return r.host;
-      const ids = (r.order || Object.keys(r.players)).filter((id) => r.players[id] && r.players[id].connected !== false);
+      const ids = (r.order || Object.keys(r.players)).filter((id) => this.on(id, r));
       return ids.sort()[0] || r.host;
     },
     isHost() { return this.effectiveHost() === this.me; },
+    /** In the game right now: connected and not skipped by the shot clock. */
+    on(id, r = this.room) { const p = r && r.players && r.players[id]; return !!p && p.connected !== false && !p.away; },
+    clockSecs(r = this.room) { const c = r && r.setup && r.setup.clock; return c === 0 ? 0 : c || 45; },
     fmt(r = this.room) { return (r && r.setup && r.setup.format) || "stroke"; },
     F(r = this.room) { return FORMATS[this.fmt(r)]; },
     teamOf(id, r = this.room) { return (r.players[id] && r.players[id].team) || "A"; },
@@ -232,7 +235,7 @@
       const member = r.players && r.players[this.me];
       if (!member && r.status !== "lobby") throw new Error("That game has already started.");
       if (!member && Object.keys(r.players || {}).length >= 4) throw new Error("That game is full (4 players).");
-      if (member) await N.update(`rooms/${code}/players/${this.me}`, { connected: true });
+      if (member) await N.update(`rooms/${code}/players/${this.me}`, { connected: true, away: false });
       else { const used = Object.values(r.players || {}).map((p) => p.color); await N.set(`rooms/${code}/players/${this.me}`, { ...this.playerEntry(COLORS.find((c) => !used.includes(c)) || COLORS[5]), team: Object.keys(r.players || {}).length % 2 ? "B" : "A" }); }
       this.enter(code);
     },
@@ -243,10 +246,34 @@
       N.onDisconnectSet(`rooms/${code}/players/${this.me}/connected`, false);
       this.unsub && this.unsub();
       this.unsub = N.on(`rooms/${code}`, (r) => this.onRoom(r));
+      clearInterval(this._tick); this._tick = setInterval(() => this.tick(), 250);
+    },
+
+    // ---------------------------------------------------------------- shot clock
+    /** Skip a player who ran out the clock: they sit out (like a dropped player) until they tap "I'm back". */
+    async skip(uid) {
+      const r = this.room; if (!r || r.turn !== uid || this._skipping) return;
+      this._skipping = true;
+      try {
+        const r2 = { ...r, players: { ...r.players, [uid]: { ...r.players[uid], away: true } } };
+        await Golf.Net.update(`rooms/${this.code}`, { [`players/${uid}/away`]: true, turn: this.nextTurn(r.balls || {}, r2) });
+        if (uid === this.me) { this.myTurnShown = false; Golf.UI.toast("Out of time — tap I'm back to rejoin", 2400); }
+      } finally { this._skipping = false; }
+    },
+    back() { if (this.code) Golf.Net.update(`rooms/${this.code}/players/${this.me}`, { away: false }); },
+    tick() {
+      const r = this.room, el = $("mpClock"), cs = this.clockSecs(r);
+      if (!r || r.status !== "playing" || !cs || !r.turn || !this.turnAt) { if (el) el.textContent = ""; return; }
+      const left = Math.max(0, cs - (Date.now() - this.turnAt) / 1000), G = Golf.Game.state;
+      if (el) { el.textContent = `${Math.ceil(left)}s`; el.className = left <= 10 ? "low" : ""; }
+      const big = $("mpUp");
+      if (big && r.turn === this.me) big.dataset.clock = left <= 10 ? Math.ceil(left) : "";
+      // my own clock: only while I'm standing over the ball (not mid-swing or while the ball is moving)
+      if (r.turn === this.me && left <= 0 && !this.pending && ["address", "rest", "intro"].includes(G.state) && (!Golf.Swing || Golf.Swing.phase === "idle" || !Golf.Swing.phase)) this.skip(this.me);
     },
     async leave(silent) {
       const N = Golf.Net, code = this.code;
-      this.unsub && this.unsub(); this.unsub = null; this.code = null; this.room = null; this.clearGhosts(); this.hud(null);
+      clearInterval(this._tick); this.unsub && this.unsub(); this.unsub = null; this.code = null; this.room = null; this.clearGhosts(); this.hud(null);
       if ($("mpChat")) $("mpChat").classList.add("hidden"); this._chatLast = undefined;
       if (code && N.online) {
         try {
@@ -266,11 +293,13 @@
         <div class="codeBig">${this.code}</div><div class="msub" style="text-align:center">Friends join with this code</div>
         <div class="msub" style="text-align:center">${esc(c.name)} · ${holes} · ${esc(Golf.Course.TEES[r.setup.tees].name)} tees · ${esc((Golf.Env.WEATHER[r.setup.weather] || Golf.Env.WEATHER.clear).name)}</div>
         <div class="setupRow"><div class="lbl">FORMAT</div><div class="opts">${Object.entries(FORMATS).map(([k, f]) => `<button class="opt ${this.fmt(r) === k ? "on" : ""}" data-fmt="${k}" ${host ? "" : "disabled"}><b>${f.name}</b><small>${f.desc}</small></button>`).join("")}</div></div>
+        <div class="setupRow"><div class="lbl">SHOT CLOCK</div><div class="opts">${[0, 30, 45, 60].map((k) => `<button class="opt ${this.clockSecs(r) === k ? "on" : ""}" data-clock="${k}" ${host ? "" : "disabled"}><b>${k ? k + "s" : "Off"}</b></button>`).join("")}</div></div>
         <div class="plist">${ids.map((id) => { const tm = this.teamOf(id, r); return `<div class="pl"><i style="background:${r.players[id].color}"></i>${esc(r.players[id].name)}${id === r.host ? ' <small>host</small>' : ""}${id === this.me ? ' <small>you</small>' : ""}${this.F(r).team ? ` <button class="teamTag" data-team="${id}" style="background:${TEAMS[tm].color}" ${host || id === this.me ? "" : "disabled"}>${TEAMS[tm].name}</button>` : ""}</div>`; }).join("")}</div>
         ${this.F(r).team ? '<div class="msub" style="text-align:center">Tap a team badge to switch teams</div>' : ""}
         <div class="btns">${host ? `<button class="btn" id="lbStart">Start (${ids.length} player${ids.length > 1 ? "s" : ""})</button>` : '<div class="msub">Waiting for the host to start…</div>'}<button class="btn alt" id="lbLeave">Leave</button></div>`, true);
       if (host) $("lbStart").onclick = () => this.start();
       document.querySelectorAll("[data-fmt]").forEach((b) => (b.onclick = () => host && Golf.Net.update(`rooms/${this.code}/setup`, { format: b.dataset.fmt })));
+      document.querySelectorAll("[data-clock]").forEach((b) => (b.onclick = () => host && Golf.Net.update(`rooms/${this.code}/setup`, { clock: +b.dataset.clock })));
       document.querySelectorAll("[data-team]").forEach((b) => (b.onclick = () => { const id = b.dataset.team; Golf.Net.update(`rooms/${this.code}/players/${id}`, { team: this.teamOf(id, r) === "A" ? "B" : "A" }); }));
       $("lbLeave").onclick = () => this.leave();
     },
@@ -321,6 +350,8 @@
         if (s.uid !== this.me && s.pos === this.holePos) this.replayShot(s);
       }
       this.syncGhosts();
+      const tk = `${r.hole && r.hole.pos}|${r.turn}|${Object.keys(r.shots || {}).length}`;
+      if (tk !== this.turnKey) { this.turnKey = tk; this.turnAt = Date.now() + (r.turn === this.me ? 0 : 3000); }   // others get a beat for the replay
       // my turn?
       const mine = r.balls && r.balls[this.me];
       if (r.turn === this.me && mine && !mine.holed && !this.pending) {
@@ -328,7 +359,7 @@
           this.myTurnShown = true; this.endWatch();
           if (!mine.atTee) { G.ball = { x: mine.x, y: mine.y, z: mine.z }; G.strokes = mine.strokes; }
           if (G.state === "address" || G.state === "rest") game.toAddress();
-          Golf.UI.toast("Your turn", 1400);
+          this.turnAt = Date.now(); Golf.UI.toast("Your turn", 1400);
         }
       } else if (r.turn !== this.me) this.myTurnShown = false;
       this.hud(r);
@@ -387,7 +418,7 @@
      */
     scrambleResolve(balls, r = this.room) {
       const team = this.teamOf(this.me, r), pin = Golf.Game.state.hole.pin, scores = {};
-      const mates = (r.order || []).filter((id) => this.teamOf(id, r) === team && r.players[id] && r.players[id].connected !== false);
+      const mates = (r.order || []).filter((id) => this.teamOf(id, r) === team && this.on(id, r));
       if (!mates.every((id) => balls[id] && (balls[id].done || balls[id].holed))) return { balls, scores };
       const rank = { green: 0, fringe: 1, fairway: 1, firstCut: 2, tee: 2, rough: 3, deep: 4, bunker: 4 };
       const best = mates.map((id) => balls[id]).sort((a, b) => (a.strokes - b.strokes) || ((b.holed ? 1 : 0) - (a.holed ? 1 : 0)) ||
@@ -400,7 +431,7 @@
     /** Honor on the tee (order), then whoever is furthest from the hole. Skips holed / disconnected players. */
     nextTurn(balls, r = this.room) {
       const pin = Golf.Game.state.hole.pin;
-      const live = (r.order || []).filter((id) => balls[id] && !balls[id].holed && !balls[id].done && r.players[id] && r.players[id].connected !== false);
+      const live = (r.order || []).filter((id) => balls[id] && !balls[id].holed && !balls[id].done && this.on(id, r));
       if (!live.length) return null;
       const onTee = live.filter((id) => balls[id].atTee);
       if (onTee.length) return onTee[0];
@@ -408,10 +439,14 @@
     },
     hostDuties(r) {
       if (r.status !== "playing" || !r.balls || this._hostBusy) return;
-      const N = Golf.Net, live = (r.order || []).filter((id) => r.players[id] && r.players[id].connected !== false);
+      const N = Golf.Net, live = (r.order || []).filter((id) => this.on(id, r));
       // stuck turn (player left or already holed) -> repair
       const t = r.turn;
-      if (t && (!r.players[t] || r.players[t].connected === false || (r.balls[t] && r.balls[t].holed))) { N.update(`rooms/${this.code}`, { turn: this.nextTurn(r.balls, r) }); return; }
+      if (t && (!this.on(t, r) || (r.balls[t] && r.balls[t].holed))) { N.update(`rooms/${this.code}`, { turn: this.nextTurn(r.balls, r) }); return; }
+      if (!t && live.some((id) => r.balls[id] && !r.balls[id].holed && !r.balls[id].done)) { N.update(`rooms/${this.code}`, { turn: this.nextTurn(r.balls, r) }); return; }
+      // shot clock backstop: a player whose own clock never fired (tab asleep) is skipped after a grace period
+      const cs = this.clockSecs(r);
+      if (cs && t && this.turnAt && t !== this.me && Date.now() - this.turnAt > (cs + 20) * 1000) { this.skip(t); return; }
       // everyone (still connected) holed -> next hole or finish
       if (live.length && live.every((id) => r.balls[id] && r.balls[id].holed)) {
         this._hostBusy = true;
@@ -613,10 +648,12 @@
         const p = r.players[id] || { name: "?", color: "#fff" }, b = (r.balls || {})[id] || {};
         const tot = Object.entries((r.scores || {})[id] || {}).reduce((a, [hi, s]) => a + s - COURSES[r.setup.ci].holes[+hi].par, 0);
         const tm = this.F(r).team ? `<em class="tmDot" style="background:${TEAMS[this.teamOf(id, r)].color}"></em>` : "";
-        return `<div class="mpRow ${r.turn === id ? "turn" : ""} ${p.connected === false ? "off" : ""}">${tm}<i style="background:${p.color}"></i><span>${esc(p.name)}</span><small>${b.holed ? "✓" : b.done ? "…" : b.strokes || 0}</small><b>${tot === 0 ? "E" : tot > 0 ? "+" + tot : tot}</b></div>`;
+        return `<div class="mpRow ${r.turn === id ? "turn" : ""} ${p.connected === false || p.away ? "off" : ""}">${tm}<i style="background:${p.color}"></i><span>${esc(p.name)}</span><small>${b.holed ? "✓" : b.done ? "…" : b.strokes || 0}</small><b>${tot === 0 ? "E" : tot > 0 ? "+" + tot : tot}</b></div>`;
       }).join("") + (this.F(r).match ? `<div class="mpMatch">${esc(this.matchTable(r).text)}</div>` : this.fmt(r) === "scramble" ? `<div class="mpMatch">${this.sides(r).map((s) => `${esc(s.name)} ${this.fmtTp(this.sideTotal(r, s))}`).join(" · ")}</div>` : "");
       const t = r.turn === this.me ? '<div class="mpTurn you">YOUR TURN</div>' : r.turn ? `<div class="mpTurn">${esc(this.nameOf(r.turn))} to play</div>` : '<div class="mpTurn">Hole finished</div>';
-      el.innerHTML = `${t}<div class="mpCode">Game ${this.code} · ${esc(this.F(r).name)}</div>${rows}`;
+      const meP = r.players[this.me] || {};
+      el.innerHTML = `${t}<span id="mpClock"></span><div class="mpCode">Game ${this.code} · ${esc(this.F(r).name)}</div>${rows}${meP.away ? '<button class="btn" id="mpBack">I\'m back</button>' : ""}`;
+      if ($("mpBack")) $("mpBack").onclick = () => this.back();
       let up = $("mpUp");
       if (!up) { up = document.createElement("div"); up.id = "mpUp"; $("game").appendChild(up); }
       const done = !r.turn;

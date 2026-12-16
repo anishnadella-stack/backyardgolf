@@ -31,6 +31,7 @@
 
     init() {
       const P = this.loadPrefs();
+      if (P.swingCal && Golf.Swing) Golf.Swing.cal = P.swingCal;
       Golf.Clubs.bagIds = P.bag || Golf.Clubs.DEFAULT_BAG;
       Golf.Clubs.init("tour");
       Golf.Env.reset();
@@ -49,7 +50,6 @@
       Golf.Swing.onCancel = (why) => { Golf.Golfer.resetAddress(); Golf.UI.toast(why === "slow" ? "Backswing too slow — swing cancelled" : "Swing cancelled"); };
       Golf.Swing.onClick = (x, y) => { const p = Golf.Scene.pick(x, y, G.hole); if (p) this.setTarget(p, true); };
       if (P.settings) this.applySettings(P.settings, true);
-      if (P.swingCal && P.swingCal.tempo) Golf.Swing.cal = { tempo: +P.swingCal.tempo, path: +P.swingCal.path || 0 };
       Golf.Online.boot();
       this.last = performance.now();
       requestAnimationFrame((t) => this.loop(t));
@@ -181,42 +181,12 @@
 
     endIntro() {
       if (G.state !== "intro") return;
+      if (!this.prefs.swingCal && !this.prefs.calHint && G.mode === "round") { this.savePrefs({ calHint: 1 }); setTimeout(() => Golf.UI.toast("Tip: K calibrates your swing", 5000), 1500); }
       $("skipHint").classList.add("hidden");
       if (G.pendingCut) { const cut = G.pendingCut; G.pendingCut = null; if (this.cutaway(cut)) return; }
       G.state = "address";
       this.addressCamera(false);
       this.markPred();
-      if (!Golf.Swing.cal && !this.prefs.calibTip && G.mode !== "attract") {
-        this.savePrefs({ calibTip: true });
-        setTimeout(() => Golf.UI.toast("Tip: press K to calibrate the swing timing to your mouse or trackpad (8 practice swings)", 4800), 1800);
-      }
-    },
-
-    // ------------------------------------------------------------------ swing timing calibration
-    startCalibration() {
-      if (G.state !== "address" || Golf.Swing.phase !== "idle") { Golf.UI.toast("Calibrate from address", 1500); return; }
-      Golf.UI.close && Golf.UI.close();
-      G.calib = { swings: [], need: 8 };
-      Golf.UI.calibHud(G.calib);
-      Golf.UI.toast("Calibration: make 8 smooth, natural full swings (Esc cancels)", 3200);
-    },
-    cancelCalibration() { G.calib = null; Golf.UI.calibHud(null); Golf.UI.toast("Calibration cancelled", 1400); },
-    calibSwing(sw) {
-      const C = G.calib;
-      Golf.Audio.whoosh(sw.power); Golf.Golfer.startFollow(sw.power);
-      G.practiceBusy = true;
-      setTimeout(() => { Golf.Golfer.resetAddress(); G.practiceBusy = false; }, 1100);
-      if (sw.power < 0.6) { Golf.UI.toast("Take a fuller swing (60%+ power)", 1400); return; }
-      C.swings.push({ t: sw.downswingTime, a: sw.rawAng || 0 });
-      Golf.UI.calibHud(C);
-      if (C.swings.length < C.need) return;
-      const med = (arr) => { const v = arr.slice().sort((a, b) => a - b); const n = v.length; return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2; };
-      // trimmed medians: drop the 2 fastest and 2 slowest
-      const ts = C.swings.map((x) => x.t).sort((a, b) => a - b).slice(2, -2), as = C.swings.slice().sort((a, b) => a.t - b.t).slice(2, -2).map((x) => x.a);
-      const cal = { tempo: +U.clamp(med(ts), 0.12, 0.6).toFixed(3), path: +U.clamp(med(as), -0.12, 0.12).toFixed(3) };
-      Golf.Swing.cal = cal; this.savePrefs({ swingCal: cal });
-      G.calib = null; Golf.UI.calibHud(null);
-      Golf.UI.toast(`Calibrated: your tempo ${(cal.tempo * 1000) | 0} ms, path ${cal.path >= 0 ? "+" : ""}${(cal.path * 57.3).toFixed(1)}° — saved`, 3600);
     },
 
     nextHole() {
@@ -397,10 +367,10 @@
     // ------------------------------------------------------------------ the shot
     strike(sw) {
       if (G.state !== "address") return;
-      if (G.calib) { G.lastTrail = Golf.Swing.trail.slice(); Golf.UI.swingDial(sw, G.lastTrail, true); this.calibSwing(sw); return; }
       const H = G.hole, club = this.club();
       G.lastTrail = Golf.Swing.trail.slice();
       Golf.UI.swingDial(sw, G.lastTrail, !!G.practice);
+      if (G.calib) { this.calibSwing(sw); return; }
       if (G.practice) { // practice swing: full motion and feedback, no ball, no stroke
         Golf.Audio.whoosh(sw.power);
         Golf.Golfer.startFollow(sw.power);
@@ -573,7 +543,7 @@
       const at = (x, y) => ({ x, y, z: H.heightAt(x, y), lie: H.surfaceAt(x, y) });
       const lieRank = { fairway: 0, fringe: 1, firstCut: 1, tee: 1, rough: 2, green: 2, deep: 3, bunker: 4 };
       const opts = [];
-      const sd = { key: "sd", label: "Stroke and distance", strokes: 1, desc: "Replay from where you last played.", pos: { ...G.shotStart, lie: G.shotStart.lie } };
+      const sd = { key: "sd", label: "Stroke and distance", strokes: 1, desc: "Replay the shot.", pos: { ...G.shotStart, lie: G.shotStart.lie } };
 
       if (sim.result === "water") {
         const ev = sim.events.find((e) => e.type === "water");
@@ -589,7 +559,7 @@
         for (let k = 1, found = false; k < 250 && !found; k += 0.5) {
           for (const lim of [8, 12]) {   // first spot back on the line you can hit from (gentle slope preferred)
             const x = E.x + (dx / l) * (k + 1.5), y = E.y + (dy / l) * (k + 1.5);
-            if (playable(x, y, lim) && (lim === 8 || k > 60)) { opts.push({ key: "line", label: "Back-on-the-line relief", strokes: 1, desc: "Drop on the line from the hole through where it crossed, any distance back.", pos: at(x, y) }); found = true; break; }
+            if (playable(x, y, lim) && (lim === 8 || k > 60)) { opts.push({ key: "line", label: "Back-on-the-line relief", strokes: 1, desc: "Drop back on the line.", pos: at(x, y) }); found = true; break; }
           }
         }
         if (color === "red") { // lateral relief: two club-lengths from where it crossed the red line, no nearer the hole
@@ -605,9 +575,9 @@
           tryRing(2.5, 8);
           if (!best) tryRing(2.5, 14);              // the relief area is all bank: take the flattest spot in it
           if (!best) tryRing(8, 10);                // nothing hittable: nearest playable spot just outside
-          if (best) opts.push({ key: "lateral", label: "Lateral relief", strokes: 1, desc: "Drop within two club-lengths of where it crossed the red line, no nearer the hole.", pos: best });
+          if (best) opts.push({ key: "lateral", label: "Lateral relief", strokes: 1, desc: "Two club-lengths, no nearer.", pos: best });
         }
-        if (H.dropZone) opts.push({ key: "dz", label: "Drop zone", strokes: 1, desc: "Play from the marked drop zone.", pos: at(H.dropZone.x, H.dropZone.y) });
+        if (H.dropZone) opts.push({ key: "dz", label: "Drop zone", strokes: 1, desc: "Marked drop zone.", pos: at(H.dropZone.x, H.dropZone.y) });
         this.showRelief(`${color === "red" ? "Red" : "Yellow"} penalty area`, "Your ball is in the water. One penalty stroke, then choose your relief:", opts);
       } else {
         // OB: stroke and distance, or the alternative Local Rule E-5 (2 strokes)
@@ -628,7 +598,7 @@
               const x = F.x + (ddx / ll) * k, y = F.y + (ddy / ll) * k, s = H.surfaceAt(x, y);
               if (s !== "fairway" && s !== "bunker" && s !== "tee" && dry(x, y)) { p = at(x + (ddx / ll) * 1, y + (ddy / ll) * 1); break; }
             }
-            if (p && dry(p.x, p.y)) opts.push({ key: "e5", label: "Local Rule E-5", strokes: 2, desc: "Two strokes: drop near where it went out, up to the edge of the fairway.", pos: p });
+            if (p && dry(p.x, p.y)) opts.push({ key: "e5", label: "Local Rule E-5", strokes: 2, desc: "Drop by the fairway edge.", pos: p });
           }
         }
         this.showRelief("Out of bounds", "Your ball is out of bounds. Choose how to continue:", opts);
@@ -1087,13 +1057,13 @@
         if (G.state === "penalty") { if (/^[1-4]$/.test(k)) this.previewRelief(+k - 1); return; }
         if (G.state === "penaltyPreview") { if (k === "Enter") this.takeRelief(G.previewIdx); else if (k === "Escape" || k === "Backspace") this.backToRelief(); return; }
         if (k === "Tab") { e.preventDefault(); Golf.UI.showScorecard(); return; }
+        if (G.calib && k === "Escape") { this.cancelCalibration(); Golf.UI.toast("Calibration stopped", 1400); return; }
         if (G.cut && (k === " " || k === "Escape" || k === "Enter")) { e.preventDefault && e.preventDefault(); this.endCutaway(); return; }
         if ((G.state === "holeReplay" || G.state === "replay") && /^[1-5]$/.test(k)) { this.setReplayAngle(+k - 1); return; }
         if (G.state === "holeReplay") { if (k === "Enter" || k === "Escape") this.exitHoleReplay(); return; }
         if (k === "Enter") { if (G.view === "target") this.toggleTargetView(); else this.nextHole(); return; }
         if (k === "`") { G.debug = !G.debug; if (G.debug) this.showDebug(); else { Golf.UI.debug(null); Golf.Scene.showDebug(null); } return; }
         if (k === "?" || kl === "h") { Golf.UI.toggleControls(); return; }
-        if (k === "Escape" && G.calib) { this.cancelCalibration(); return; }
         if (k === "Escape") { if (G.view === "target") this.toggleTargetView(); $("spinPanel").classList.add("hidden"); Golf.UI.toggleControls(false); return; }
         if (G.mode === "putting" && (k === "[" || k === "]" || /^[1-6]$/.test(k))) { if (G.state === "address") this.setCup(k === "[" ? G.cupIdx - 1 : k === "]" ? G.cupIdx + 1 : +k - 1, true); return; }
         if (!addr) return;
@@ -1104,7 +1074,7 @@
           case "z": this.cycleType(-1); break;
           case "x": this.cycleType(1); break;
           case "c": this.togglePractice(); break;
-          case "k": if (!this.club().putter) this.startCalibration(); else Golf.UI.toast("Calibrate with a full-swing club", 1400); break;
+          case "k": this.startCalibration(); break;
           case "g": this.toggleGreenRead(); break;
           case "f": this.toggleFlag(); break;
           case "m": Golf.UI.toggleMap(); break;
@@ -1163,6 +1133,34 @@
       Golf.Scene.setFlagIn(G.flagIn);
       Golf.UI.toast(G.flagIn ? "Flagstick in (F)" : "Flagstick out (F)", 1200);
     },
+
+    // ------------------------------------------------------------------ swing calibration
+    /** On the course: take 8 relaxed full swings (no ball). The meter is re-centred on your natural tempo and hand drift. */
+    startCalibration() {
+      if (G.state !== "address") { Golf.UI.toast("Calibrate from address on any hole", 2000); return; }
+      G.calib = { swings: [], need: 8 }; G.practice = false;
+      if (Golf.Swing) Golf.Swing.cal = null;
+      Golf.UI.calibHud(G.calib);
+      Golf.UI.toast("Calibrating: 8 full swings", 3600);
+    },
+    calibSwing(sw) {
+      const c = G.calib;
+      Golf.Audio.whoosh(sw.power); Golf.Golfer.startFollow(sw.power); G.practiceBusy = true;
+      setTimeout(() => { Golf.Golfer.resetAddress(); G.practiceBusy = false; }, 1100);
+      if (sw.power < 0.6) { Golf.UI.toast("Take a fuller backswing (at least 60%)", 1600); Golf.UI.calibHud(c); return; }
+      c.swings.push({ t: sw.downswingTime, a: sw.rawAng || 0 });
+      Golf.UI.calibHud(c);
+      if (c.swings.length < c.need) return;
+      // trimmed median: drop the fastest and slowest two
+      const ts = c.swings.map((s) => s.t).sort((a, b) => a - b).slice(2, -2), as = c.swings.map((s) => s.a).sort((a, b) => a - b).slice(2, -2);
+      const med = (v) => v[Math.floor(v.length / 2)];
+      const spread = ts[ts.length - 1] - ts[0];
+      const cal = { tempo: U.clamp(med(ts), 0.12, 0.6), path: U.clamp(med(as), -0.12, 0.12), spread, at: Date.now() };
+      this.savePrefs({ swingCal: cal }); Golf.Swing.cal = cal; G.calib = null; Golf.UI.calibHud(null);
+      const pace = cal.tempo < 0.2 ? "quick" : cal.tempo > 0.38 ? "smooth and slow" : "even";
+      Golf.UI.toast(`Calibrated: ${pace} tempo (${Math.round(cal.tempo * 1000)} ms downswing)${Math.abs(cal.path) > 0.02 ? `, drift ${cal.path > 0 ? "right" : "left"} corrected` : ""}. ${spread > 0.18 ? "Your timing varied a lot — recalibrate any time." : ""}`, 4200);
+    },
+    cancelCalibration() { G.calib = null; Golf.UI.calibHud(null); },
 
     togglePractice() {
       G.practice = !G.practice;

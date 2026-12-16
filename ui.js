@@ -273,7 +273,6 @@
         ["E / Q", "Club up (longer) / club down (shorter)"],
         ["Z / X", "Previous / next shot type"],
         ["C", "Practice swing mode on/off (feedback only, no ball)"],
-        ["K", "Calibrate swing timing (8 practice swings)"],
         ["1 – 4", "Preview a relief option after a penalty · Enter confirm · Esc back"],
         ["G", "Green-reading grid (auto on when putting)"],
         ["R", "Reset shot settings to stock (replay: ⟲ button)"],
@@ -417,13 +416,14 @@
     },
     holeOutBanner(text) { const el = $("holeOut"); if (!text) { el.classList.add("hidden"); return; } el.querySelector("b").textContent = text; el.classList.remove("hidden"); },
 
-    /** Calibration progress pill: 8 dots, filled as swings are recorded (null hides it). */
+    /** Calibration progress pill (8 dots) above the swing meter. */
     calibHud(c) {
       let el = $("calibHud");
-      if (!el) { el = document.createElement("div"); el.id = "calibHud"; el.className = "hud hidden"; document.body.appendChild(el); }
-      if (!c) { el.classList.add("hidden"); return; }
-      el.innerHTML = `CALIBRATING <span class="cdots">${Array.from({ length: c.need }, (_, i) => `<i class="${i < c.swings.length ? "on" : ""}"></i>`).join("")}</span> <span class="cx">Esc cancels</span>`;
-      el.classList.remove("hidden");
+      if (!c) { if (el) el.remove(); return; }
+      if (!el) { el = document.createElement("div"); el.id = "calibHud"; document.body.appendChild(el); }
+      const ts = c.swings.map((s) => Math.round(s.t * 1000));
+      el.innerHTML = `<b>SWING CALIBRATION</b> <span>${Array.from({ length: c.need }, (_, i) => `<i class="${i < c.swings.length ? "on" : ""}"></i>`).join("")}</span>
+        <small>${ts.length ? "last downswing " + ts[ts.length - 1] + " ms" : "full, relaxed swings"} · Esc to stop</small>`;
     },
     practiceBadge(on) { $("practiceBadge").classList.toggle("hidden", !on); },
 
@@ -433,7 +433,7 @@
       p.classList.remove("preview");
       const cls = /Red/.test(title) ? "pen-red" : /Yellow/.test(title) ? "pen-yellow" : "pen-white";
       p.innerHTML = `<h3 class="${cls}">${title}</h3><div class="rsub">${sub}</div>` + opts.map((o, i) =>
-        `<button class="rel" data-i="${i}"><kbd>${i + 1}</kbd><div><b>${o.label}</b><span>${o.desc}<br>${F.dist(o.toPin)} to pin · ${o.lieName}</span></div><em>+${o.strokes}</em></button>`).join("") + `<div class="rsub" style="margin:10px 0 0">Pick an option to preview the drop before you confirm.</div>`;
+        `<button class="rel" data-i="${i}"><kbd>${i + 1}</kbd><div><b>${o.label}</b><span>${o.desc}<br>${F.dist(o.toPin)} to pin · ${o.lieName}</span></div><em>+${o.strokes}</em></button>`).join("") + ``;
       p.classList.remove("hidden");
       p.querySelectorAll(".rel").forEach((b) => (b.onclick = () => onPick(+b.dataset.i)));
     },
@@ -474,7 +474,7 @@
     // ---------------------------------------------------------------- main menu
     showHome() {
       this._attractKeep = true; document.body.classList.add("attractOn"); this.g.state.attractPending = true;
-      this.modal(`<div class="home"><div class="homeTag">THE TOUR IS CALLING</div><div class="logo">BACKYARD<span>GOLF</span></div>
+      this.modal(`<div class="home"><div class="homeTag">THE TOUR IS CALLING</div><div class="logo">BACKYARD<span>GOLF</span></div><div id="verTag">v${Golf.VERSION}</div>
         <div class="homeBtns">
           <button class="hbtn" id="hPlay">Quick Play</button>
           <button class="hbtn" id="hMulti">Multiplayer</button>
@@ -489,7 +489,7 @@
       this.accountChip();
       $("hPractice").onclick = () => this.showPractice();
       $("hSettings").onclick = () => this.showSettingsHub(false);
-      const ar = $("hArcade"); if (ar) ar.onclick = () => { this.modal("", true); Golf.Career.arcade("free"); };
+      const ar = $("hArcade"); if (ar) ar.onclick = () => Golf.Career.arcadeHub("free");
       let cap = $("attractCap"); if (!cap) { cap = document.createElement("div"); cap.id = "attractCap"; $("overlay").appendChild(cap); }
     },
     /** Small "signed in as" line on the home screen. */
@@ -507,13 +507,13 @@
           <button class="hbtn" id="pResume">Resume</button>
           ${practice ? "" : '<button class="hbtn" id="pCard">Scorecard</button>'}
           <button class="hbtn" id="pSettings">Settings</button>
-          ${practice && G.mode === "putting" ? "" : `<button class="hbtn" id="pCalib"><b>Calibrate swing timing</b><br><small>${Golf.Swing.cal ? `Current: ${Math.round(Golf.Swing.cal.tempo * 1000)} ms tempo` : "8 practice swings (K)"}</small></button>`}
+          <button class="hbtn" id="pCalib">Calibrate swing timing${this.g.prefs.swingCal ? " ✓" : ""}</button>
           <button class="hbtn danger" id="pQuit">${practice ? "Leave practice" : G.mode === "mp" ? "Leave game" : "Quit round"}</button>
         </div>`);
       $("pResume").onclick = () => this.close();
       if (!practice) $("pCard").onclick = () => { this.close(); this.showScorecard(); };
       $("pSettings").onclick = () => this.showSettingsHub(true);
-      if ($("pCalib")) $("pCalib").onclick = () => { this.close(); this.g.startCalibration(); };
+      $("pCalib").onclick = () => { this.close(); this.g.startCalibration(); };
       $("pQuit").onclick = () => this.g.quitToHome();
     },
     /** Saved replays: watch or delete. */
@@ -632,7 +632,7 @@
       } else {
         const cat = Golf.Clubs.catalog(), bag = new Set(g.prefs.bag || Golf.Clubs.DEFAULT_BAG);
         body = `<div class="msub">Pick up to 14 clubs (the putter is always in). <b id="bagN"></b></div><div class="bagPick">${cat.map((c) => `<label class="bagC ${c.id === "P" ? "lock" : ""}"><input type="checkbox" data-club="${c.id}" ${bag.has(c.id) ? "checked" : ""} ${c.id === "P" ? "disabled" : ""}><span style="color:${Golf.Clubs.typeColor(c.type)}">${c.name}</span><small>${c.loft}°</small></label>`).join("")}</div>
-          <div class="lbl" style="margin-top:12px">LOADOUTS <small>pick one before each round — set them up for wind, rain, links</small></div>
+          <div class="lbl" style="margin-top:12px">LOADOUTS <small>pick before each round</small></div>
           <div class="loadEdit">${(Golf.Career.loadouts ? Golf.Career.loadouts() : []).map((l, i) => `<div class="ldRow"><input class="crIn" data-ldn="${i}" value="${l.name.replace(/"/g, "&quot;")}"><button class="btn mini" data-lds="${i}">Save current bag here</button><button class="btn mini alt" data-ldu="${i}">Use</button><small>${l.bag.length} clubs</small></div>`).join("")}</div>`;
       }
       this.modal(`<h2>Customize</h2>${tabs}<div class="custBody">${body}</div><div class="btns"><button class="btn" id="cDone">Done</button></div>`, !canResume);
@@ -747,7 +747,7 @@
       this.modal(`<h2>${c.name}</h2>
         <div class="setupRow"><div class="lbl">TEES</div><div class="opts">${teeBtns}</div></div>
         <div class="setupRow"><div class="lbl">WIND</div><div class="opts">${windBtns}</div></div>
-        <div class="setupRow"><div class="lbl">WEATHER</div><div class="opts">${Object.entries(Golf.Env.WEATHER).map(([k, w]) => `<button class="opt" data-wx="${k}">${w.name}<small>${w.desc}</small></button>`).join("")}<button class="opt" data-wx="changing">Changing<small>A front moves through mid-round; the wind builds</small></button></div></div>
+        <div class="setupRow"><div class="lbl">WEATHER</div><div class="opts">${Object.entries(Golf.Env.WEATHER).map(([k, w]) => `<button class="opt" data-wx="${k}">${w.name}<small>${w.desc}</small></button>`).join("")}<button class="opt" data-wx="changing">Changing<small>Wind builds mid-round</small></button></div></div>
         ${n > 9 ? `<div class="setupRow"><div class="lbl">HOLES</div><div class="opts"><button class="opt" data-set="18">18 holes</button><button class="opt" data-set="front">Front 9</button><button class="opt" data-set="back">Back 9</button></div></div>` : ""}
         <div class="lbl">STARTING HOLE</div><div class="holePicks">${holeCards}</div>
         <div class="btns"><button class="btn" id="mTeeOff">${this._mpSetup ? "Create game" : "Tee off"}</button><button class="btn alt" id="mBack">Back</button></div>`, true);

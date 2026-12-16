@@ -29,6 +29,11 @@
     ["South Korea", "INT"], ["Chile", "INT"], ["Colombia", "INT"], ["Mexico", "INT"], ["Argentina", "INT"], ["New Zealand", "INT"], ["India", "INT"], ["China", "INT"]];
 
   const Career = {
+    // Skills Arcade: [variant, name, skills it trains]
+    ARCADE: [["pin", "Closest to the pin", ["app"]], ["chip", "Chipping contest", ["sg"]], ["bunker", "Bunker blast", ["sg"]], ["flop", "Flop shot", ["sg", "comp"]],
+      ["ladder", "Wedge ladder", ["sg"]], ["putt", "Putting gauntlet", ["putt"]], ["longdrive", "Long drive", ["drive"]], ["fairway", "Fairway finder", ["drive", "acc"]], ["flight", "Knockdowns in the wind", ["app", "comp"]]],
+    get ARCADE_NAMES() { return Object.fromEntries(this.ARCADE.map((a) => [a[0], a[1]])); },
+    get ARCADE_SKILL() { return Object.fromEntries(this.ARCADE.map((a) => [a[0], a[2]])); },
     st: null, slot: null, ev: null,
 
     // ================================================================== saves
@@ -904,6 +909,7 @@
       if (res && res.winner !== "me" && W[res.winner]) { const w = W[res.winner]; this.news(`${w.name} wins the ${res.name}`, `${w.name} finished at ${tp(res.rows[0].tot)}.${res.kind === "major" ? " Another major name on the list." : ""}`, "tour"); }
       this.storylines(res);
       this.grow(xp, st.drillBonus || 0); st.drillBonus = 0;
+      for (const k in st.boosts || {}) if (--st.boosts[k].left <= 0) delete st.boosts[k];   // arcade growth boosts wear off
       if (st.tour === "college") this.nilOffers(mine); else this.sponsorOffers(mine);
       this.pressRelease(mine, res);
       this.livCheck(mine);
@@ -1037,7 +1043,8 @@
       xp *= mul * (1 + 0.03 * (this.restPts() - 2)) * this.ageGrowth() * (1 + this.assetFx("growth"));
       const keys = ["drive", "acc", "app", "sg", "putt", "comp"];
       for (const k of keys) {
-        const share = (k === st.focus ? 0.5 * I[2] + focusBonus : 0.1) * this.trainMul(k) * coachMul(k) * (k === "drive" ? 0.4 : 1);   // power comes from the gym
+        const bst = 1 + (((st.boosts || {})[k] || {}).pct || 0);   // arcade medal boost
+        const share = (k === st.focus ? 0.5 * I[2] + focusBonus : 0.1) * this.trainMul(k) * coachMul(k) * bst * (k === "drive" ? 0.4 : 1);   // power comes from the gym
         const gain = (share * xp * 2) / (10 + Math.max(0, a[k] - 60) * 1.2) / 10;
         const cap = k === "comp" ? 99 : st.potential + potB;
         a[k] = Math.min(cap, +(a[k] + gain * (a[k] > cap - 4 ? 0.4 : 1)).toFixed(2));
@@ -1592,28 +1599,34 @@
      * fairway corridor (distance + accuracy), "putt" putting gauntlet (lag and holes), "flight" knockdowns under the wind.
      * Drills feed growth in the matching skill (pin/flight: approach, ladder: short game, fairway: power + accuracy, putt: putting).
      */
-    arcade(mode, onDone, variant = "pin") {
+    arcade(mode, onDone, variant) {
+      if (!variant && (mode === "free" || mode === "drill")) return this.arcadeHub(mode);
+      variant = variant || "pin";
       const st = this.st, e = st ? this.curEventSafe() : null, W = st ? st.world : null;
-      const V = variant, VN = { pin: "Closest to the pin", ladder: "Wedge ladder", fairway: "Fairway finder", putt: "Putting gauntlet", flight: "Flight it under the wind" };
+      const V = variant, VN = Golf.Career.ARCADE_NAMES, SHORTV = ["chip", "bunker", "flop"].includes(V), RF = { chip: 0.8, bunker: 0.3, flop: 0.12 }[V] || 0;
       const myName = st ? st.name : (Golf.Game.prefs.name || "You");
       const pros = shuffle(W ? Object.values(W).filter((p) => p.real) : D.PROS.slice()).slice(0, 3).map((p) => ({ name: p.name, ovr: p.ovr, score: 0 }));
       const TITLE = { drill: "TRAINING DRILL", nerves: "WAITING ON THE FIELD", warmup: "PRE-ROUND WARM-UP", shootout: "SPONSOR SKILLS SHOOTOUT", free: "ARCADE", practice: "QUICK PRACTICE" };
       const short = V === "ladder" || mode === "warmup" || (mode === "free" && V === "pin" && rnd() < 0.35);   // wedges & chips
       Golf.UI.modal(`<div class="crKind">${TITLE[mode] || "RANGE"} · RANGE</div><h2>${mode === "nerves" ? "Stay loose" : mode === "warmup" ? "Dial in the wedges" : mode === "shootout" ? "Closest to the pin — for cash" : VN[V] || "Closest to the pin"}</h2>
-        <div class="arcWrap"><canvas id="arc" width="640" height="380"></canvas><div class="arcSide"><div class="lbl">PRACTICE GROUP</div><div id="arcLb"></div><div class="msub" id="arcHelp">Click / Space: start the power bar · click again to set power · click a third time to set accuracy (stop in the middle)</div></div></div>
+        <div class="arcWrap"><canvas id="arc" width="640" height="380"></canvas><div class="arcSide"><div class="lbl">PRACTICE GROUP</div><div id="arcLb"></div><div class="msub" id="arcHelp">Click/Space ×3: start · power · accuracy</div></div></div>
         <div class="btns"><button class="btn alt" id="arcQuit">Quit</button></div>`, true);
       const cv = $("arc"), g = cv.getContext("2d"), Wd = cv.width, Ht = cv.height;
       const S = { shot: 0, n: mode === "nerves" ? 5 : mode === "warmup" ? 4 : mode === "free" ? 8 : 6, phase: "idle", t: 0, power: 0, acc: 0, total: 0, msg: "", msgT: 0, fly: null, marks: [] };
-      const MAXC = V === "fairway" ? 330 : V === "putt" ? 16 : 240, SC = V === "fairway" ? 1.0 : V === "putt" ? 19 : 1.45;
+      const MAXC = V === "longdrive" ? 360 : V === "fairway" ? 330 : V === "putt" ? 16 : V === "chip" ? 28 : V === "bunker" ? 26 : V === "flop" ? 22 : 240, SC = V === "longdrive" ? 0.92 : V === "fairway" ? 1.0 : V === "putt" ? 19 : SHORTV ? 6.5 : 1.45, XS = V === "putt" ? 19 : SHORTV ? 6.5 : 1.45;
       const newTarget = () => {
         if (V === "ladder") { S.dist = 50 + Math.min(S.shot, 5) * 10; S.lat = 0; S.wind = Math.round((rnd() - 0.5) * 12); return; }
         if (V === "fairway") { S.dist = Math.round(270 + rnd() * 30); S.lat = Math.round((rnd() - 0.5) * 20); S.wind = Math.round((rnd() - 0.5) * 30); return; }
+        if (V === "chip") { S.dist = Math.round(14 + rnd() * 30); S.lat = Math.round((rnd() - 0.5) * 6); S.wind = 0; return; }
+        if (V === "bunker") { S.dist = Math.round(10 + rnd() * 18); S.lat = Math.round((rnd() - 0.5) * 6); S.wind = 0; return; }
+        if (V === "flop") { S.dist = Math.round(9 + rnd() * 12); S.lat = Math.round((rnd() - 0.5) * 4); S.wind = 0; return; }
+        if (V === "longdrive") { S.dist = 320; S.lat = 0; S.wind = Math.round((rnd() - 0.5) * 24); return; }
         if (V === "putt") { S.dist = +(1.5 + rnd() * 12).toFixed(1); S.lat = 0; S.wind = 0; S.brk = +((rnd() - 0.5) * 2.2).toFixed(1); return; }
         if (V === "flight") { S.dist = Math.round(130 + rnd() * 50); S.lat = 0; S.wind = Math.round((rnd() < 0.5 ? -1 : 1) * (18 + rnd() * 14)); return; }
         S.dist = Math.round(short ? 30 + rnd() * 80 : 70 + rnd() * 140); S.lat = Math.round((rnd() - 0.5) * 30); S.wind = Math.round((rnd() - 0.5) * 30);
       };
       newTarget();
-      const Y = (yd) => Ht - 34 - yd * SC, X = (yd) => Wd / 2 + yd * (V === "putt" ? 19 : 1.45);
+      const Y = (yd) => Ht - 34 - yd * SC, X = (yd) => Wd / 2 + yd * XS;
       const lb = () => { $("arcLb").innerHTML = [{ name: myName, score: S.total, me: 1 }, ...pros].sort((a, b) => b.score - a.score).map((p, i) => `<div class="arcRow ${p.me ? "me" : ""}"><span>${i + 1}</span><b>${esc(p.name)}</b><i>${p.score}</i></div>`).join(""); };
       lb();
       const shoot = () => {
@@ -1622,7 +1635,16 @@
         let dl = (Math.abs(err) > 0.75 ? -10 : 0) + gauss() * 2;
         if (V === "putt") { lat = err * 1.2 + S.brk * (1 - Math.abs(S.power * MAXC - S.dist) / Math.max(3, S.dist)) * 0.35 + gauss() * 0.05; dl = gauss() * 0.15; }
         if (V === "flight") lat -= S.wind * 0.3 * carry / 150 * (1 - Math.min(1, Math.abs(err) * 0.5));   // a knockdown holds its line better
-        S.fly = { t: 0, x: lat, y: carry + dl };
+        S.tag = "";
+        if (SHORTV) {   // short game: a small carry, then it releases
+          lat = err * (2.2 + carry * 0.06) + gauss() * 0.3; dl = gauss() * 0.4;
+          let roll = carry * RF * (1 + gauss() * 0.12);
+          if (V === "bunker" && err < -0.55) { dl = -carry * 0.75; roll = 0; S.tag = "LEFT IT IN THE SAND"; }      // fat
+          else if (V === "bunker" && err > 0.55) { roll += carry * 1.4; S.tag = "SKULLED IT"; }                     // thin
+          if (V === "flop" && Math.abs(err) > 0.6) { dl = -carry * 0.5; roll = 0; S.tag = "INTO THE BUNKER"; }
+          S.fly = { t: 0, x: lat, y: carry + dl + roll, cy: carry + dl };
+        } else S.fly = { t: 0, x: lat, y: carry + dl };
+        if (V === "longdrive") S.fly.y += 18 + gauss() * 4;      // rollout on a firm grid
         S.phase = "fly";
       };
       const click = () => {
@@ -1633,11 +1655,17 @@
       const land = () => {
         const d = Math.hypot(S.fly.x - S.lat, S.fly.y - S.dist);
         let pts = d < 1.5 ? 150 : Math.max(0, Math.round(100 - d * 5));
-        if (V === "fairway") { const off = Math.abs(S.fly.x - S.lat); pts = off > 18 ? 0 : Math.max(0, Math.round(60 - off * 2 + (S.fly.y - 250) * 1.2)); S.msg = off > 18 ? "IN THE ROUGH" : off < 6 ? "SPLIT THE FAIRWAY" : "FAIRWAY"; S.msg += ` +${pts}  (${Math.round(S.fly.y)} yds)`; }
+        if (SHORTV) { const ft = d * 3; pts = S.tag ? 0 : ft < 1 ? 150 : Math.max(0, Math.round(100 - ft * 6)); S.msg = (S.tag || (ft < 1 ? "HOLED IT!" : ft < 3 ? "KICK-IN" : ft < 8 ? "NICE TOUCH" : ft < 15 ? "ON THE DANCE FLOOR" : "LONG WAY TO GO")) + ` +${pts}  (${ft.toFixed(0)} ft)`; }
+        else if (V === "longdrive") { const off = Math.abs(S.fly.x); pts = off > 22 ? 0 : Math.max(0, Math.round((S.fly.y - 240) * 1.4)); S.msg = (off > 22 ? "OUT OF THE GRID" : S.fly.y > 340 ? "MONSTER!" : "IN THE GRID") + ` +${pts}  (${Math.round(S.fly.y)} yds)`; }
+        else if (V === "fairway") { const off = Math.abs(S.fly.x - S.lat); pts = off > 18 ? 0 : Math.max(0, Math.round(60 - off * 2 + (S.fly.y - 250) * 1.2)); S.msg = off > 18 ? "IN THE ROUGH" : off < 6 ? "SPLIT THE FAIRWAY" : "FAIRWAY"; S.msg += ` +${pts}  (${Math.round(S.fly.y)} yds)`; }
         else if (V === "putt") { const ft = d * 3; pts = ft < 0.5 ? 150 : Math.max(0, Math.round(100 - ft * 18)); S.msg = ft < 0.5 ? "IN THE HOLE!" : ft < 2 ? "TAP-IN" : ft < 4 ? "GOOD LAG" : "WORK TO DO"; S.msg += ` +${pts}  (${ft.toFixed(1)} ft)`; }
         else { S.msg = d < 1.5 ? "JACKPOT!" : d < 4 ? "PIN SEEKER!" : d < 8 ? "NICE SHOT" : d < 15 ? "ON THE GREEN" : "MISS"; S.msg += ` +${pts}  (${(d * 3).toFixed(0)} ft)`; }
         S.total += pts; S.marks.push({ x: S.fly.x, y: S.fly.y }); S.msgT = 1.6;
-        pros.forEach((p) => { const pd = Math.abs(gauss() * (16 - (p.ovr - 70) * 0.35)); p.score += pd < 1.5 ? 150 : Math.max(0, Math.round(100 - pd * 5)); });
+        pros.forEach((p) => {
+          if (V === "longdrive") { p.score += Math.max(0, Math.round((285 + (p.ovr - 75) * 1.5 + gauss() * 22 - 240) * 1.4 * (rnd() < 0.2 ? 0 : 1))); return; }
+          if (SHORTV) { const ft = Math.abs(gauss() * (14 - (p.ovr - 70) * 0.3)); p.score += rnd() < 0.08 ? 0 : ft < 1 ? 150 : Math.max(0, Math.round(100 - ft * 6)); return; }
+          const pd = Math.abs(gauss() * (16 - (p.ovr - 70) * 0.35)); p.score += pd < 1.5 ? 150 : Math.max(0, Math.round(100 - pd * 5));
+        });
         lb(); S.shot++; S.phase = S.shot >= S.n ? "done" : "wait"; S.waitT = 1.4;
       };
       let last = performance.now(), raf;
@@ -1647,22 +1675,28 @@
         g.fillStyle = V === "putt" ? "#5fb34a" : "#3f8a35"; g.fillRect(0, 0, Wd, Ht);
         for (let k = 0; k < 12; k++) { g.fillStyle = V === "putt" ? (k % 2 ? "#66bb50" : "#5fb34a") : k % 2 ? "#469a3b" : "#3f8a35"; g.fillRect(0, Ht - 34 - k * 30, Wd, 30); }
         if (V === "fairway") { g.fillStyle = "#58ad46"; g.fillRect(X(S.lat - 18), 0, 36 * 1.45, Ht - 34); g.fillStyle = "rgba(255,255,255,.08)"; for (let k = 0; k < 8; k++) g.fillRect(X(S.lat - 18), k * 40, 36 * 1.45, 20); }
+        if (V === "longdrive") { g.fillStyle = "#58ad46"; g.fillRect(X(-22), 0, 44 * XS, Ht - 34); g.strokeStyle = "rgba(255,255,255,.6)"; g.lineWidth = 2; g.strokeRect(X(-22), -2, 44 * XS, Ht - 32); }
+        if (SHORTV) {
+          g.fillStyle = "#6cc254"; g.beginPath(); g.ellipse(X(S.lat), Y(S.dist), 18 * XS, 12 * SC, 0, 0, 7); g.fill();
+          if (V === "bunker") { g.fillStyle = "#e6d3a0"; g.beginPath(); g.ellipse(Wd / 2, Ht - 22, 90, 22, 0, 0, 7); g.fill(); }
+          if (V === "flop") { g.fillStyle = "#e6d3a0"; g.beginPath(); g.ellipse(X(S.lat), Y(S.dist * 0.45), 60, 14, 0, 0, 7); g.fill(); }
+        }
         if (V === "putt" && S.brk) { g.fillStyle = "rgba(255,255,255,.7)"; g.font = "12px system-ui"; g.fillText(`Break: ${Math.abs(S.brk).toFixed(1)} ft ${S.brk > 0 ? "right" : "left"} — aim the other way`, 14, 42); }
-        g.fillStyle = "rgba(255,255,255,.35)"; g.font = "11px system-ui"; const step = V === "putt" ? 3 : 50; for (let yd = step; yd <= (V === "putt" ? 15 : V === "fairway" ? 320 : 250); yd += step) { g.fillRect(0, Y(yd), 14, 1); g.fillText(V === "putt" ? `${yd * 3} ft` : yd + "", 18, Y(yd) + 4); }
+        g.fillStyle = "rgba(255,255,255,.35)"; g.font = "11px system-ui"; const step = V === "putt" ? 3 : SHORTV ? 10 : 50; for (let yd = step; yd <= (V === "putt" ? 15 : SHORTV ? 50 : V === "fairway" || V === "longdrive" ? 380 : 250); yd += step) { g.fillRect(0, Y(yd), 14, 1); g.fillText(V === "putt" ? `${yd * 3} ft` : yd + "", 18, Y(yd) + 4); }
         // target green + rings
         const tx = X(S.lat), ty = Y(S.dist);
         if (V === "putt") { g.fillStyle = "#111"; g.beginPath(); g.arc(tx, ty, 6, 0, 7); g.fill(); }
-        else if (V !== "fairway") {
+        else if (V !== "fairway" && V !== "longdrive") {
           g.fillStyle = "#79c95a"; g.beginPath(); g.ellipse(tx, ty, 24 * 1.45 / 1.2, 18 * 1.45 / 1.2, 0, 0, 7); g.fill();
           for (const [r, col] of [[15, "rgba(255,255,255,.25)"], [8, "rgba(255,230,120,.45)"], [3, "rgba(255,120,80,.7)"]]) { g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); g.arc(tx, ty, r * 1.45, 0, 7); g.stroke(); }
         }
-        g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx, ty - 26); g.stroke(); g.fillStyle = "#e53935"; g.fillRect(tx, ty - 26, 12, 8);
+        if (V !== "longdrive") { g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.moveTo(tx, ty); g.lineTo(tx, ty - 26); g.stroke(); g.fillStyle = "#e53935"; g.fillRect(tx, ty - 26, 12, 8); }
         for (const m of S.marks) { g.fillStyle = "rgba(255,255,255,.5)"; g.beginPath(); g.arc(X(m.x), Y(m.y), 3, 0, 7); g.fill(); }
         // golfers on the range
         for (let k = -2; k <= 2; k++) { const gx = Wd / 2 + k * 70; g.fillStyle = k ? "#c9d4cd" : "#ffd54a"; g.beginPath(); g.arc(gx, Ht - 18, 6, 0, 7); g.fill(); g.fillStyle = k ? "#6b7a72" : "#f0a020"; g.fillRect(gx - 5, Ht - 12, 10, 10); }
         // wind
         g.fillStyle = "#fff"; g.font = "bold 13px system-ui"; g.fillText(`Wind ${Math.abs(S.wind)} mph ${S.wind < 0 ? "◀" : S.wind > 0 ? "▶" : ""}`, Wd - 150, 22);
-        g.fillText(`Shot ${Math.min(S.shot + 1, S.n)}/${S.n} · ${V === "putt" ? Math.round(S.dist * 3) + " ft" : S.dist + " yds"} · Score ${S.total}`, 14, 22);
+        g.fillText(`Shot ${Math.min(S.shot + 1, S.n)}/${S.n} · ${V === "longdrive" ? "Stay in the grid" : V === "putt" ? Math.round(S.dist * 3) + " ft" : S.dist + " yds"} · Score ${S.total}`, 14, 22);
         // meters
         if (S.phase === "power" || S.phase === "acc") {
           S.t += dt;
@@ -1672,13 +1706,15 @@
         const bx = 120, by = Ht - 64, bw = 400;
         g.fillStyle = "rgba(0,0,0,.55)"; g.fillRect(bx - 6, by - 8, bw + 12, 38);
         g.fillStyle = "#2e9b57"; g.fillRect(bx, by, bw * S.power, 10);
-        g.fillStyle = "#fff"; g.fillRect(bx + bw * Math.min(1, S.dist / MAXC) - 1, by - 3, 2, 16);
+        g.fillStyle = "#fff"; if (V !== "longdrive") g.fillRect(bx + bw * Math.min(1, S.dist / (1 + RF) / MAXC) - 1, by - 3, 2, 16);
         g.font = "10px system-ui"; g.fillText(V === "putt" ? `ROLL ${Math.round(S.power * MAXC * 3)} ft` : `POWER ${Math.round(S.power * MAXC)} yds`, bx, by - 1 + 26);
         g.fillStyle = "#555"; g.fillRect(bx, by + 14, bw, 6); g.fillStyle = "#d32f2f"; g.fillRect(bx + bw * 0.46, by + 14, bw * 0.08, 6);
         if (S.phase === "acc" || S.phase === "fly") { g.fillStyle = "#4fc3f7"; g.fillRect(bx + bw * S.acc - 2, by + 11, 4, 12); }
         // ball flight
         if (S.phase === "fly") {
-          S.fly.t += dt / 1.1; const k = Math.min(1, S.fly.t), x = X(S.fly.x * k), y = Y(S.fly.y * k), h = V === "putt" ? 0 : Math.sin(k * Math.PI) * (V === "flight" ? 30 : 60);
+          S.fly.t += dt / 1.1; const k = Math.min(1, S.fly.t), cy = S.fly.cy ?? S.fly.y, air = 0.7, ka = Math.min(1, k / (S.fly.cy != null ? air : 1));
+          const yy = S.fly.cy != null && k > air ? cy + (S.fly.y - cy) * ((k - air) / (1 - air)) : cy * ka;
+          const x = X(S.fly.x * Math.min(1, k)), y = Y(yy), h = V === "putt" ? 0 : (S.fly.cy != null && k > air ? 0 : Math.sin(ka * Math.PI) * (V === "flight" ? 30 : V === "flop" ? 90 : SHORTV ? 35 : 60));
           g.fillStyle = "rgba(0,0,0,.3)"; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill();
           g.fillStyle = "#fff"; g.beginPath(); g.arc(x, y - h, 4 + h / 40, 0, 7); g.fill();
           if (k >= 1) land();
@@ -1691,7 +1727,7 @@
       const key = (ev) => { if (ev.code === "Space") { ev.preventDefault(); click(); } };
       cv.onclick = click; window.addEventListener("keydown", key);
       const close = () => { cancelAnimationFrame(raf); window.removeEventListener("keydown", key); };
-      const back = () => (mode === "free" ? Golf.UI.showHome() : this.showHub(mode === "drill" ? "train" : "home"));
+      const back = () => (mode === "free" || mode === "drill" ? this.arcadeHub(mode) : this.showHub("home"));
       $("arcQuit").onclick = () => { close(); if (onDone) onDone(S.total / (S.n * 100)); else back(); };
       const finish = () => {
         close();
@@ -1702,10 +1738,10 @@
         }
         let reward;
         if (mode === "free") {
-          let best = 0; try { best = +localStorage.getItem("backyard.arcadeBest") || 0; } catch (x) { /* */ }
-          const nb = S.total > best; if (nb) try { localStorage.setItem("backyard.arcadeBest", S.total); } catch (x) { /* */ }
+          let bests = {}; try { bests = JSON.parse(localStorage.getItem("backyard.arcadeBests") || "{}"); } catch (x) { /* */ }
+          const best = bests[V] || 0, nb = S.total > best; if (nb) try { bests[V] = S.total; localStorage.setItem("backyard.arcadeBests", JSON.stringify(bests)); } catch (x) { /* */ }
           Golf.UI.modal(`<h2>Arcade: ${ord(rank)} of 4</h2><p>Score <b>${S.total}</b>${nb ? " — <b>new best!</b>" : ` · best ${best}`}</p><div class="btns"><button class="btn alt" id="arcAgain">Again</button><button class="btn" id="crOk">Done</button></div>`, true);
-          $("arcAgain").onclick = () => this.arcade("free", null, pick(["pin", "pin", "ladder", "fairway", "putt", "flight"])); $("crOk").onclick = () => Golf.UI.showHome(); return;
+          $("arcAgain").onclick = () => this.arcade("free", null, V); $("crOk").onclick = () => this.arcadeHub("free"); return;
         }
         if (mode === "shootout") {
           const prize = [60000, 25000, 10000, 0][rank - 1] * (st.tour === "pga" || st.tour === "liv" ? 2 : st.tour === "kft" ? 0.5 : 0.2);
@@ -1718,17 +1754,22 @@
           reward = `Course knowledge for ${esc(e.name)}: ${Math.round(st.knowledge[e.course] * 100)}%`;
         } else {
           st.drillBonus = +(0.1 + 0.5 * Math.min(1, frac)).toFixed(2); st.drillWeek = st.week + st.year * 100;
-          const skill = { ladder: ["sg"], fairway: ["drive", "acc"], putt: ["putt"], flight: ["app", "comp"], pin: ["app"] }[V] || ["app"];
+          const skill = Golf.Career.ARCADE_SKILL[V] || ["app"], NM = { sg: "Short game", drive: "Power", acc: "Accuracy", putt: "Putting", app: "Approach", comp: "Composure" };
           const gain = +(0.08 + 0.32 * Math.min(1.2, frac)).toFixed(2);
           for (const k of skill) st.attrs[k] = Math.min(st.potential + (this.potBonus ? this.potBonus() : 0), +(st.attrs[k] + gain / skill.length).toFixed(2));
           st.world.me.ovr = Math.round(this.ovr());
-          reward = `${VN[V]}: ${skill.map((k) => ({ sg: "Short game", drive: "Power", acc: "Accuracy", putt: "Putting", app: "Approach", comp: "Composure" })[k]).join(" & ")} +${gain}` + ` · focus growth this week +${Math.round(st.drillBonus * 200)}%`;
+          // medal -> growth boost on that skill for a few weeks (stronger medal replaces a weaker one)
+          const medal = frac >= 0.8 || rank === 1 ? ["GOLD", 0.35, 4] : frac >= 0.55 ? ["SILVER", 0.2, 3] : frac >= 0.3 ? ["BRONZE", 0.1, 2] : null;
+          st.boosts = st.boosts || {};
+          if (medal) for (const k of skill) { const b = st.boosts[k]; if (!b || b.pct <= medal[1]) st.boosts[k] = { pct: medal[1], left: medal[2] }; }
+          const ab = (st.arcadeBest = st.arcadeBest || {}); if (S.total > (ab[V] || 0)) ab[V] = S.total;
+          reward = `${medal ? `<span class="medal ${medal[0].toLowerCase()}">${medal[0]}</span> ` : ""}${skill.map((k) => NM[k]).join(" & ")} +${gain}${medal ? `<br>+${Math.round(medal[1] * 100)}% growth for ${medal[2]} weeks` : "<br>No medal — 30% of max for bronze"}`;
           st.drillsDone = (st.drillsDone || 0) + 1;
         }
         if (rank === 1 && mode !== "shootout") this.news(`${st.name} wins the range challenge`, `Beat ${pros.map((p) => p.name).join(", ")} in a closest-to-the-pin game on the range.`, "press");
         this.save();
         Golf.UI.modal(`<h2>Range challenge: ${ord(rank)} of 4</h2><p>Score <b>${S.total}</b></p><p>${reward}</p><div class="btns"><button class="btn" id="crOk">Continue</button></div>`, true);
-        $("crOk").onclick = () => this.showHub(mode === "drill" ? "train" : "home");
+        $("crOk").onclick = () => (mode === "drill" ? this.arcadeHub("drill") : this.showHub("home"));
       };
     },
 
@@ -2076,10 +2117,7 @@
         st.money -= A[2]; st.aids.push(id); this.save(); this.showHub("train");
       }));
       if (this.wire_trainCenter) this.wire_trainCenter();
-      const d = $("trDrill"); if (d) d.onclick = () => {
-        if (st.drillWeek === st.week + st.year * 100) { Golf.UI.toast("One drill per week", 1500); return; }
-        this.arcade("drill");
-      };
+      const d = $("trDrill"); if (d) d.onclick = () => this.arcadeHub("drill");
     },
     tab_spons() {
       const st = this.st, S = (id) => D.SPONSORS.find((s) => s.id === id);

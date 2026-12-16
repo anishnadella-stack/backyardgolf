@@ -307,11 +307,25 @@
         $("crOk").onclick = () => (st.pendingInjury ? this.injuryDecision(() => this.showHub("train")) : this.showHub("train"));
       };
     },
+    /** Arcade games list (skills games + contests). Shared by the career training center and the free arcade. */
+    arcadeGrid(withBoosts) {
+      const st = this.st, A = Golf.Career.ARCADE, best = (st && st.arcadeBest) || {};
+      let fb = {}; try { fb = JSON.parse(localStorage.getItem("backyard.arcadeBests") || "{}"); } catch (x) { /* */ }
+      return `<div class="drillGrid">${A.map(([v, n, sk]) => { const b = withBoosts && st && st.boosts && sk.map((k) => st.boosts[k]).find(Boolean); const bs = (withBoosts ? best[v] : fb[v]) || 0;
+        return `<button class="drill ${b ? "boosted" : ""}" data-drill="${v}"><b>${n}</b><small>${sk.map((k) => ATTR_N[k]).join(" · ")}${bs ? ` · best ${bs}` : ""}</small>${b ? `<em>+${Math.round(b.pct * 100)}% · ${b.left}w</em>` : ""}</button>`; }).join("")}</div>`;
+    },
+    arcadeHub(mode) {
+      const career = mode === "drill" && this.st, E = career ? this.energy() : null;
+      Golf.UI.modal(`<div class="crKind">${career ? "TRAINING" : "ARCADE"}</div><h2>Skills Arcade</h2>
+        ${career ? `<div class="msub">Energy ${"⚡".repeat(E.left)}${"·".repeat(Math.max(0, 4 - E.left))} · Bronze/Silver/Gold = +10/20/35% growth</div>` : ""}
+        ${this.arcadeGrid(career)}<div class="btns"><button class="btn alt" id="arcBack">Back</button></div>`, true);
+      document.querySelectorAll("[data-drill]").forEach((b) => (b.onclick = () => { if (!career) this.arcade("free", null, b.dataset.drill); else if (this.spend()) this.arcade("drill", null, b.dataset.drill); }));
+      $("arcBack").onclick = () => (career ? this.showHub("train") : Golf.UI.showHome());
+    },
     trainingCenterUI() {
       const st = this.st, E = this.energy();
-      const drills = [["pin", "Closest to the pin", "Approach"], ["ladder", "Wedge ladder", "Short game"], ["fairway", "Fairway finder", "Power & accuracy"], ["putt", "Putting gauntlet", "Putting"], ["flight", "Knockdowns in the wind", "Approach & composure"]];
-      return `<div class="setupRow"><div class="lbl">TRAINING CENTER · energy ${"⚡".repeat(E.left)}${"·".repeat(Math.max(0, 4 - E.left))} <small>each session uses 1 · resets weekly</small></div>
-        <div class="drillGrid">${drills.map(([v, n, s]) => `<button class="drill" data-drill="${v}"><b>${n}</b><small>${s}</small></button>`).join("")}</div>
+      return `<div class="setupRow"><div class="lbl">SKILLS ARCADE · energy ${"⚡".repeat(E.left)}${"·".repeat(Math.max(0, 4 - E.left))} <small>medals boost growth</small></div>
+        ${this.arcadeGrid(true)}
         <div class="lbl" style="margin-top:10px">GYM <small>the only real way to add power</small></div>
         <div class="drillGrid">${D.GYM.map(([id, n, fx]) => `<button class="drill gym" data-gym="${id}"><b>${n}</b><small>${Object.keys(fx).map((k) => ATTR_N[k]).join(" · ")}</small></button>`).join("")}</div>
         ${st.injury && st.injury.weeks > 0 ? `<div class="warnTxt">🩹 ${esc(st.injury.name)} — ${st.injury.weeks} week(s) left (${st.injury.mode === "play" ? "playing through it" : "resting"}) <button class="btn mini alt" data-injm="${st.injury.mode === "play" ? "rest" : "play"}">${st.injury.mode === "play" ? "Shut it down and rest" : "Play through it"}</button></div>` : ""}</div>`;
