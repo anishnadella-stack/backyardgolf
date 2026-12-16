@@ -407,3 +407,13 @@ Adare Manor (2027), Le Golf National (2018), Marco Simone (2023) and Hazeltine (
 - **Version tag** on the home screen (bottom right) — bumped every push.
 - **Multiplayer shot clock** (lobby: Off/30/45/60s, default 45). Run it out and you sit out like a dropped player; play passes to the next person until you tap **I'm back**. Players who leave are skipped the same way until they rejoin with the code.
 - **Skills Arcade**: Closest to the pin, Chipping contest, Bunker blast, Flop shot, Wedge ladder, Putting gauntlet, Long drive, Fairway finder, Knockdowns. In career, each costs 1 energy; Bronze/Silver/Gold medals give +10/20/35% growth on that skill for 2/3/4 weeks.
+
+### v21 — Pro Shop (career)
+A PGA TOUR 2K25-style shop under Career → Pro Shop. It runs on the gear data that already drives play.
+- **Categories:** Drivers, Fairway Woods (3W/5W/7W), Hybrids (3H/4H/5H), Irons (long/short), Wedges, Putters, Golf Balls, Golf Bags, Apparel, plus **My Bag**.
+- **Cards:** an original drawing of each item, plus brand, Common/Rare/Epic/Legendary tier, 0–99 rating and price/owned/level.
+- **Filters:** owned / not owned, brand, tier. **Sort:** rating, price or name.
+- **Item detail:** stat bars (Distance, Accuracy, Forgiveness, Spin, Control, Shot Shaping, Lie Range, Consistency, Feel, depending on category). Each bar is compared with what's equipped, with ▲/▼ differences, a better/worse count and a "Best for" play style.
+- **Buying:** buy deducts from your career bank, and you can't buy without the cash ("Need $X more"). New items are never auto-equipped. Equip and unequip separately; owned clubs keep the 2K25-style levels and fitting slots.
+- **My Bag:** golfer OVR and attributes with gear applied, how much equipment changes each shot, and every slot with its equipped item.
+- The ratings come from the same numbers the shot physics uses (ball speed, dispersion, spin, forgiveness, putting). Apparel adds to golfer attributes.
