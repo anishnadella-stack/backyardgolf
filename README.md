@@ -438,3 +438,14 @@ A PGA TOUR 2K25-style shop under Career → Pro Shop. It runs on the gear data t
 - **Shot-specific setups:** driver, wood, hybrid, long iron, short iron, wedge, pitch, chip, flop, bunker and putt.
 - **Idle and walking:** breathing and weight settling at address, and a walk-in to each new ball position. Attract mode and replays use each player's natural tempo.
 - **`swinglab.html`:** a test page with every golfer and shot, face-on, down-the-line, side, rear and overhead cameras, plus a timeline scrubber.
+
+### v23: Putting-green read fix, putt stroke timing, replay download
+- **Green-read grid:**
+  - Clipped to the real green outline instead of a circle round it.
+  - Drawn without tone mapping, so it stays green instead of washing out to white.
+  - The dark backing fades out at the green's edge instead of ending in hard polygons.
+  - It comes back after the shot-shape menu closes.
+  - The overlay is rebuilt and fully freed each time it changes.
+- **Putting input:** putts no longer use the full-swing 1.3 s backswing limit. A putt is only cancelled if the stroke stalls for 2.5 s or the take-back runs past 6 s.
+- **Walk-in:** re-aiming no longer restarts the walk-in. It triggers only when the ball has moved.
+- **Replays:** the Save button in a replay now records the replay from the start and downloads it as a video (MP4 or WebM, depending on the browser). The old in-game "Saved shots" list is gone.

@@ -516,15 +516,7 @@
       $("pCalib").onclick = () => { this.close(); this.g.startCalibration(); };
       $("pQuit").onclick = () => this.g.quitToHome();
     },
-    /** Saved replays: watch or delete. */
-    showSavedShots(back, home = true) {
-      const all = this.g.savedReplays();
-      this.modal(`<h2>Saved shots</h2>${all.length ? `<table class="crTbl">${all.map((r, i) => `<tr><td>${new Date(r.id).toLocaleDateString()}</td><td>${r.name.replace(/[<>&]/g, "")}</td><td><button class="btn mini" data-w="${i}">Watch</button> <button class="btn alt mini" data-d="${i}">Delete</button></td></tr>`).join("")}</table>` : '<p class="msub">Open a replay (⟲) and press ★ Save.</p>'}
-        <div class="btns"><button class="btn alt" id="svBack">Back</button></div>`, home);
-      $("svBack").onclick = back || (() => this.showHome());
-      document.querySelectorAll("[data-w]").forEach((b) => (b.onclick = () => { this.close(); this.g.watchReplay(all[+b.dataset.w]); }));
-      document.querySelectorAll("[data-d]").forEach((b) => (b.onclick = () => { all.splice(+b.dataset.d, 1); localStorage.setItem("backyard.replays", JSON.stringify(all)); this.showSavedShots(back, home); }));
-    },
+
     /** Plain-language guide: swing meter, shot types, rules, career. */
     showHowTo(back, home) {
       const sec = (t, body) => `<div class="howSec"><h3>${t}</h3>${body}</div>`;
@@ -585,12 +577,11 @@
           <button class="hbtn" id="sAcct">Account &amp; stats</button>
           <button class="hbtn" id="sTut">Replay tutorial</button>
         </div>
-        <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button><button class="hbtn" id="sHow">How to play</button><button class="hbtn" id="sSaved">Saved shots</button><button class="hbtn" id="sAnn">Announcer: ${this.g.prefs.announcer === false ? "Off" : "On"}</button></div>
+        <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button><button class="hbtn" id="sHow">How to play</button><button class="hbtn" id="sAnn">Announcer: ${this.g.prefs.announcer === false ? "Off" : "On"}</button></div>
         <div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, !inRound);
       void sub;
       $("sGfx").onclick = () => this.showGraphics(inRound);
       $("sAnn").onclick = () => { const on = this.g.prefs.announcer === false; this.g.savePrefs({ announcer: on }); $("sAnn").textContent = `Announcer: ${on ? "On" : "Off"}`; if (on) Golf.Announcer.say("Welcome to the broadcast.", 2); else speechSynthesis && speechSynthesis.cancel(); };
-      $("sSaved").onclick = () => this.showSavedShots(() => this.showSettingsHub(inRound), !inRound);
       $("sHow").onclick = () => this.showHowTo(() => this.showSettingsHub(inRound), !inRound);
       $("sControls").onclick = () => this.showHelp(true, false, () => this.showSettingsHub(inRound), !inRound);
       $("sCustom").onclick = () => this.showCustomize(inRound);
@@ -692,9 +683,9 @@
       if (!on) { el.classList.add("hidden"); return; }
       const cur = this.g.state.replayAngle ?? 3, names = ["Shot", "Follow", "Flagstick", "Broadcast", "Swing"];
       el.classList.remove("hidden");
-      el.innerHTML = `<span>REPLAY</span>${names.map((n, i) => `<button class="opt mini ${i === cur ? "on" : ""}" data-ra="${i}">${i + 1} · ${n}</button>`).join("")}${this.g.state.viewingReplay ? "" : '<button class="opt mini" id="rSave">★ Save</button>'}`;
+      el.innerHTML = `<span>REPLAY</span>${names.map((n, i) => `<button class="opt mini ${i === cur ? "on" : ""}" data-ra="${i}">${i + 1} · ${n}</button>`).join("")}${this.g._rec ? '<span class="recDot">● REC</span>' : '<button class="opt mini" id="rSave">⬇ Save</button>'}`;
       el.querySelectorAll("[data-ra]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); this.g.setReplayAngle(+b.dataset.ra); }));
-      const sv = el.querySelector("#rSave"); if (sv) sv.onclick = (e) => { e.stopPropagation(); this.g.saveReplay(); sv.textContent = "★ Saved"; sv.disabled = true; };
+      const sv = el.querySelector("#rSave"); if (sv) sv.onclick = (e) => { e.stopPropagation(); if (this.g.saveReplay()) { sv.textContent = "● Recording"; sv.disabled = true; } };
     },
 
     // ---------------------------------------------------------------- practice HUD

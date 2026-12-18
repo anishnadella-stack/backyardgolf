@@ -693,3 +693,4 @@ body.shopWide #modal { width: min(1320px, 97vw); max-height: 94vh; padding: 18px
 .psWrap.bag { grid-template-columns: 168px 1fr; }
 .psCard { min-height: 212px; }
 .psCardTop { gap: 4px; } .psFlag { white-space: nowrap; }
+.recDot { color: #ff4d4d; font-weight: 900; margin-left: 6px; }

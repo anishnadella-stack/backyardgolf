@@ -101,8 +101,15 @@
 
     update(dt) {
       // a backswing dragged too slowly is cancelled
-      if (this.phase === "back" && this.tBack && performance.now() - this.tBack > (S().maxBackswingTime || 2) * 1000) {
-        this.reset(); this.onCancel && this.onCancel("slow"); return;
+      // Full swings: the whole backswing must fit in maxBackswingTime. Putting has its own rule: a slow,
+      // controlled take-back is fine — the stroke is only cancelled when it stalls (no progress for
+      // puttStallTime) or drags on past puttMaxBackTime. tTop is the last time the backswing grew.
+      if (this.phase === "back" && this.tBack) {
+        const now = performance.now(), cfg = S();
+        const slow = this.putting
+          ? now - (this.tTop || this.tBack) > (cfg.puttStallTime || 2.5) * 1000 || now - this.tBack > (cfg.puttMaxBackTime || 6) * 1000
+          : now - this.tBack > (cfg.maxBackswingTime || 2) * 1000;
+        if (slow) { this.reset(); this.onCancel && this.onCancel("slow"); return; }
       }
     },
 

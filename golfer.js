@@ -496,11 +496,11 @@
       const fx = Math.cos(-aim), fz = -Math.sin(-aim);
       this.root.rotation.set(0, -aim, 0);
       const side = this.style.hand < 0 ? -1 : 1;
-      const was = this.root.position.clone();
       this.root.position.set(ballG.x - fx * this.ballLocal.x * side, ballG.z - 0.02, ballG.y - fz * this.ballLocal.x * side);
-      // a new ball position (not just a new aim): walk in from behind the ball and set up
-      if (this._placed && was.distanceTo(this.root.position) > 1.5 && !this.noWalk) { this.follow = null; this.reaction = null; this.approach = { t: 0, dur: 1.85, dist: 2.25 }; this.routine = null; }
-      this._placed = true;
+      // a new ball position (re-aiming swings the body round the ball, so compare the ball, not the body): walk in and set up
+      const lb = this._lastBall, moved = lb && Math.hypot(ballG.x - lb.x, ballG.y - lb.y) > 1.5;
+      this._lastBall = { x: ballG.x, y: ballG.y };
+      if (moved && !this.noWalk) { this.follow = null; this.reaction = null; this.approach = { t: 0, dur: 1.85, dist: 2.25 }; this.routine = null; }
       if (!this.follow && !this.routine && !this.approach) this.startRoutine();
     },
 

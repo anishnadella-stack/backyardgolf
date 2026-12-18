@@ -108,7 +108,7 @@
       this.aimLine.renderOrder = 5; this.aimLine.visible = false;
       this.scene.add(this.aimLine);
       // putt line
-      this.puttLine = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+      this.puttLine = new T.Line(new T.BufferGeometry(), new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, toneMapped: false }));
       this.puttAim = new T.Line(new T.BufferGeometry(), new T.LineDashedMaterial({ color: 0xffffff, dashSize: 0.25, gapSize: 0.2, transparent: true, opacity: 0.6 }));
       this.scene.add(this.puttLine, this.puttAim);
       // bounce markers (debug)
@@ -1650,7 +1650,7 @@
     showLieGrid(H, ball, aim) {
       while (this.lieGroup.children.length) { const c = this.lieGroup.children.pop(); c.geometry && c.geometry.dispose(); c.material && c.material.map && c.material.map.dispose(); }
       if (!H) { if (this._lieOwnsGrid) { this.showPuttGrid(null); this._lieOwnsGrid = false; } return; }
-      while (this.gridGroup.children.length) { const c = this.gridGroup.children.pop(); c.geometry && c.geometry.dispose(); }
+      this.clearGrid();
       this._lieOwnsGrid = true;
       const u = { x: Math.sin(aim), y: -Math.cos(aim) }, v = { x: -u.y, y: u.x }, R = 4.5, step = 0.5;
       const inside = (x, y) => Math.hypot(x - ball.x, y - ball.y) <= R;
@@ -1659,21 +1659,18 @@
         const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.25)); let prev = null;
         for (let i = 0; i <= n; i++) {
           const x = ax + (bx - ax) * (i / n), y = ay + (by - ay) * (i / n);
-          const cur = inside(x, y) ? V(x, y, H.heightAt(x, y) + 0.03) : null;
+          const cur = inside(x, y) ? V(x, y, H.heightAt(x, y) + 0.035) : null;
           if (prev && cur) pos.push(prev.x, prev.y, prev.z, cur.x, cur.y, cur.z);
           prev = cur;
         }
       };
       for (let a = -R; a <= R + 1e-6; a += step) addLine(ball.x + u.x * a - v.x * R, ball.y + u.y * a - v.y * R, ball.x + u.x * a + v.x * R, ball.y + u.y * a + v.y * R);
       for (let b = -R; b <= R + 1e-6; b += step) addLine(ball.x + v.x * b - u.x * R, ball.y + v.y * b - u.y * R, ball.x + v.x * b + u.x * R, ball.y + v.y * b + u.y * R);
-      // dark disc under the grid so the lines read on any grass
-      const sv = [], si = [], N = 36;
-      sv.push(...Object.values(V(ball.x, ball.y, H.heightAt(ball.x, ball.y) + 0.02)));
-      for (let k = 0; k <= N; k++) { const a = (k / N) * Math.PI * 2, x = ball.x + Math.cos(a) * (R + 0.3), y = ball.y + Math.sin(a) * (R + 0.3); const p = V(x, y, H.heightAt(x, y) + 0.02); sv.push(p.x, p.y, p.z); if (k) si.push(0, k, k + 1); }
-      const sg = new T.BufferGeometry(); sg.setAttribute("position", new T.Float32BufferAttribute(sv, 3)); sg.setIndex(si);
-      this.gridGroup.add(new T.Mesh(sg, new T.MeshBasicMaterial({ color: 0x0c3a14, transparent: true, opacity: 0.35, depthWrite: false })));
+      // soft dark disc under the grid so the lines read on any grass
+      this.gridGroup.add(this.greenWash(H, (x, y) => R + 0.3 - Math.hypot(x - ball.x, y - ball.y), ball.x, ball.y, R + 1.5, 0.35));
       const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      this.gridGroup.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x7dff6e, transparent: true, opacity: 0.85, depthWrite: false })));
+      const lines = new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x7dff6e, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+      lines.renderOrder = 3; this.gridGroup.add(lines);
       const samples = [];
       for (let a = -R; a <= R; a += 1) for (let b = -R; b <= R; b += 1) {
         const x = ball.x + u.x * a + v.x * b, y = ball.y + u.y * a + v.y * b;
@@ -1681,11 +1678,7 @@
         const sl = Golf.Putting.slopeAt(H, x, y);
         samples.push({ x, y, z: H.heightAt(x, y), pct: sl.pct, dir: sl.dir, ph: Math.random() });
       }
-      this.gridSamples = samples;
-      const dgeo = new T.BufferGeometry(); dgeo.setAttribute("position", new T.Float32BufferAttribute(new Float32Array(samples.length * 3), 3));
-      if (!this.dotTex) { const dc = document.createElement("canvas"); dc.width = dc.height = 32; const dx2 = dc.getContext("2d"); dx2.fillStyle = "#fff"; dx2.beginPath(); dx2.arc(16, 16, 13, 0, 7); dx2.fill(); this.dotTex = new T.CanvasTexture(dc); }
-      this.gridDots = new T.Points(dgeo, new T.PointsMaterial({ color: 0xffffff, map: this.dotTex, size: 0.09, transparent: true, opacity: 0.95, depthWrite: false, alphaTest: 0.3 }));
-      this.gridGroup.add(this.gridDots);
+      this.addGridDots(samples, 0.09);
       // slope label (like the pin label on the green), just past the ball toward the target
       const sl = Golf.Shot.lieSlope(H, ball, aim), parts = [];
       const lefty = Golf.Golfer && Golf.Golfer.lefty, side = sl.sideDeg * (lefty ? -1 : 1);
@@ -1695,29 +1688,35 @@
       const cv = document.createElement("canvas"); cv.width = 512; cv.height = 64; const c = cv.getContext("2d");
       c.font = "bold 30px system-ui, sans-serif"; const w = Math.min(500, c.measureText(txt).width + 40);
       c.fillStyle = "rgba(6,20,10,.78)"; c.fillRect((512 - w) / 2, 6, w, 52); c.fillStyle = "#9dff8f"; c.textAlign = "center"; c.fillText(txt, 256, 43);
-      const spr = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(cv), depthTest: false, transparent: true }));
+      const spr = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(cv), depthTest: false, transparent: true, toneMapped: false }));
       const lx = ball.x + u.x * 3.2, ly = ball.y + u.y * 3.2;
       spr.position.copy(V(lx, ly, H.heightAt(lx, ly) + 1.1)); spr.scale.set(3.6, 0.45, 1); spr.renderOrder = 20;
       this.lieGroup.add(spr);
     },
 
+    /**
+     * Green-reading grid, draped over the green itself (clipped to the real green outline, not a circle round it).
+     * Overlays are unlit colours: they must not go through tone mapping (ACES turns bright green into white),
+     * and they sit on the surface with a depth offset so they never z-fight or sink into the turf.
+     */
     showPuttGrid(H, ball, pin) {
-      while (this.gridGroup.children.length) { const c = this.gridGroup.children.pop(); c.geometry && c.geometry.dispose(); }
-      this.gridDots = null; this.gridSamples = null;
+      this.clearGrid();
+      this._lieOwnsGrid = false;
       if (!H) return;
       const dx = pin.x - ball.x, dy = pin.y - ball.y, dist = Math.hypot(dx, dy) || 1;
       const u = { x: dx / dist, y: dy / dist }, v = { x: -u.y, y: u.x };
       const ox = (ball.x + pin.x) / 2, oy = (ball.y + pin.y) / 2;
-      const R = H.green.r + 4;
+      const gR = (x, y) => (H.greenRAt ? H.greenRAt(x, y) : H.green.r);
+      const edge = (x, y) => gR(x, y) - Math.hypot(x - H.green.x, y - H.green.y);   // + inside the green
+      const inside = (x, y) => edge(x, y) >= -0.35;
       const halfL = dist / 2 + 6, halfW = Math.max(7, dist * 0.55);
-      const inside = (x, y) => Math.hypot(x - H.green.x, y - H.green.y) <= R;
       const pos = [];
       const addLine = (ax, ay, bx, by) => {
-        const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.4));
+        const n = Math.max(2, Math.ceil(Math.hypot(bx - ax, by - ay) / 0.25));
         let prev = null;
         for (let i = 0; i <= n; i++) {
           const x = ax + (bx - ax) * (i / n), y = ay + (by - ay) * (i / n);
-          const cur = inside(x, y) ? V(x, y, H.heightAt(x, y) + 0.025) : null;
+          const cur = inside(x, y) ? V(x, y, H.heightAt(x, y) + 0.03) : null;
           if (prev && cur) pos.push(prev.x, prev.y, prev.z, cur.x, cur.y, cur.z);
           prev = cur;
         }
@@ -1725,34 +1724,48 @@
       const step = 1; // 1 yd = 3 ft squares
       for (let a = -halfL; a <= halfL + 1e-6; a += step) addLine(ox + u.x * a - v.x * halfW, oy + u.y * a - v.y * halfW, ox + u.x * a + v.x * halfW, oy + u.y * a + v.y * halfW);
       for (let b = -halfW; b <= halfW + 1e-6; b += step) addLine(ox + v.x * b - u.x * halfL, oy + v.y * b - u.y * halfL, ox + v.x * b + u.x * halfL, oy + v.y * b + u.y * halfL);
-      // dim the green under the grid so the lines read clearly
-      const shadeVerts = [], shadeIdx = [], sN = Math.ceil((2 * R) / 0.6);
-      for (let j = 0; j <= sN; j++) for (let i = 0; i <= sN; i++) {
-        const x = H.green.x - R + (2 * R * i) / sN, y = H.green.y - R + (2 * R * j) / sN;
-        const vv = V(x, y, H.heightAt(x, y) + 0.015); shadeVerts.push(vv.x, vv.y, vv.z);
-      }
-      for (let j = 0; j < sN; j++) for (let i = 0; i < sN; i++) {
-        const a = j * (sN + 1) + i, cx = H.green.x - R + (2 * R * (i + 0.5)) / sN, cy = H.green.y - R + (2 * R * (j + 0.5)) / sN;
-        if (Math.hypot(cx - H.green.x, cy - H.green.y) > H.green.r + 2.5) continue;
-        shadeIdx.push(a, a + sN + 1, a + 1, a + 1, a + sN + 1, a + sN + 2);
-      }
-      const sg = new T.BufferGeometry(); sg.setAttribute("position", new T.Float32BufferAttribute(shadeVerts, 3)); sg.setIndex(shadeIdx);
-      this.gridGroup.add(new T.Mesh(sg, new T.MeshBasicMaterial({ color: 0x0c3a14, transparent: true, opacity: 0.32, depthWrite: false })));
+      // a soft dark wash under the lines, fading out at the green's edge (no hard-edged polygon)
+      this.gridGroup.add(this.greenWash(H, edge));
       const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      this.gridGroup.add(new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x7dff6e, transparent: true, opacity: 0.85, depthWrite: false })));
+      const lines = new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x7dff6e, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+      lines.renderOrder = 3; this.gridGroup.add(lines);
       // a sparse set of dots that drift downhill (speed shows how steep it is)
       const samples = [];
       for (let a = -halfL; a <= halfL; a += 2) for (let b = -halfW; b <= halfW; b += 2) {
         const x = ox + u.x * a + v.x * b, y = oy + u.y * a + v.y * b;
-        if (!inside(x, y) || Math.hypot(x - H.green.x, y - H.green.y) > H.green.r) continue;
+        if (edge(x, y) < 0.3) continue;
         const sl = Golf.Putting.slopeAt(H, x, y);
         samples.push({ x, y, z: H.heightAt(x, y), pct: sl.pct, dir: sl.dir, ph: Math.random() });
       }
+      this.addGridDots(samples, 0.07);
+    },
+    /** Remove (and free) everything in the read overlay. */
+    clearGrid() {
+      while (this.gridGroup.children.length) { const c = this.gridGroup.children.pop(); c.geometry && c.geometry.dispose(); c.material && c.material.dispose(); }
+      this.gridDots = null; this.gridSamples = null;
+    },
+    addGridDots(samples, size) {
       this.gridSamples = samples;
       const dgeo = new T.BufferGeometry(); dgeo.setAttribute("position", new T.Float32BufferAttribute(new Float32Array(samples.length * 3), 3));
       if (!this.dotTex) { const dc = document.createElement("canvas"); dc.width = dc.height = 32; const dx2 = dc.getContext("2d"); dx2.fillStyle = "#fff"; dx2.beginPath(); dx2.arc(16, 16, 13, 0, 7); dx2.fill(); this.dotTex = new T.CanvasTexture(dc); }
-      this.gridDots = new T.Points(dgeo, new T.PointsMaterial({ color: 0xffffff, map: this.dotTex, size: 0.07, transparent: true, opacity: 0.95, depthWrite: false, alphaTest: 0.3 }));
-      this.gridGroup.add(this.gridDots);
+      this.gridDots = new T.Points(dgeo, new T.PointsMaterial({ color: 0xffffff, map: this.dotTex, size, transparent: true, opacity: 0.95, depthWrite: false, alphaTest: 0.3, toneMapped: false }));
+      this.gridDots.renderOrder = 4; this.gridGroup.add(this.gridDots);
+    },
+    /** Dark wash over a region: per-vertex alpha from inside(x,y) (>0 inside, fades over ~1 yd), polygon-offset onto the turf. */
+    greenWash(H, inside, cx = H.green.x, cy = H.green.y, R = H.green.r * 1.6 + 6, alpha = 0.32) {
+      const st = 0.45, n = Math.ceil((2 * R) / st), verts = [], cols = [], idx = [], A = [];
+      for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+        const x = cx - R + i * st, y = cy - R + j * st, a = alpha * U.smooth(-0.8, 0.6, inside(x, y));
+        const p = V(x, y, H.heightAt(x, y) + 0.012); verts.push(p.x, p.y, p.z); cols.push(0.047, 0.227, 0.078, a); A.push(a);
+      }
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+        const a = j * (n + 1) + i;
+        if (A[a] + A[a + 1] + A[a + n + 1] + A[a + n + 2] <= 0.001) continue;
+        idx.push(a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2);
+      }
+      const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(verts, 3)); g.setAttribute("color", new T.Float32BufferAttribute(cols, 4)); g.setIndex(idx);
+      const m = new T.Mesh(g, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }));
+      m.renderOrder = 2; return m;
     },
     showGreenGrid(x) { if (!x) this.showPuttGrid(null); },
 

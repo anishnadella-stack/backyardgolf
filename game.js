@@ -47,7 +47,7 @@
       window.addEventListener("resize", resize); resize();
       this.bindInput(canvas);
       Golf.Swing.onImpact = (sw) => this.strike(sw);
-      Golf.Swing.onCancel = (why) => { Golf.Golfer.resetAddress(); Golf.UI.toast(why === "slow" ? "Backswing too slow — swing cancelled" : "Swing cancelled"); };
+      Golf.Swing.onCancel = (why) => { Golf.Golfer.resetAddress(); Golf.UI.toast(why === "slow" ? (Golf.Swing.putting ? "Stroke stalled — putt cancelled" : "Backswing too slow — swing cancelled") : Golf.Swing.putting ? "Putt cancelled" : "Swing cancelled"); };
       Golf.Swing.onClick = (x, y) => { const p = Golf.Scene.pick(x, y, G.hole); if (p) this.setTarget(p, true); };
       if (P.settings) this.applySettings(P.settings, true);
       Golf.Online.boot();
@@ -784,32 +784,41 @@
       G.state = "address"; this.configureGolfer(); Gf.resetAddress(); this.autoPlan(); this.addressCamera(true); this.markPred();
     },
     setReplayAngle(i) { G.replayAngle = i; Golf.UI.replayBar(true); },
-    // ---- saved replays (kept on this device)
-    savedReplays() { try { return JSON.parse(localStorage.getItem("backyard.replays") || "[]"); } catch (e) { return []; } },
+    // ---- save a replay: re-play the shot from the start while recording the 3D view, then download it as a video file
     saveReplay() {
-      const ls = G.lastShot; if (!ls) return;
-      const step = Math.max(1, Math.ceil(ls.frames.length / 450)), fr = ls.frames.filter((_, i) => i % step === 0 || i === ls.frames.length - 1).map((f) => ({ x: +f.x.toFixed(3), y: +f.y.toFixed(3), z: +f.z.toFixed(3), t: +f.t.toFixed(3) }));
-      const sim = { result: ls.sim.result, carry: ls.sim.carry, total: ls.sim.total, flightTime: ls.sim.flightTime, rest: ls.sim.rest, carryPoint: ls.sim.carryPoint, apex: ls.sim.apex, events: (ls.sim.events || []).filter((e) => ["holed", "lip", "lipin", "tree", "water"].includes(e.type)).slice(0, 12), frames: fr };
-      const rec = { id: Date.now(), name: `${G.course.name} · Hole ${G.hi + 1} · ${ls.clubName}${ls.sim.result === "holed" ? " · HOLED" : ""}`, courseId: G.course.id, hi: G.hi, tees: (G.setup || {}).tees || "tips", pin: { ...G.hole.pin },
-        shot: { frames: fr, sim, start: ls.start, aim: ls.aim, clubIdx: ls.clubIdx, clubName: ls.clubName, clubId: ls.clubId, putt: ls.putt, type: ls.type }, style: this.prefs.style };
-      const all = this.savedReplays(); all.unshift(rec);
-      try { localStorage.setItem("backyard.replays", JSON.stringify(all.slice(0, 25))); Golf.UI.toast("Shot saved — Settings › Saved shots", 1800); }
-      catch (e) { Golf.UI.toast("Couldn't save (storage full) — delete some saved shots", 2200); }
+      const ls = G.lastShot, cv = Golf.Scene.renderer && Golf.Scene.renderer.domElement;
+      if (!ls || (G.state !== "replay" && G.state !== "holeReplay") || this._rec) return false;
+      if (!cv || !cv.captureStream || typeof MediaRecorder === "undefined") { Golf.UI.toast("This browser can't record video", 2200); return false; }
+      const types = ["video/mp4;codecs=avc1", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm", "video/mp4"];
+      const mime = types.find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || "";
+      let rec;
+      try { rec = new MediaRecorder(cv.captureStream(30), mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : undefined); } catch (e) { Golf.UI.toast("Couldn't start recording", 2000); return false; }
+      const chunks = [], ext = (rec.mimeType || mime).includes("mp4") ? "mp4" : "webm";
+      const name = `BackyardGolf ${G.course.name} Hole ${G.hi + 1} ${ls.clubName}${ls.sim.result === "holed" ? " HOLED" : ""}`.replace(/[^\w\- ]+/g, "").replace(/\s+/g, " ").trim();
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = () => {
+        const blob = new Blob(chunks, { type: rec.mimeType || "video/" + ext });
+        if (!blob.size) { Golf.UI.toast("Recording failed", 1800); return; }
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${name}.${ext}`;
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        Golf.UI.toast("Replay downloaded", 1800);
+      };
+      this._rec = rec;
+      // restart the replay from the top of the swing so the file has the whole shot
+      const club = Golf.Clubs.clubs[ls.clubIdx] || this.club();
+      G.playT = ls.putt || G.state === "holeReplay" ? 0 : -1.7; ls.fired = new Set();
+      if (!ls.putt && G.state === "replay") { Golf.Golfer.setShot(ls.type, ls.start.lie); Golf.Golfer.configure(club); Golf.Golfer.place(ls.start, ls.aim); Golf.Golfer.resetAddress(); Golf.Golfer.routine = null; }
+      Golf.Scene.clearTracer();
+      rec.start(250);
+      Golf.UI.toast("● Recording replay…", 1500); Golf.UI.replayBar(true);
+      return true;
     },
-    watchReplay(rec) {
-      const ci = COURSES.findIndex((c) => c.id === rec.courseId); if (ci < 0) return;
-      this.startRound(ci, { tees: rec.tees, wind: "calm", weather: "clear", start: rec.hi, holes: "all" }, { order: [rec.hi] });
-      this.endIntro();
-      const H = G.hole; H.pin = { ...rec.pin }; Golf.Scene.setPin(H.pin);
-      G.ball = { ...rec.shot.start }; G.lie = rec.shot.start.lie || "fairway";
-      G.lastShot = { ...rec.shot, fired: new Set(), launch: null, factors: {}, sw: {} };
-      G.viewingReplay = rec; G.state = "address";
-      this.replay();
-    },
+    /** Stop a replay recording (when the replay ends or is skipped); the file downloads from onstop. */
+    stopRecording() { const r = this._rec; this._rec = null; if (r && r.state !== "inactive") try { r.stop(); } catch (e) { /* */ } },
     endReplay() {
+      this.stopRecording();
       Golf.UI.replayBar(false);
       if (G.cut) { setTimeout(() => this.endCutaway(), 1400); G.state = "cutHold"; return; }
-      if (G.viewingReplay) { G.viewingReplay = null; this.quitToHome(); Golf.UI.showSavedShots(); return; }
       G.state = G.prevState === "rest" ? "rest" : "address"; G.restT = 2;
       Golf.Scene.setBall(G.ball, G.lie === "tee");
       if (!G.lastShot.putt) Golf.Scene.updateTracer(G.lastShot.frames, G.lastShot.sim.flightTime || 0);
@@ -818,6 +827,7 @@
     },
 
     exitHoleReplay() {
+      this.stopRecording();
       Golf.UI.replayBar(false);
       Golf.UI.holeOutBanner(null);
       G.state = "holed"; Golf.Scene.ball.visible = false;
@@ -1221,6 +1231,8 @@
       $("spinPanel").classList.toggle("hidden", !on && !G.shapePinned);
       const showLie = on && G.lie !== "green" && G.state === "address";
       Golf.Scene.showLieGrid(showLie ? G.hole : null, G.ball, G.aim);
+      // the lie grid borrows the read overlay: give the green read back when it closes
+      if (!showLie && G.greenRead && G.state === "address") Golf.Scene.showPuttGrid(G.hole, G.ball, G.hole.pin);
       Golf.UI.refresh();
     },
 

@@ -1,4 +1,4 @@
-window.Golf = window.Golf || {}; Golf.VERSION = 22;   // bump on every push — shown on the home screen
+window.Golf = window.Golf || {}; Golf.VERSION = 23;   // bump on every push — shown on the home screen
 /* ============================================================================
  * CONFIG — every tunable number lives here. Nothing in the physics, shot or
  * course code hard-codes distances; change values here and reload.
@@ -50,7 +50,9 @@ Golf.CONFIG = {
     backswingPx: 0.32,        // fraction of screen height for a 100% backswing (bigger = slower meter)
     meterSeconds: 1.35,       // classic meter: seconds for the power bar to fill
     commitFrac: 0.3,          // releasing the mouse after this much of the downswing still hits the ball
-    maxBackswingTime: 1.3,    // seconds — a backswing slower than this is cancelled
+    maxBackswingTime: 1.3,    // seconds — a full-swing backswing slower than this is cancelled
+    puttStallTime: 2.5,       // putting: cancelled only if the stroke stops progressing this long…
+    puttMaxBackTime: 6,       // …or the take-back drags on past this
     maxOverswing: 1.08,
     // Downswing tempo window (seconds from top of backswing to impact)
     tempoFast: 0.10,
