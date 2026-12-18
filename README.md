@@ -417,3 +417,24 @@ A PGA TOUR 2K25-style shop under Career → Pro Shop. It runs on the gear data t
 - **Buying:** buy deducts from your career bank, and you can't buy without the cash ("Need $X more"). New items are never auto-equipped. Equip and unequip separately; owned clubs keep the 2K25-style levels and fitting slots.
 - **My Bag:** golfer OVR and attributes with gear applied, how much equipment changes each shot, and every slot with its equipped item.
 - The ratings come from the same numbers the shot physics uses (ball speed, dispersion, spin, forgiveness, putting). Apparel adds to golfer attributes.
+
+### v22: Golfer bodies and swing animation
+- **Body:** each golfer is now one smooth skinned surface built from anatomical volumes (`js/render/humanmesh.js`). It replaces the old tube-and-sphere figure and includes:
+  - a face with brow, nose, lips, ears and eye sockets
+  - hair painted on to fit the head
+  - polo sleeves with hems, and trousers
+  - shoes with soles
+  - fists closed around the grip
+- **Swing model** (`js/render/golfer.js`):
+  - Kinematic sequence: the pelvis starts the downswing, then chest, then arms, then club.
+  - The arms ride the torso turn and lift inside the turning chest frame, so the top position and finish come from body rotation, not one fixed plane.
+  - The wrists hold their angle and release late.
+  - The pelvis slides laterally while the spine counter-tilts, so the head stays steady.
+  - Feet stay locked to the ground unless a footwork move says otherwise (lead-foot spin, trail-foot slide or roll).
+  - Hands are oriented to the grip.
+  - Impact is pinned to the ball (within about 1 cm).
+  - The finish holds, then relaxes slightly.
+- **Swing profiles:** Adam Scott, Tiger Woods, Rory McIlroy and Scottie Scheffler (plus Gilmore, Phil and Bubba). Each has its own tempo, turn, separation, arm height, wrist set and release, weight shift, pelvis drop and lift, sequence timing, finish and footwork.
+- **Shot-specific setups:** driver, wood, hybrid, long iron, short iron, wedge, pitch, chip, flop, bunker and putt.
+- **Idle and walking:** breathing and weight settling at address, and a walk-in to each new ball position. Attract mode and replays use each player's natural tempo.
+- **`swinglab.html`:** a test page with every golfer and shot, face-on, down-the-line, side, rear and overhead cameras, plus a timeline scrubber.

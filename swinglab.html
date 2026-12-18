@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Backyard Golf — Swing Lab</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<style>
+  html, body { margin: 0; height: 100%; background: #0d1310; color: #e8efe9; font: 13px/1.4 system-ui, "Segoe UI", sans-serif; overflow: hidden; }
+  #c { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #ui { position: fixed; left: 12px; top: 12px; background: rgba(10,16,13,.86); border: 1px solid #24302a; border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; min-width: 260px; }
+  #ui label { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  select, input, button { background: #0b1210; color: #e8efe9; border: 1px solid #2a3832; border-radius: 6px; padding: 4px 6px; font: inherit; }
+  button { background: #1f8a52; border: 0; font-weight: 800; cursor: pointer; padding: 6px 10px; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; } .row button { flex: 1; background: #23302a; } .row button.on { background: #f2b632; color: #1a1406; }
+  #ph { font-weight: 800; color: #f2b632; }
+  h1 { margin: 0; font-size: 15px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <h1>Swing Lab</h1>
+  <label>Golfer <select id="prof"></select></label>
+  <label>Shot <select id="shot"></select></label>
+  <div class="row" id="cams"></div>
+  <label>Timeline <input id="tl" type="range" min="0" max="1000" value="0" style="width:150px" /></label>
+  <div class="row"><button id="play">Play swing</button><button id="slow">¼ speed</button></div>
+  <div>Phase: <span id="ph">address</span></div>
+</div>
+<script src="three.min.js"></script>
+<script src="config.js"></script>
+<script src="physics.js"></script>
+<script src="clubs.js"></script>
+<script src="clubmodels.js"></script>
+<script src="humanmesh.js"></script>
+<script src="golfer.js"></script>
+<script>
+/* A repeatable stage for the swing: one golfer, a ball, four cameras and a scrubbable timeline that
+ * feeds the golfer the same drive()/startFollow()/update() calls the game makes. */
+(function () {
+  const T = THREE, Gf = Golf.Golfer;
+  Golf.Clubs.init("tour");
+  const SHOTS = {
+    driver: ["D", "normal", "tee"], wood: ["3W", "normal", "fairway"], hybrid: ["4H", "normal", "fairway"], longiron: ["4i", "normal", "fairway"],
+    iron: ["7i", "normal", "fairway"], wedge: ["PW", "normal", "fairway"], pitch: ["SW", "pitch", "fairway"], chip: ["SW", "chip", "fringe"],
+    flop: ["LW", "flop", "rough"], bunker: ["SW", "splash", "bunker"], putt: ["P", "normal", "green"],
+  };
+  const R = new T.WebGLRenderer({ canvas: document.getElementById("c"), antialias: true, preserveDrawingBuffer: true });
+  R.setPixelRatio(Math.min(2, devicePixelRatio || 1)); R.shadowMap.enabled = true; R.shadowMap.type = T.PCFSoftShadowMap;
+  R.outputEncoding = T.sRGBEncoding; R.toneMapping = T.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
+  const scene = new T.Scene(); scene.background = new T.Color(0x9cc7e8); scene.fog = new T.Fog(0x9cc7e8, 30, 120);
+  scene.add(new T.HemisphereLight(0xdfefff, 0x4a6b3a, 0.75));
+  const sun = new T.DirectionalLight(0xffffff, 1.25); sun.position.set(6, 10, 4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+  Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3, near: 1, far: 30 }); scene.add(sun);
+  const ground = new T.Mesh(new T.PlaneGeometry(200, 200), new T.MeshStandardMaterial({ color: 0x5f9a45, roughness: 0.95 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  const mat = new T.Mesh(new T.PlaneGeometry(1.6, 2.6), new T.MeshStandardMaterial({ color: 0x4e8a39, roughness: 1 })); mat.rotation.x = -Math.PI / 2; mat.position.y = 0.002; mat.receiveShadow = true; scene.add(mat);
+  const ball = new T.Mesh(new T.SphereGeometry(0.0214, 20, 14), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 })); ball.castShadow = true; scene.add(ball);
+  const cam = new T.PerspectiveCamera(32, 1, 0.05, 300);
+  Gf.create(scene);
+  const qs = new URLSearchParams(location.search);
+  const S = { prof: qs.get("p") || "scott", shot: qs.get("s") || "driver", cam: qs.get("c") || "face", t: 0, playing: false, speed: 1 };
+  const prof = document.getElementById("prof"), shot = document.getElementById("shot");
+  prof.innerHTML = Gf.STYLE_KEYS.map((k) => `<option value="${k}">${Gf.STYLES[k].name}</option>`).join("");
+  shot.innerHTML = Object.keys(SHOTS).map((k) => `<option>${k}</option>`).join("");
+  prof.value = S.prof; shot.value = S.shot;
+  const CAMS = { face: "Face-on", dtl: "Down the line", side: "Side (trail)", rear: "Rear", top: "Overhead" };
+  document.getElementById("cams").innerHTML = Object.entries(CAMS).map(([k, n]) => `<button data-cam="${k}">${n}</button>`).join("");
+
+  function setup() {
+    Gf.setStyle(S.prof);
+    const [cid, type, lie] = SHOTS[S.shot], club = Golf.Clubs.clubs.find((c) => c.id === cid) || Golf.Clubs.clubs.find((c) => c.id === "SW");
+    Gf.setShot(type, lie); Gf.configure(club);
+    Gf.place({ x: 0, y: 0, z: lie === "tee" ? 0.03 : 0 }, 0); Gf.routine = null; Gf.resetAddress();
+    ball.position.set(0, (lie === "tee" ? 0.03 : 0) + 0.0214, 0);
+    S.tl = Gf.timeline(club);
+    S.t = 0; apply();
+  }
+  function placeCam() {
+    // the game maps (x, y) on the course to (x, -, z) in three; aim 0 = toward -Z
+    const g = Gf.root.position, h = 1.05;
+    const P = { face: [g.x + 3.9 * (Gf.lefty ? -1 : 1), h, 0.15], dtl: [g.x - 0.2, 1.35, 4.6], side: [g.x - 4.2, h, 0.15], rear: [g.x - 0.1, 1.3, -4.8], top: [g.x + 0.4, 5.4, 0.01], head: [g.x + 1.25, 1.55, 0.35], hands: [g.x + 1.1, 0.75, 0.55] }[S.cam];
+    cam.position.set(...P); if (S.cam === "head") cam.lookAt(g.x + 0.12, 1.5, 0); else if (S.cam === "hands") cam.lookAt(g.x + 0.35, 0.72, -0.02); else cam.lookAt(g.x - 0.0, S.cam === "top" ? 0 : 0.95, 0);
+    document.querySelectorAll("[data-cam]").forEach((b) => b.classList.toggle("on", b.dataset.cam === S.cam));
+  }
+  /** Pose the golfer at time t on the swing timeline, replaying it from address (follow-through is time-integrated). */
+  function apply() {
+    const L = S.tl, t = S.t; Gf.resetAddress(); Gf.routine = null;
+    let ph = "address";
+    if (t <= L.back) { const k = t / L.back; Gf.drive(L.ease(k), 0, "back"); ph = k < 0.25 ? "takeaway" : "backswing"; }
+    else if (t <= L.back + L.down) { const k = (t - L.back) / L.down; Gf.drive(1, k, "forward"); ph = k < 0.28 ? "transition" : k < 0.97 ? "downswing" : "impact"; }
+    else {
+      Gf.drive(1, 1, "forward"); Gf.startFollow(1);
+      let rem = t - L.back - L.down; while (rem > 0) { const d = Math.min(1 / 120, rem); Gf.update(d); rem -= d; }
+      ph = t - L.back - L.down < 0.03 ? "impact" : Gf.follow && Gf.follow.done ? "finish" : "follow-through";
+    }
+    document.getElementById("ph").textContent = ph;
+    document.getElementById("tl").value = Math.round((t / L.total) * 1000);
+    window.__phase = ph;
+  }
+  window.Lab = { S, setup, apply, placeCam, render: () => { placeCam(); R.render(scene, cam); },
+    pose(p, s, c, frac) { S.prof = p; S.shot = s; S.cam = c; setup(); S.t = frac * S.tl.total; apply(); placeCam(); R.render(scene, cam); return window.__phase; },
+    /** named swing positions: addr, take, half, top, trans, deliv, impact, release, finish */
+    phase(p, s, c, name) {
+      S.prof = p; S.shot = s; S.cam = c; setup(); const L = S.tl;
+      const t = { addr: 0, take: L.back * 0.35, half: L.back * 0.62, top: L.back, trans: L.back + L.down * 0.2, deliv: L.back + L.down * 0.75, impact: L.back + L.down, release: L.back + L.down + 0.09, thru: L.back + L.down + 0.22, finish: L.total - 0.15 }[name];
+      S.t = t; apply(); placeCam(); R.render(scene, cam); return window.__phase;
+    },
+    /** walk-in test: start an approach and render after sec seconds */
+    walk(p, c, sec) {
+      S.prof = p; S.shot = "iron"; S.cam = c; setup(); Gf.noWalk = false; Gf._placed = true;
+      Gf.approach = { t: 0, dur: 1.85, dist: 2.25 }; let r = sec; while (r > 0) { const d = Math.min(1 / 60, r); Gf.update(d); r -= d; }
+      placeCam(); R.render(scene, cam); return "walk";
+    },
+    idle(p, c, sec) { S.prof = p; S.shot = "driver"; S.cam = c; setup(); let r = sec; while (r > 0) { const d = 1 / 60; Gf.update(d); r -= d; } placeCam(); R.render(scene, cam); return "idle"; },
+    at(p, s, c, sec) { S.prof = p; S.shot = s; S.cam = c; setup(); S.t = Math.min(sec, S.tl.total); apply(); placeCam(); R.render(scene, cam); return window.__phase; } };
+  prof.onchange = () => { S.prof = prof.value; setup(); };
+  shot.onchange = () => { S.shot = shot.value; setup(); };
+  document.querySelectorAll("[data-cam]").forEach((b) => (b.onclick = () => { S.cam = b.dataset.cam; }));
+  document.getElementById("tl").oninput = (e) => { S.playing = false; S.t = (e.target.value / 1000) * S.tl.total; apply(); };
+  document.getElementById("play").onclick = () => { S.t = 0; S.playing = true; S.speed = 1; };
+  document.getElementById("slow").onclick = () => { S.t = 0; S.playing = true; S.speed = 0.25; };
+  function resize() { R.setSize(innerWidth, innerHeight, false); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); }
+  addEventListener("resize", resize); resize();
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (S.playing) { S.t += dt * S.speed; if (S.t >= S.tl.total) { S.t = S.tl.total; S.playing = false; } apply(); }
+    else if (S.t === 0) Gf.update(dt);   // idle breathing / routine at address
+    placeCam(); R.render(scene, cam); requestAnimationFrame(loop);
+  }
+  setup(); requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

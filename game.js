@@ -109,7 +109,7 @@
       G.tee = Golf.Course.teePlan(C, "tips"); G.order = [Math.min(h, C.holes.length - 1)]; G.roundPos = 0;
       Golf.Shot.mods = null; G.pressure = 0; Golf.Swing.pressure = 0;
       const P = this.prefs, Gf = Golf.Golfer, pros = Golf.CareerData ? Object.entries(Golf.CareerData.LOOKS) : [];
-      if (pros.length && Math.random() < 0.6) { const [pid, look] = pros[Math.floor(Math.random() * pros.length)]; Gf.setStyle(look.lefty ? "phil" : "scott", look); G.attractWho = (Golf.CareerData.PROS.find((p) => p.id === pid) || { name: "" }).name; }
+      if (pros.length && Math.random() < 0.6) { const [pid, look] = pros[Math.floor(Math.random() * pros.length)]; Gf.setStyle(look.lefty ? "phil" : ["scott", "tiger", "rory", "scheffler"][[...String(pid)].reduce((h, c) => h + c.charCodeAt(0), 0) % 4], look); G.attractWho = (Golf.CareerData.PROS.find((p) => p.id === pid) || { name: "" }).name; }
       else { Gf.setStyle(P.style || "scott", (P.looks || {})[P.style || "scott"]); G.attractWho = P.name || ""; }
       Golf.Scene._attractTod = true; Golf.Scene.setTimeOfDay(["late", "sunset", "late", "morning"][Math.floor(Math.random() * 4)]);   // golden-hour TV look
       this.loadHole(G.order[0]);
@@ -124,7 +124,7 @@
       if (G.state === "address" && G.pred) {
         G.attractT = (G.attractT || 0) + dt;
         const p = Math.min(1, G.pred.power || 1), Gf = Golf.Golfer, putt = this.club().putter;
-        const bt = putt ? 0.7 : 1.0, ft = putt ? 0.45 : 0.28;
+        const TL = Gf.timeline(), bt = TL.back, ft = TL.down;   // the player's own natural tempo
         if (G.attractT > 0 && G.attractT < bt) Gf.drive(p * U.smooth(0, 1, G.attractT / bt), 0, "back");
         else if (G.attractT >= bt && G.attractT < bt + ft) Gf.drive(p, (G.attractT - bt) / ft, "forward");
         else if (G.attractT >= bt + ft) {
@@ -421,9 +421,11 @@
     playback(dt, shot, isReplay) {
       const frames = shot.frames, sim = shot.sim;
       if (isReplay && G.playT < 0) {   // swing pre-roll: takeaway to the top, then down to impact as playT reaches 0
-        const t = G.playT + 1.7, pw = Math.min(1, (shot.sw && shot.sw.power) || 1), Gf = Golf.Golfer;
-        if (t < 1.0) Gf.drive(pw * U.smooth(0.05, 0.95, t / 1.0), 0, "back");
-        else Gf.drive(pw, U.clamp((t - 1.0) / 0.7, 0, 1), "forward");
+        // the player's own tempo: settle at address, then backswing and downswing so impact lands on playT = 0
+        const pw = Math.min(1, (shot.sw && shot.sw.power) || 1), Gf = Golf.Golfer, TL = Gf.timeline(), t = G.playT + 1.7, t0 = Math.max(0, 1.7 - TL.back - TL.down);
+        if (t < t0) Gf.drive(0, 0, "back");
+        else if (t < t0 + TL.back) Gf.drive(pw * TL.ease((t - t0) / TL.back), 0, "back");
+        else Gf.drive(pw, U.clamp((t - t0 - TL.back) / TL.down, 0, 1), "forward");
         G.playT += dt * (G.fast ? 4 : 1);
         if (G.playT >= 0) { Gf.startFollow(pw); G.playT = 0; }
         Golf.Scene.setBall(shot.start, shot.start.lie === "tee"); Golf.Scene.ball.visible = true;
