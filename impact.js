@@ -87,11 +87,17 @@
     if (head.bulge) { bulgeDeg = (x / (head.bulge / 1000)) / DEG; face += bulgeDeg; }   // toe hits: face points right (sets the start line)
     if (head.roll) loft += (y / (head.roll / 1000)) / DEG;             // high hits: more loft
     const Iy = (head.moi || 3000) * 1e-7, Ip = (head.moiPitch || (head.moi || 3000) * 0.6) * 1e-7, M = head.mass * (C.massMul || 1);
-    const invM = 1 / M + x * x / Iy + y * y / Ip, Meff = 1 / invM;
+    // v25: every lever arm is measured from the CG PROJECTED onto the face along the face normal. The CG sits
+    // cgDepth behind the face and cgY below centre; on a lofted face its projection lands higher:
+    //   cgProjY = cgY + cgDepth·sin(loft).  (Driver: −9 + 38·sin 13° ≈ 0 mm.)  A strike there has the full head
+    // mass behind it and no vertical gear effect; above it → less spin, below it → more spin (TrackMan / USGA).
+    const cgPX = (head.cgX || 0) / 1000, cgPY = ((head.cgY || 0) + (head.cgDepth || 0) * Math.sin(Math.max(0, d.dynLoft) * DEG)) / 1000;
+    const gx = x - cgPX, gy = y - cgPY;
+    const invM = 1 / M + gx * gx / Iy + gy * gy / Ip, Meff = 1 / invM;
     // head twist during contact (≈ half the post-impact rotation acts while the ball is on the face)
     const Jest = m * V * 1.4;                                            // rough normal impulse for the twist estimate
-    face += (Jest * x / Iy) * C.contactTime * 0.5 / DEG;                 // toe opens
-    loft += (Jest * y / Ip) * C.contactTime * 0.5 / DEG * 0.5;          // high adds a little loft
+    face += (Jest * gx / Iy) * C.contactTime * 0.5 / DEG;                // toe opens
+    loft += (Jest * gy / Ip) * C.contactTime * (C.pitchTwist ?? 0.25) / DEG;   // high adds a little loft (TrackMan: ~2° per 10 mm in all, mostly face roll)
     const N = dirVec(face, loft), Pth = dirVec(d.path, d.aa);
     const cosD = U.clamp(dot(Pth, N), -1, 1), delta = Math.acos(cosD) / DEG;
     // tangential direction of the club across the face (down the face for loft)
@@ -100,8 +106,10 @@
     T = tl > 1e-6 ? sc(T, 1 / tl) : [0, 0, -1];
     const Vn = V * cosD, Vt = V * Math.sin(delta * DEG);
     // off-centre COR loss (face flex is concentrated in the middle)
-    const hy = y - ((head.hotY ?? (d.wood ? 3 : 0)) / 1000);              // woods' hot spot sits a little above centre
-    const vk = hy < 0 ? 1.5 : 0.9;                                        // low strikes cost more ball speed than high ones
+    // COR peaks at the face's hot spot (default: the projected CG, plus hotY if a head defines it). Below it the
+    // face is backed by the stiff sole/leading edge and loses more COR than the same distance above it.
+    const hy = y - cgPY - ((head.hotY ?? (d.wood ? C.hotYWood || 0 : 0)) / 1000);
+    const vk = hy < 0 ? (C.corLowK ?? 1.5) : (C.corHighK ?? 0.9);
     const offR2 = (x * x + (vk * hy) * (vk * hy)) / (0.02 * 0.02);
     const head2 = { ...head, cor: (head.cor + (d.wood ? C.corWoodAdj || 0 : C.corIronAdj || 0)) * (1 - (head.corOff ?? C.corOff) * offR2) };
     const e = corAt(head2, ball, Vn);
@@ -127,7 +135,6 @@
     const depth = (head.cgDepth || 0) / 1000;
     if (depth > 0) {
       const J = m * (un + Vn * 0.0);                                     // normal impulse delivered to the ball
-      const gx = x - (head.cgX || 0) / 1000, gy = y - (head.cgY || 0) / 1000;
       const Om_yaw = J * gx / Iy, Om_pitch = J * gy / Ip;
       // the face surface at the contact point moves sideways/up with Ω·depth; the ball rolls the other way
       const k = (5 / 7) * depth / r * C.gearEff;
@@ -135,7 +142,7 @@
       const right = nrm(crs(vBall, [0, 0, 1]));                            // horizontal right of the ball's direction
       const upPerp = nrm(crs(right, vBall));                               // up, perpendicular to the flight
       wv = ad(wv, sc(upPerp, Om_yaw * k));                                 // toe → +up component → draw spin
-      wv = ad(wv, sc(right, -Om_pitch * k));                               // high → less backspin
+      wv = ad(wv, sc(right, -Om_pitch * k * (C.gearEffV ?? 1)));          // high → less backspin (v25: own vertical factor, see config)
     }
     // decompose spin into rate + tilt (relative to the ball's right/up frame)
     const right = nrm(crs(vBall, [0, 0, 1])), upPerp = nrm(crs(right, vBall));
@@ -161,38 +168,38 @@
   const HEADS = {
     // drivers / woods / hybrids: cgY = CG height vs face centre (mm, − = below → less spin at centre strikes via gear effect)
     driver: {
-      stk:     { moi: 4800, cgDepth: 38, cgY: -3,  cor: 0.825, loft: 0 },
-      tour:    { moi: 4300, cgDepth: 31, cgY: -5,  cor: 0.830, loft: 0 },
-      lowspin: { moi: 3900, cgDepth: 27, cgY: -6,  cor: 0.830, loft: 0 },
-      max:     { moi: 5900, cgDepth: 44, cgY: -1.5, cor: 0.822, loft: 0 },
-      draw:    { moi: 5200, cgDepth: 40, cgY: -2.5, cgX: -4, cor: 0.822, loft: 0 },
-      mini:    { moi: 4000, cgDepth: 30, cgY: -4,  cor: 0.825, loft: 3, length: -1.5 },
+      stk:     { corOff: 0.12, moi: 4800, cgDepth: 38, cgY: -9,  cor: 0.837, loft: 0 },
+      tour:    { corOff: 0.135, moi: 4300, cgDepth: 31, cgY: -11,  cor: 0.842, loft: 0 },
+      lowspin: { corOff: 0.145, moi: 3900, cgDepth: 27, cgY: -12,  cor: 0.842, loft: 0 },
+      max:     { corOff: 0.1, moi: 5900, cgDepth: 44, cgY: -7.5, cor: 0.834, loft: 0 },
+      draw:    { corOff: 0.11, moi: 5200, cgDepth: 40, cgY: -8.5, cgX: -4, cor: 0.834, loft: 0 },
+      mini:    { corOff: 0.13, moi: 4000, cgDepth: 30, cgY: -10,  cor: 0.837, loft: 3, length: -1.5 },
     },
     woods: {
-      stk:  { moi: 3200, cgDepth: 27, cgY: -3,  cor: 0.815 },
-      tour: { moi: 2800, cgDepth: 22, cgY: -4.5, cor: 0.820 },
-      hl:   { moi: 3500, cgDepth: 31, cgY: -1.5, cor: 0.810, loft: 1 },
-      mini: { moi: 3600, cgDepth: 29, cgY: -3.5, cor: 0.822, loft: -2, length: 0.75 },
+      stk:  { corOff: 0.13, moi: 3200, cgDepth: 27, cgY: -6,  cor: 0.815 },
+      tour: { corOff: 0.14, moi: 2800, cgDepth: 22, cgY: -7.5, cor: 0.820 },
+      hl:   { corOff: 0.12, moi: 3500, cgDepth: 31, cgY: -4.5, cor: 0.810, loft: 1 },
+      mini: { corOff: 0.13, moi: 3600, cgDepth: 29, cgY: -6.5, cor: 0.822, loft: -2, length: 0.75 },
     },
     hybrids: {
-      stk:     { moi: 2700, cgDepth: 20, cgY: -2,  cor: 0.800 },
-      tour:    { moi: 2400, cgDepth: 16, cgY: -3,  cor: 0.805 },
-      rescue:  { moi: 3100, cgDepth: 24, cgY: -1,  cor: 0.795, loft: 1 },
-      utility: { moi: 2200, cgDepth: 9,  cgY: -2.5, cor: 0.800, loft: 0 },
+      stk:     { corOff: 0.13, moi: 2700, cgDepth: 20, cgY: -4,  cor: 0.800 },
+      tour:    { corOff: 0.14, moi: 2400, cgDepth: 16, cgY: -5,  cor: 0.805 },
+      rescue:  { corOff: 0.115, moi: 3100, cgDepth: 24, cgY: -3,  cor: 0.795, loft: 1 },
+      utility: { corOff: 0.15, moi: 2200, cgDepth: 9,  cgY: -4.5, cor: 0.800, loft: 0 },
     },
     // irons: MOI multiplier on the bag baseline, loft change (game-improvement irons have stronger lofts)
     irons: {
-      stk:  { moiMul: 1.15, cgDepth: 9, cor: 0.010, loft: -2, workMul: 0.92 },
-      sgi:  { moiMul: 1.32, cgDepth: 12, cor: 0.015, loft: -3.5, workMul: 0.85 },
-      pd:   { moiMul: 1.10, cgDepth: 8, cor: 0.020, loft: -2.5, workMul: 0.95 },
-      t100: { moiMul: 1.00, cgDepth: 6, cor: 0.0, loft: 0, workMul: 1.0 },
-      mb:   { moiMul: 0.80, cgDepth: 4, cor: -0.008, loft: 0.5, workMul: 1.1 },
+      stk:  { corOff: 0.11, moiMul: 1.15, cgDepth: 9, cor: 0.010, loft: -2, workMul: 0.92 },
+      sgi:  { corOff: 0.09, moiMul: 1.32, cgDepth: 12, cor: 0.015, loft: -3.5, workMul: 0.85 },
+      pd:   { corOff: 0.1, moiMul: 1.10, cgDepth: 8, cor: 0.020, loft: -2.5, workMul: 0.95 },
+      t100: { corOff: 0.13, moiMul: 1.00, cgDepth: 6, cor: 0.0, loft: 0, workMul: 1.0 },
+      mb:   { corOff: 0.16, moiMul: 0.80, cgDepth: 4, cor: -0.008, loft: 0.5, workMul: 1.1 },
     },
     wedges: {
-      stk:  { moiMul: 1.0, grooveMu: 1.0, workMul: 1.0 },
-      tour: { moiMul: 0.97, grooveMu: 1.02, workMul: 1.06, openFace: 0.85 },
-      cav:  { moiMul: 1.25, grooveMu: 0.95, workMul: 0.92 },
-      ht:   { moiMul: 1.10, grooveMu: 1.0, workMul: 1.0, openFace: 0.75 },
+      stk:  { corOff: 0.13, moiMul: 1.0, grooveMu: 1.0, workMul: 1.0 },
+      tour: { corOff: 0.135, moiMul: 0.97, grooveMu: 1.02, workMul: 1.06, openFace: 0.85 },
+      cav:  { corOff: 0.11, moiMul: 1.25, grooveMu: 0.95, workMul: 0.92 },
+      ht:   { corOff: 0.12, moiMul: 1.10, grooveMu: 1.0, workMul: 1.0, openFace: 0.75 },
     },
     // putters: MOI (g·cm²) governs speed loss and face twist on off-centre putts; stroke = line-error multiplier
     putter: {
@@ -202,12 +209,15 @@
   };
   // Fittings: physical adjustments with trade-offs (they replace the old flat % bonuses)
   const FITTINGS = {
-    power:       { shaftWeight: -10, note: "Lighter shaft: +club speed, a little less strike control" },
-    correction:  { shaftWeight: +8, tipStiff: 1, note: "Heavier, tip-stiff shaft: tighter strikes and face control, a touch slower" },
-    forgiveness: { moiMul: 1.08, cgDepthAdd: 3, note: "Back weighting: higher MOI, slightly more spin" },
-    spinf:       { cgYAdd: 1.2, grooveMul: 1.04, note: "Spin set-up: higher CG on woods, sharper grooves on irons/wedges" },
-    launch:      { kick: -1, loftAdd: 1, note: "Low-kick tip + 1° loft sleeve: higher launch, a little more spin" },
-    weight:      { putt: 0.96 }, path: { putt: 0.96 }, rhythm: { putt: 0.97 }, contact: { putt: 0.97, moiMul: 1.05 },
+    power:       { shaftWeight: -10, note: "10 g lighter shaft: more club and ball speed, but a wider strike pattern" },
+    correction:  { shaftWeight: +8, tipStiff: 1, note: "8 g heavier, tip-stiff shaft: a tighter strike pattern and steadier face, slightly less speed and spin" },
+    forgiveness: { moiMul: 1.08, cgDepthAdd: 3, corOffMul: 0.93, note: "Perimeter/back weighting: higher MOI and a wider hot zone — mishits keep more speed; slightly more spin" },
+    spinf:       { cgYAdd: 1.2, grooveMul: 1.04, note: "Woods: higher CG for more spin and a higher flight. Irons/wedges: sharper grooves that keep spin from wet or grassy lies (clean lies unchanged)" },
+    launch:      { kick: -0.5, loftAdd: 0.75, note: "Softer-tip shaft + ¾° loft sleeve: higher launch and more spin, a little less ball speed" },
+    weight:      { putt: 0.96, note: "Heavier head weights: a steadier stroke (4% less line error)" },
+    path:        { putt: 0.96, note: "Face-balanced set-up: less face rotation (4% less line error)" },
+    rhythm:      { putt: 0.97, note: "Counter-balanced grip: smoother tempo (3% less line error)" },
+    contact:     { putt: 0.97, moiMul: 1.05, note: "Insert + perimeter weight: 5% more MOI, off-centre putts keep more speed" },
   };
   // Balls: category-level construction (cover, compression) — not manufacturer test data
   const BALLS = {
@@ -252,11 +262,11 @@
       const base = club.head || {};
       const head = { ...base };
       if (fam === "driver" || fam === "woods" || fam === "hybrids") {
-        for (const k of ["moi", "cgDepth", "cgY", "cgX", "cor"]) if (A[k] != null) head[k] = A[k];
+        for (const k of ["moi", "cgDepth", "cgY", "cgX", "cor", "corOff"]) if (A[k] != null) head[k] = A[k];
       } else if (fam !== "putter") {
-        head.moi = base.moi * (A.moiMul || 1); head.cgDepth = A.cgDepth ?? base.cgDepth; head.cor = base.cor + (A.cor || 0);
+        head.moi = base.moi * (A.moiMul || 1); head.cgDepth = A.cgDepth ?? base.cgDepth; head.cor = base.cor + (A.cor || 0); if (A.corOff != null) head.corOff = A.corOff;
       } else head.moi = A.moi || base.moi;
-      head.moiPitch = head.moi * (fam === "driver" ? 0.62 : fam === "woods" || fam === "hybrids" ? 0.6 : 0.42);
+      head.moiPitch = head.moi * (fam === "driver" || fam === "woods" || fam === "hybrids" ? Golf.CONFIG.impact.pitchMoiWood ?? 0.62 : 0.42);   // v25: woods 0.75 (high vertical MOI)
       let loft = club.loft + (A.loft || 0), length = club.length + (A.length || 0);
       const shaft = this.shaftFor(club, speedMph || club.clubSpeed);
       let workMul = A.workMul || 1, grooveMu = A.grooveMu || 1, puttMul = A.stroke || 1, openFace = A.openFace || 1;
@@ -268,6 +278,7 @@
         if (F.loftAdd) loft += F.loftAdd;
         if (F.moiMul) { head.moi *= F.moiMul; head.moiPitch *= F.moiMul; }
         if (F.cgDepthAdd && head.cgDepth) head.cgDepth += F.cgDepthAdd;
+        if (F.corOffMul) head.corOff = (head.corOff ?? Golf.CONFIG.impact.corOff) * F.corOffMul;
         if (F.cgYAdd && (fam === "driver" || fam === "woods" || fam === "hybrids")) head.cgY = (head.cgY || 0) + F.cgYAdd;
         if (F.grooveMul && fam !== "driver") grooveMu *= F.grooveMul;
         if (F.putt) puttMul *= F.putt;
@@ -276,7 +287,7 @@
       // shaft effects on delivery: weight vs speed, tip stiffness → face/strike control, kick point → dynamic loft
       const sw0 = this.shaftFor(club, speedMph || club.clubSpeed).weight;
       const speedMul = (1 - (shaft.weight - sw0) * 0.0008) * (1 + (length - club.length) * 0.012);
-      const strikeMul = (1 + (shaft.weight - sw0) * -0.004) * (1 - 0.08 * shaft.tipStiff) * Math.pow(0.97, lvl - 1) * (1 - (length - club.length) * 0.06);
+      const strikeMul = (1 + (shaft.weight - sw0) * -0.004) * (1 - 0.08 * shaft.tipStiff) * Math.pow(0.97, lvl - 1) * (1 + (length - club.length) * 0.06);   // v25 fix: a SHORTER shaft tightens the strike pattern (V24 had the sign reversed)
       const faceMul = 1 - 0.06 * shaft.tipStiff;
       const loftDyn = -shaft.kick * 1.1 - shaft.tipStiff * 0.4;          // low kick (−1) launches it higher
       return { fam, head, shaft, loft, length, speedMul, strikeMul, faceMul, loftDyn, workMul, grooveMu, puttMul, openFace, look: (eq && eq.look) || "stk", level: lvl };
@@ -304,14 +315,24 @@
       };
       const B = this.ball(ballId), B0 = this.ball("spin");
       const b = this.build(club, eq, sp), b0 = this.build(club, null, sp);
-      const c = run(b, B, 0, 0), c0 = run(b0, B0, 0, 0);
-      const t = run(b, B, 14, -4), t0 = run(b0, B0, 14, -4);
-      const keep = t.speed / c.speed, keep0 = t0.speed / c0.speed;
+      // v25: around the player's mean strike (tee height on a driver), averaged over
+      // 12–14 mm heel and toe misses — V24 used one low-toe point measured from the face centre, which favoured heads by
+      // their CG height rather than their MOI and face, so some "forgiving" heads measured as less forgiving.
+      const y0 = fam === "driver" ? ((Golf.Clubs.profile && Golf.Clubs.profile.teeY) || 0) : 0;
+      const c = run(b, B, 0, y0), c0 = run(b0, B0, 0, y0);
+      const MISS = [[12, 0], [-12, 0], [14, 0], [-14, 0]];   // heel/toe: vertical misses change launch and spin more than speed (see spin)
+      let keep = 0, keep0 = 0, line = 0, line0 = 0;
+      for (const [mx, my] of MISS) {
+        const t = run(b, B, mx, y0 + my), t0 = run(b0, B0, mx, y0 + my);
+        keep += t.speed / c.speed / 4; keep0 += t0.speed / c0.speed / 4;
+        line += Math.abs(t.startDeg + t.tiltDeg * 0.25) / 4; line0 += Math.abs(t0.startDeg + t0.tiltDeg * 0.25) / 4;
+      }
       const out = {
         speed: c.speed / c0.speed - 1,
+        launch: c.launchDeg - c0.launchDeg,                                  // v25: degrees vs stock (for the shop text checks)
         spin: (fam === "wedges" ? (c.spinRpm / c0.spinRpm) * b.grooveMu / b0.grooveMu : c.spinRpm / c0.spinRpm) - 1,
-        forg: (keep - keep0) * 4 + (Math.abs(t0.startDeg) - Math.abs(t.startDeg)) * 0.02,
-        disp: (b.strikeMul * b.faceMul) / (b0.strikeMul * b0.faceMul) - 1 + (b.workMul - 1) * -0.3,
+        forg: (keep - keep0) * 4 + (line0 - line) * 0.02,
+        disp: (b.strikeMul * b.faceMul) / (b0.strikeMul * b0.faceMul) - 1 + (b.workMul - b0.workMul) * -0.3,
         putt: 0,
       };
       this._mc.set(key, out);

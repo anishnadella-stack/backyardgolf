@@ -647,6 +647,8 @@ body.shopWide #modal { width: min(1320px, 97vw); max-height: 94vh; padding: 18px
 .psDetBrand { margin-top: 10px; font-weight: 800; font-size: 11px; line-height: 1; letter-spacing: .14em; text-transform: uppercase; color: #8fa197; display: flex; justify-content: space-between; }
 .psDetail h3 { margin: 4px 0 4px; font-weight: 900; font-size: 21px; line-height: 1.15; }
 .psDetSub { color: #a6b5ad; font-size: 12.5px; margin-bottom: 10px; } .psDetSub b { color: #f2b632; }
+.psMeasured { color: #8fd0a8; font-size: 11.5px; margin: -4px 0 10px; line-height: 1.35; }
+.psFitNotes { margin-top: 6px; font-size: 11px; color: #9aa9a1; line-height: 1.35; display: grid; gap: 2px; } .psFitNotes b { color: #dfe7e2; font-weight: 600; margin-right: 4px; }
 .psCmpH { display: flex; justify-content: space-between; gap: 8px; font-weight: 800; font-size: 10.5px; line-height: 1.3; letter-spacing: .08em; color: #8fa197; border-bottom: 1px solid #23312a; padding-bottom: 6px; margin-bottom: 6px; }
 .psCmpH em { font-style: normal; } em.up, .up { color: #6ee07a; } em.dn, .dn { color: #ff6b5e; }
 .psStat { display: grid; grid-template-columns: 92px 1fr 34px 40px; gap: 8px; align-items: center; margin: 7px 0; font-size: 12px; }

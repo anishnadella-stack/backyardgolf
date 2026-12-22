@@ -36,12 +36,19 @@
   };
 
   /** Aerodynamic coefficients for a golf ball. V m/s (air-relative), S = rω/V, Re, ball {cd, cl} multipliers. */
-  function aero(S, Re, ball) {
+  function aero(S, Re, ball) { return aeroInto(S, Re, ball, { cd: 0, cl: 0 }); }
+  function aeroInto(S, Re, ball, out) {
     const C = P();
-    const crisis = C.cdSub / (1 + Math.exp((Re - C.reCrit) / C.reWidth));
+    // subcritical drag rise below Re ≈ reCrit (slow ball). v25: a strongly spinning ball has an asymmetric, already
+    // disturbed wake, so the rise is damped by spin ratio (Smits & Smith 1994 found little Re dependence at high S).
+    const crisis = C.cdSub / (1 + Math.exp((Re - C.reCrit) / C.reWidth)) / (1 + S / (C.crisisS || 1e9));
     const cd = (C.cdA + C.cdS * S / (1 + S / (C.cdSat || 1e9)) + (C.cdRe || 0) * (1.5e5 - Re) / 1e5 + crisis) * ((ball && ball.cd) || 1);
-    const cl = S > 1e-5 ? Math.min(C.clMax, C.clA * Math.pow(S, C.clP)) * ((ball && ball.cl) || 1) : 0;
-    return { cd, cl };
+    // v25: lift saturates smoothly towards clMax at high spin ratio (V24 used a hard cap at 0.38, so every
+    // short iron and wedge flew at the same capped Cl and the slowest, spinniest club — the PW — had no more
+    // lift than a 9-iron: too low an apex and too short a carry).
+    const x = S > 1e-5 ? C.clA * Math.pow(S, C.clP) : 0, xr = x / C.clMax;
+    const cl = x > 0 ? x / Math.sqrt(Math.sqrt(1 + xr * xr * xr * xr)) * ((ball && ball.cl) || 1) : 0;
+    out.cd = cd; out.cl = cl; return out;
   }
   function viscosity() {   // Sutherland's law, Pa·s
     const C = P(); if (C.airViscosity) return C.airViscosity;
@@ -102,7 +109,9 @@
     if (L.putt) { rollDir = v3(d.x, d.y, 0); wb = L.puttSpin != null ? L.puttSpin : 0; sliding = L.skid !== false; maxBack = 0; }
     const cond = (Golf.Env && Golf.Env.cond) || {};
 
-    const g2 = () => ({ x: p.x, y: -p.y });
+    // v25: scratch objects instead of a fresh {x, y} per integration step (each block reads it before the next call)
+    const _qa = { x: 0, y: 0 }, _qb = { x: 0, y: 0 };
+    const g2 = () => { _qa.x = p.x; _qa.y = -p.y; return _qa; }, g2b = () => { _qb.x = p.x; _qb.y = -p.y; return _qb; };
     const record = (force) => {
       if (force || t >= nextRec) { frames.push({ t, x: p.x, y: -p.y, z: p.z, m: mode === "air" ? 0 : 1, w: spinRec }); nextRec = t + recordEvery; }
     };
@@ -110,22 +119,23 @@
     const pin = hole.pin;
     const cupR = C.cupRadius / YD;
 
-    const _a1 = [0, 0, 0, 0], _a2 = [0, 0, 0, 0];
+    const _a1 = [0, 0, 0, 0], _a2 = [0, 0, 0, 0], _aero = { cd: 0, cl: 0 }, useWind = !opts.noWind && !!Golf.Env;
     record(true);
     while (t < C.maxSimTime) {
       if (mode === "air") {
         const dt = opts.dt || C.flightDt;
         // --- RK2 (midpoint) with scalar maths (no per-step allocation)
+        // v25: the terrain height is only needed for the wind's height profile, so it is looked up once per step
+        // (not twice) and not at all in calm previews — the course heightfield lookup was the most expensive call here.
+        const groundNow = useWind ? hole.heightAt(p.x, -p.y) : 0;
         const acc = (px, py, pz, vx, vy, vz, tt, out) => {
-          const ground = hole.heightAt(px, -py);
-          const hAbove = Math.max(0, (pz - ground) * YD);
           let wxv = 0, wyv = 0;
-          if (!opts.noWind && Golf.Env) { const W = Golf.Env.windAt(hAbove, tt); wxv = W.x; wyv = W.y; }
+          if (useWind) { const W = Golf.Env.windAt(Math.max(0, (pz - groundNow) * YD), tt); wxv = W.x; wyv = W.y; }
           const rx = vx - wxv, ry = vy - wyv, rz = vz;
           const V = Math.hypot(rx, ry, rz) || 1e-6;
           const wl = Math.hypot(w.x, w.y, w.z);
           const S = (r * wl) / V, Re = rho * V * dBall / mu_air;
-          const A = aero(S, Re, ballAero);
+          const A = aeroInto(S, Re, ballAero, _aero);
           let ax = -k * A.cd * V * rx, ay = -k * A.cd * V * ry, az = -C.g - k * A.cd * V * rz;
           if (wl > 1e-3) {
             // Magnus: along ω × v_rel
@@ -254,6 +264,9 @@
         }
         if (p.z <= hG + rYd && (v.z < 0 || t > 0.25)) {
           p.z = hG + rYd;
+          // v25: always keep a frame AT the contact point. Frames are otherwise 60 Hz, so the played-back ball used to
+          // turn round up to ~0.4 m short of / above the real pitch mark (the bounce looked like it happened in mid-air).
+          if (v.z < 0) record(true);
           const surf = hole.surfaceAt(q.x, q.y);
           if (!carryPoint) {
             carryPoint = { x: q.x, y: q.y, z: hG };
@@ -306,7 +319,9 @@
             let Dl = Math.sign(vcl) * Math.min(Math.abs(vcl) * 2 / 7, maxD);
             const Dt = Math.hypot(D, Dl); if (Dt > maxD && Dt > 0) { D *= maxD / Dt; Dl *= maxD / Dt; }
             let vtNew = (vt - D) * (1 - S2.grassDrag);
-            if (backAllow < 1 && vtNew < 0) vtNew *= backAllow;   // no backward hop unless spin-back is earned
+            // no backward hop unless spin-back is earned. v25: the un-earned case keeps a short forward hop instead of
+            // killing all horizontal speed at the contact (V24's ball "hit a wall" and bounced straight up).
+            if (backAllow < 1 && vtNew < 0) vtNew = vtNew * backAllow + (1 - backAllow) * 0.08 * Math.max(0, vt);
             let wbNew = skipping ? wbNow * 0.9 : wbNow - 2.5 * D / r;
             const wfNew = wf + 2.5 * Dl / r, wn = dot(w, n);
             const vnNew = vnA * e;
@@ -408,7 +423,7 @@
         spinRec = sliding ? wb : -alongD / r;
         if (!movedBack && alongD < -0.05) { movedBack = true; events.push({ type: "spinback", t, x: p.x, y: -p.y }); }
         p = v3(p.x + v.x * dt / YD, p.y + v.y * dt / YD, 0);
-        const q2 = g2();
+        const q2 = g2b();
         p.z = hole.heightAt(q2.x, q2.y) + rYd;
         t += dt; cupCool -= dt;
 

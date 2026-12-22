@@ -257,7 +257,7 @@
       longIrons: ["irons", "Long irons (2i–6i)", 0.6], shortIrons: ["irons", "Short irons (7i–9i)", 0.5], wedges: ["wedges", "Wedges (PW–64°)", 0.7], putter: ["putter", "Putter", 0.6],
     },
     models: {
-      driver: [["stk", "Stock driver", 0, {}, "Bag default"], ["lowspin", "Low-spin tour driver", 9000, { speed: 0.012, spin: -0.08, disp: 0.03, forg: -0.06 }, "Fastest, least forgiving"],
+      driver: [["stk", "Stock driver", 0, {}, "Bag default"], ["lowspin", "Low-spin tour driver", 9000, { speed: 0.012, spin: -0.08, disp: 0.03, forg: -0.06 }, "Lowest spin, least forgiving"],
         ["max", "MAX forgiveness driver", 7500, { speed: 0.004, disp: -0.07, forg: 0.18 }, "Straighter misses"], ["draw", "Draw-bias driver", 6500, { speed: 0.006, disp: -0.04, forg: 0.1 }, "Fights the slice"],
         ["mini", "Mini driver", 5500, { speed: -0.012, disp: -0.13, forg: 0.08 }, "Shorter, much tighter"]],
       woods: [["stk", "Stock fairway wood", 0, {}, "Bag default"], ["tour", "Tour fairway wood", 3400, { speed: 0.01, disp: 0.02, spin: -0.04 }, "Hot and low"],
@@ -284,9 +284,9 @@
     fitCost: 2500,
     // balls: [id, name, price per DOZEN, fx, desc]. Sold as sleeves (3), dozens, 4-dozen boxes. A ball wears out after
     // ~90 hits and is gone if it finds water or OB. Out of balls -> you play a scuffed generic ball until you restock.
-    balls: [["distance", "Distance ball", 30, { speed: 0.015, spin: -0.1, disp: 0.03 }, "Longer, less bite"], ["spin", "Tour spin ball", 55, { spin: 0.08 }, "More check around greens"],
-      ["control", "Control ball", 48, { speed: -0.006, spin: 0.02, disp: -0.06 }, "Tighter dispersion"], ["soft", "Soft-feel ball", 28, { speed: -0.003, forg: 0.06, spin: -0.02 }, "Forgiving feel"],
-      ["tourx", "Tour X ball", 58, { speed: 0.008, spin: 0.1, forg: -0.05 }, "Fast and spinny, demanding"]],
+    balls: [["distance", "Distance ball", 30, { speed: 0.015, spin: -0.1, disp: 0.03 }, "Low spin, less bite"], ["spin", "Tour spin ball", 55, { spin: 0.08 }, "More check around greens"],
+      ["control", "Control ball", 48, { speed: -0.006, spin: 0.02, disp: -0.06 }, "Tighter dispersion"], ["soft", "Soft-feel ball", 28, { speed: -0.003, forg: 0.06, spin: -0.02 }, "Soft feel, lower spin"],
+      ["tourx", "Tour X ball", 58, { speed: 0.008, spin: 0.1, forg: -0.05 }, "Extra driver spin, firm feel"]],
     generic: { speed: -0.015, spin: -0.1, disp: 0.06, forg: -0.02 },
     ballLife: 90,
     packs: [["sleeve", "Sleeve (3)", 3, 0.29], ["dozen", "Dozen", 12, 1], ["box", "4-dozen box", 48, 3.7]],

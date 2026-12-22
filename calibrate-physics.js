@@ -22,9 +22,9 @@ Golf.Env.reset({}); Golf.Clubs.init("tour");
 const BT = Golf.Clubs.BENCH.tour, IDS = Object.keys(BT);
 const PH = Golf.CONFIG.physics, IM = Golf.CONFIG.impact;
 const TP = Golf.Clubs.profile;
-const KEYS = [[PH, "cdA"], [PH, "cdS"], [PH, "cdSat"], [PH, "cdRe"], [PH, "clA"], [PH, "clP"], [PH, "spinDecayK", 1e-5], [IM, "corSlope", 0.001], [IM, "etaA"], [IM, "etaB"], [IM, "etaC"], [IM, "gearEff"], [IM, "corIronAdj", 0.01], [IM, "corWoodAdj", 0.01], [TP, "teeY"], [TP, "turfWoodY"]];
+const KEYS = [[PH, "cdA"], [PH, "cdS"], [PH, "cdSat"], [PH, "cdRe"], [PH, "clA"], [PH, "clP"], [PH, "clMax"], [PH, "cdSub"], [PH, "reCrit", 1e4], [PH, "crisisS"], [PH, "spinDecayK", 1e-5], [IM, "corSlope", 0.001], [IM, "etaA"], [IM, "etaB"], [IM, "etaC"], [IM, "gearEff"], [IM, "corIronAdj", 0.01], [IM, "corWoodAdj", 0.01], [TP, "teeY"], [TP, "turfWoodY"]];
 // physically defensible ranges (penalised outside)
-const BOUNDS = { cdA: [0.17, 0.27], cdS: [0, 0.5], clA: [0.2, 0.8], clP: [0.3, 1], spinDecayK: [0.3e-5, 4e-5], corSlope: [-0.004, 0.008], etaA: [0.5, 1.6], etaB: [-1, 2.2], cdRe: [-0.06, 0.06], etaC: [-1, 1], gearEff: [0.2, 1], corIronAdj: [-0.12, 0.05], corWoodAdj: [-0.03, 0.05], teeY: [0, 6], turfWoodY: [-9, 0], cdSat: [0.15, 3] };
+const BOUNDS = { cdA: [0.17, 0.27], cdS: [0, 0.5], clA: [0.2, 1.2], clP: [0.3, 1], spinDecayK: [1e-5, 4e-5], corSlope: [-0.004, 0.008], etaA: [0.5, 1.6], etaB: [-1, 2.2], cdRe: [-0.06, 0.06], etaC: [-1, 1], gearEff: [0.2, 1], corIronAdj: [-0.12, 0.05], corWoodAdj: [-0.03, 0.05], teeY: [2.5, 4.5], turfWoodY: [-9, 0], cdSat: [0.15, 3], clMax: [0.3, 0.6], cdSub: [0, 0.25], reCrit: [3.5e4, 7e4], crisisS: [0.08, 3] };
 const outOfBounds = () => KEYS.reduce((a, [o, k]) => { const b = BOUNDS[k]; if (!b) return a; const v = o[k], w = (b[1] - b[0]) * 0.02; return a + (v < b[0] ? ((b[0] - v) / w) ** 2 : v > b[1] ? ((v - b[1]) / w) ** 2 : 0); }, 0);
 const get = () => KEYS.map(([o, k, s]) => o[k] / (s || 1));
 const set = (x) => KEYS.forEach(([o, k, s], i) => (o[k] = x[i] * (s || 1)));
@@ -49,7 +49,10 @@ function evaluate(report, stage) {
     if (stage === "impact") { const e1 = [(ball - b[1]) / 1.0, (spin - b[3]) / 150]; err += e1[0] ** 2 + e1[1] ** 2; continue; }
     const s = Golf.Physics.simulate(launch, Golf.Physics.FLAT, { rho: Golf.Physics.standardRho(), noWind: true, rng: () => 0.5, stopAtLanding: !report });
     const e = stage === "aero" ? [0, 0, (s.apex - b[4]) / 1.5, (s.landAngle - b[5]) / 1.5, (s.carry - b[6]) / 2] : [(ball - b[1]) / 1.5, (spin - b[3]) / 200, (s.apex - b[4]) / 1.5, (s.landAngle - b[5]) / 1.5, (s.carry - b[6]) / 2];
-    err += e.reduce((a, v) => a + v * v, 0) * (id === "D" ? 3 : id === "7i" ? 2 : 1);   // the driver and 7-iron matter most to play
+    // the driver and 7-iron matter most to play; v25 also weights the two V24 failures (PW carry, long-iron descent)
+    if (stage !== "impact" && id === "PW") e[4] *= 1.6;
+    if (stage !== "impact" && (id === "3i" || id === "4i" || id === "5i")) e[3] *= 1.5;
+    err += e.reduce((a, v) => a + v * v, 0) * (id === "D" ? 3 : id === "7i" ? 2 : 1);
     rows.push({ id, ball, spin, apex: s.apex, land: s.landAngle, carry: s.carry, total: s.total, launch: launch.launchDeg, smash: factors.smash, dyn: factors.dynLoft, spinLoft: factors.spinLoft, b });
   }
   // plausibility: wedges (no benchmark) must keep smash ≥ 1.02 with the fitted COR law

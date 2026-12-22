@@ -27,9 +27,9 @@
     hybrids: [M("launchh", "Cleveland Launcher XL Halo", 2500, { disp: -0.05, forg: 0.15 }, "Iron-replacing hybrid", "cleveland", "rescue")],
     irons: [M("staffcb", "Wilson Staff Model CB", 11800, { disp: -0.06, spin: 0.05, forg: -0.04 }, "Forged cavity", "wilson", "t100"),
       M("staffbl", "Wilson Staff Model Blade", 13000, { disp: -0.09, spin: 0.06, forg: -0.12 }, "Tour blade", "wilson", "mb"),
-      M("zipcore", "Cleveland ZipCore XL", 6800, { speed: 0.008, forg: 0.18, spin: -0.02 }, "Easy launch", "cleveland", "sgi")],
+      M("zipcore", "Cleveland ZipCore XL", 6800, { speed: 0.008, forg: 0.18, spin: -0.02 }, "Hot face, forgiving", "cleveland", "sgi")],
     wedges: [M("staffw", "Wilson Staff Model wedges", 4400, { spin: 0.08, disp: -0.03 }, "Tour grinds", "wilson", "stk"),
-      M("kingw", "Cobra King Snakebite", 4200, { spin: 0.08, disp: -0.02 }, "Snakebite grooves", "cobra", "stk")],
+      M("kingw", "Cobra King Snakebite", 4200, { spin: 0.08, disp: -0.02 }, "Tour-standard spin", "cobra", "stk")],
     putter: [M("8802", "Wilson 8802 Classic", 4200, { putt: -0.06, feel: 1 }, "The original blade", "wilson", "tour"),
       M("huntingb", "Cleveland HB Soft 2", 3800, { putt: -0.07 }, "Milled soft face", "cleveland", "mallet")],
   };
@@ -61,6 +61,18 @@
   const STATSET = { driver: ["dist", "acc", "forg", "shape"], woods: ["dist", "acc", "forg", "lie"], hybrids: ["dist", "acc", "forg", "lie"],
     irons: ["dist", "ctrl", "acc", "forg", "shape"], wedges: ["spin", "ctrl", "shape", "forg", "lie"], putter: ["acc", "cons", "forg", "feel"], balls: ["dist", "spin", "acc", "forg"] };
   const PLAYSTYLE = { dist: "Bombers", acc: "Fairway finders", forg: "Consistency seekers", spin: "Spin artists", ctrl: "Shot makers", shape: "Shapers", lie: "Scramblers", cons: "Steady putters", feel: "Lag specialists" };
+
+  /** v25: what a fitting physically does (from Golf.Equipment.FITTINGS — the same spec the physics uses). */
+  const fitNote = (fid) => ((Golf.Equipment && Golf.Equipment.FITTINGS[fid]) || {}).note || "";
+  /** v25: the measured change vs the stock club / Pro V1-type ball, so the blurb can be checked against the physics. */
+  function measuredLine(it, C) {
+    if (it.attr) return "";
+    const fx = it.cat === "balls" ? C.ballFx(it.id) : C.psClubFx(it.slot, it.id), p = (v, k = 100) => `${v > 0 ? "+" : ""}${(v * k).toFixed(1)}%`, bits = [];
+    if (it.fam === "putter") { bits.push(`line error ${p(fx.putt || 0)}`); if (fx.forg) bits.push(`off-centre speed loss ${fx.forg > 0 ? "smaller" : "larger"}`); }
+    else if (it.cat === "balls") { bits.push(`driver ball speed ${p(fx.speed || 0)}`, `wedge spin ${p(fx.spin || 0)}`); }
+    else { bits.push(`ball speed ${p(fx.speed || 0)}`, `spin ${p(fx.spin || 0)}`, `heel/toe misses ${fx.forg > 0.002 ? "keep more speed" : fx.forg < -0.002 ? "lose more speed" : "≈ stock"}`); if (Math.abs(fx.disp || 0) > 0.004) bits.push(`strike/face scatter ${p(fx.disp)}`); }
+    return `<div class="psMeasured" title="Measured through the impact model on a tour swing, relative to the stock club and a tour urethane ball">Measured vs stock: ${bits.join(" · ")}</div>`;
+  }
 
   /** 0–99 ratings from the same fx numbers the physics uses. */
   function rate(fam, fx, extra = {}) {
@@ -261,12 +273,14 @@
         const fam = it.fam, lvl = it.level, slots = fam === "putter" ? lvl - 1 : lvl, fits = (g.fit[it.slot] || {})[it.id] || [];
         prog = `<div class="psProg"><div class="psProgH">LEVEL ${lvl}/5 ${[1, 2, 3, 4, 5].map((n) => `<i class="${n <= lvl ? "on" : ""}"></i>`).join("")}</div>
           ${lvl < 5 ? `<button class="btn mini ${st.money < this.levelCost(it.slot, lvl) ? "dis" : ""}" data-pslevel="1">Level up · ${money(this.levelCost(it.slot, lvl))}</button>` : '<span class="tag maj">MAX</span>'}
-          <div class="psProgH">FITTINGS ${fits.length}/${slots}</div><div class="psFits">${D.GEAR.fittings.filter((f) => f[3].includes(fam)).map(([fid, n]) => `<button class="psFit ${fits.includes(fid) ? "on" : ""}" data-psfit="${fid}">${n.replace(" fitting", "").replace("Putt ", "")}<small>${fits.includes(fid) ? "✓" : money(D.GEAR.fitCost)}</small></button>`).join("")}</div></div>`;
+          <div class="psProgH">FITTINGS ${fits.length}/${slots}</div><div class="psFits">${D.GEAR.fittings.filter((f) => f[3].includes(fam)).map(([fid, n]) => `<button class="psFit ${fits.includes(fid) ? "on" : ""}" data-psfit="${fid}" title="${esc(fitNote(fid))}">${n.replace(" fitting", "").replace("Putt ", "")}<small>${fits.includes(fid) ? "✓" : money(D.GEAR.fitCost)}</small></button>`).join("")}</div>
+          <div class="psFitNotes">${D.GEAR.fittings.filter((f) => f[3].includes(fam)).map(([fid, n]) => `<div><b>${esc(n.replace(" fitting", "").replace("Putt ", ""))}</b> ${esc(fitNote(fid))}</div>`).join("")}</div></div>`;
       }
       const inBag = !D.GEAR.slots[it.slot] || it.slot === "putter" || (Golf.Clubs.clubs || []).some((cl) => this.gearCat(cl) === it.slot);
       return `<div class="psDetIn" key="${esc(it.key)}"><div class="psDetArt t-${it.tier}">${art(it)}</div>
         <div class="psDetBrand">${esc(it.brandName)} <span class="psTier t-${it.tier}">${T[1]}</span></div><h3>${esc(it.name)}</h3>
         <div class="psDetSub">${esc(it.desc || "")}${best ? ` · Best for <b>${PLAYSTYLE[best[0]]}</b>` : ""}</div>
+        ${measuredLine(it, this)}
         <div class="psCmpH"><span>${it.attr ? "ATTRIBUTE BONUS" : `RATING ${it.ovr}`}</span><span>${cur && cur.key !== it.key ? `vs ${esc(cur.name)}${tally ? ` · <em class="up">${tally[0]} better</em> <em class="dn">${tally[1]} worse</em>` : ""}` : cur ? "Currently equipped" : "Nothing equipped"}</span></div>
         <div class="psStats">${rows}</div>
         ${!inBag ? `<div class="warnTxt">${esc(D.GEAR.slots[it.slot][1])} isn't in your 14 — <button class="btn mini alt" id="psBagEdit">Edit bag</button></div>` : ""}

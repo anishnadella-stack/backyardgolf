@@ -152,9 +152,9 @@ All modules are plain scripts sharing a `window.Golf` namespace, so the game wor
 
 A shot is simulated end to end the moment you strike it. That produces a timeline of frames which the game plays back. The same timeline drives the landing camera, the tracer, the replay and the debug view.
 
-## The physics, briefly (v24)
+## The physics, briefly (v24, validated and recalibrated in v25)
 
-Full detail, formulas and the club-by-club calibration tables are in **`PHYSICS_V24.md`**.
+Full detail, formulas and the club-by-club calibration tables are in **`PHYSICS_V24.md`**; the v25 validation, before/after calibration, visual review and test results are in **`PHYSICS_V25.md`**.
 
 1. **Delivery.** `Golf.Shot.delivery` turns club, swing, lie, shot type, shape and equipment into what a launch monitor measures at the club: club speed, dynamic loft, attack angle, path, face, strike location on the face (heel/toe, high/low), fat/thin and face–ball friction.
 2. **Impact** (`js/impact.js`). An impulse-momentum collision of the ball with a rigid head (mass, MOI, CG depth, bulge/roll). Ball speed comes from the effective mass at the strike point and a COR that falls with impact speed and away from the hot spot; spin comes from the tangential impulse (rolling limit vs friction limit, so rough produces flyers) along the D-plane spin axis, plus gear effect. Smash factor is an output, never a table.
@@ -163,9 +163,14 @@ Full detail, formulas and the club-by-club calibration tables are in **`PHYSICS_
 5. **Putting.** Putter impact (COR, mass, loft, MOI off-centre loss and twist) → skid → roll. Settings → *Putting speed*: **Assisted** (the stroke meter allows for slope, as before) or **Simulation** (the meter shows flat-green distance; you read the slope).
 6. **Course conditions.** `Golf.Env.applyCourse` sets stimp, rough height, firmness, grain and altitude per course (majors play firmer and faster in career).
 
-### Calibration (`tests.html`, `node tools/calibrate-physics.js`)
+### Calibration and validation
 
-One set of aerodynamic and impact constants for every club, fitted to TrackMan PGA Tour averages; per club only the dynamic loft (shaft lean) is solved to match launch angle. Tour driver 169 mph ball / 1.469 smash / 277 carry; 7-iron 176.0 carry at 7193 rpm (TrackMan 176 / 7124). `tests.html` runs 48 checks (physical validity, calibration, strikes, environment, ground, putting, integration, equipment).
+One set of aerodynamic and impact constants for every club, fitted to TrackMan PGA Tour averages; per club only the dynamic loft (shaft lean) is solved to match launch angle. Tour driver 170.7 mph ball / 1.484 smash / 277 carry; 7-iron 176.3 carry at 7193 rpm (TrackMan 176 / 7124); PW 135 (TrackMan 2023: 142, see PHYSICS_V25.md).
+
+- `tests.html` (also `node`): 59 checks — physical validity, calibration, strikes, environment, ground, putting, integration, equipment, and a regression test for every V24 issue.
+- `node tools/validate-physics.js [--json f] [--md] [--compare v24.json]`: launch-monitor report for all 20 clubs, both profiles, strike matrix, equipment and ground conditions.
+- `node tools/calibrate-physics.js [--fit|--md]`: TrackMan calibration report / refit.
+- `node tools/audit-frames.js`: checks 130 playback timelines for teleporting, kinks, wrong-way bounces, abrupt stops and landing mismatches.
 
 ### Tuning
 
@@ -442,3 +447,17 @@ A PGA TOUR 2K25-style shop under Career → Pro Shop. It runs on the gear data t
 - Ground: energy-safe bounces, lateral spin friction, bunker plugging, turf drag for chips, stimp/firmness/rough height per course.
 - Putting: skid-to-roll, putter MOI; *Putting speed* setting (Assisted / Simulation).
 - `tests.html`: 48 checks; `node tools/calibrate-physics.js [--fit|--md]`.
+
+### v25: physics validation, calibration and visual polish
+
+- **Driver strike height.** Lever arms now come from the CG projected onto the face, face roll follows TrackMan (≈2° per 10 mm), and wood heads have realistic vertical MOI and vertical gear effect. High strikes launch higher with less spin, low strikes launch lower with more spin, both lose ball speed, and low strikes lose the most total distance (as in launch-monitor studies).
+- **Aerodynamics.** Lift saturates smoothly (no hard cap) and the low-speed drag rise is damped by spin. PW carry is +5 yd and long irons land 2–2.5° steeper; refit rms 4.39 → 4.08.
+- **Short irons release on fairways.** Fairway crater 0.62 instead of the green value: 7i 2.6 yd, 5i 7.3 yd.
+- **Playback.** A frame is recorded at every ground contact (no more bounces in mid-air), and checking shots keep a short forward hop.
+- **Equipment.**
+  - Per-head COR area; forgiveness measured over heel/toe misses.
+  - Fixed a reversed shaft-length sign: the mini driver now tightens strikes.
+  - 15 shop descriptions corrected to match the measured effects.
+  - The shop shows measured deltas and what each fitting does.
+- **Performance.** Physics cost is at parity with v24 despite the heavier model; calm previews are ~15% faster.
+- **New tools.** `validate-physics.js`, `audit-frames.js`.

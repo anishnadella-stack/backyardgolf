@@ -1,4 +1,4 @@
-window.Golf = window.Golf || {}; Golf.VERSION = 24;   // bump on every push — shown on the home screen
+window.Golf = window.Golf || {}; Golf.VERSION = 25;   // bump on every push — shown on the home screen
 /* ============================================================================
  * CONFIG — every tunable number lives here. Nothing in the physics, shot or
  * course code hard-codes distances; change values here and reload.
@@ -24,9 +24,9 @@ Golf.CONFIG = {
     //   Cd = cdA + cdS·S + drag-crisis bump below Re ≈ 7e4;  Cl = clA·S^clP (no lift without spin).
     // The coefficients were then fitted ONCE, globally, to TrackMan tour averages (D … PW) by
     // tools/calibrate-physics.js — no per-club distance targets are used at run time.
-    cdA: 0.1851, cdS: 0.5001, cdSat: 0.6585, cdRe: 0.01005, cdSub: 0.23, reCrit: 7.0e4, reWidth: 9e3,
-    clA: 0.5083, clP: 0.469, clMax: 0.38,
-    spinDecayK: 9.5e-6,      // dω/dt = −k·ω·|v|/r  (Smits & Smith form)
+    cdA: 0.1925, cdS: 0.5, cdSat: 0.5748, cdRe: 0.01006, cdSub: 0.2498, reCrit: 69750, crisisS: 2.113, reWidth: 9e3,
+    clA: 0.9147, clP: 0.7411, clMax: 0.3592,
+    spinDecayK: 0.00001006,      // dω/dt = −k·ω·|v|/r  (Smits & Smith form)
     airViscosity: null,       // null = from temperature (Sutherland)
     windRefHeight: 10,        // m — wind speed is specified at this height
     windShear: 0.2,           // power-law exponent (wind weaker near the ground)
@@ -48,15 +48,20 @@ Golf.CONFIG = {
   /* Club–ball impact (js/impact.js). Fitted constants are marked [fit] (tools/calibrate-physics.js). */
   impact: {
     corRefSpeed: 48,          // m/s normal impact speed at which head.cor applies
-    corSlope: 0.00383,        // [fit] COR gained per m/s slower normal impact (ball property)
+    corSlope: 0.003934,        // [fit] COR gained per m/s slower normal impact (ball property)
     compressionK: 0.00025,    // COR per compression point, signed by impact speed (firm balls at speed, soft at low speed)
     corOff: 0.12,             // relative COR loss at 20 mm off the face's hot spot (face flex is concentrated in the middle)
+    corLowK: 1.5, corHighK: 0.6,   // v25: COR-loss weighting below / above the hot spot (low strikes lose more)
+    pitchTwist: 0.1,          // v25: share of the head's pitch rotation that acts while the ball is on the face (was 0.25)
+    pitchMoiWood: 0.75,       // v25: vertical/horizontal MOI ratio of wood heads (modern "10K" drivers: ~4,000 vertical with ~5,500 heel–toe)
+    gearEffV: 1.4,            // v25: vertical gear-effect scale (calibrated so ±10 mm on a driver face moves spin ~300–600 rpm, launch ~2°)
+    hotYWood: 5,              // v25: woods' hot spot sits this far (mm) above the projected CG — variable-thickness faces are tuned where good players strike
     faceMu: 0.45,             // clean face–ball friction coefficient
-    etaA: 0.4998, etaB: 1.549, etaC: -0.6628,   // [fit] spin efficiency η(δ) = A + B(δ/30) + C(δ/30)²
-    gearEff: 1.0,            // [fit] fraction of the ideal gear-effect spin
+    etaA: 0.4998, etaB: 1.393, etaC: -0.5458,   // [fit] spin efficiency η(δ) = A + B(δ/30) + C(δ/30)²
+    gearEff: 1,            // [fit] fraction of the ideal gear-effect spin
     massMul: 1.05,            // [fit] effective head mass ÷ head mass (shaft and hands add a little effective mass at impact)
-    corWoodAdj: 0.0237,         // [fit] COR offset for wood faces vs the table (impact COR with a ball in play ≠ the pendulum test value)
-    corIronAdj: -0.0894,         // [fit] COR offset for iron/wedge faces vs the table (thick steel faces vs thin titanium/maraging wood faces)
+    corWoodAdj: 0.03199,         // [fit] COR offset for wood faces vs the table (impact COR with a ball in play ≠ the pendulum test value)
+    corIronAdj: -0.08471,         // [fit] COR offset for iron/wedge faces vs the table (thick steel faces vs thin titanium/maraging wood faces)
     contactTime: 0.00045,     // s — the ball is on the face ~0.45 ms (head twist during contact)
     turfDrag: 0.022,          // fraction of club speed lost per mm of turf taken before the ball
     thinY: -13,               // mm below the sweet spot: leading-edge contact (thin/bladed) begins
@@ -93,11 +98,11 @@ Golf.CONFIG = {
   //   aaAdj/loftAdj: attack-angle and dynamic-loft offsets vs the tour delivery (degrees, by club family)
   //   bench      : which benchmark table the tests compare against (reference only)
   profiles: {
-    tour:    { name: "Tour Pro", bench: "tour", speedPct: 100, speedScale: 1, consistency: 0.85, forgiveness: 0.6, strikeSd: 3.2, lowSd: 1.6, teeY: 5.6, turfWoodY: -4,
+    tour:    { name: "Tour Pro", bench: "tour", speedPct: 100, speedScale: 1, consistency: 0.85, forgiveness: 0.6, strikeSd: 3.2, lowSd: 1.6, teeY: 4.5, turfWoodY: -1.773,
                aaAdj: {}, loftAdj: {} },
     amateur: { name: "Amateur (10 hcp)", bench: "amateur", speedPct: 100, speedScale: 0.82, consistency: 0.55, forgiveness: 0.4, strikeSd: 9.5, lowSd: 2.4, teeY: 0.5, turfWoodY: -4.5,
                aaAdj: { driver: -0.6, woods: 0.6, hybrids: 1.2, irons: 1.6, wedges: 1.8 },          // shallower with irons, a touch down on the driver
-               loftAdj: { driver: 1.2, woods: 1.5, hybrids: 1.8, irons: 1.6, wedges: 2.0 } },      // less shaft lean: more dynamic loft
+               loftAdj: { driver: 1.2, woods: 1.5, hybrids: 1.2, irons: 0.2, wedges: 0.6 } },      // v25: amateurs lean irons less than tour players but GI-style lofts are stronger, net ≈ +0.2° (USGA smash data)
   },
 
   // Shot shaping limits. Max |curve| and max backspin you can dial in, by club and lie.
@@ -125,9 +130,11 @@ Golf.CONFIG = {
  *   lie.speed: ball-speed multiplier, lie.spin: spin multiplier,
  *   lie.launch: extra launch degrees, lie.disp: extra face scatter (deg sd)
  */
-Golf.SURFACES = {   // slide: × physics.slideMu while skidding; mu: impact friction; lie.mu: face–ball friction from this lie (grass between face and ball)
-  tee:      { name: "Tee Box", slide: 1,    maxBack: 1.2, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
-  fairway:  { name: "Fairway", slide: 1,    maxBack: 1.3, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+Golf.SURFACES = {   // v25: fairway/tee crater 0.62 — Penner's crater law (crater 1.0) was measured on receptive greens; firmer, tighter-mown
+  // fairways dent less, so a short iron keeps some forward speed and releases a few yards instead of stopping dead.
+  // slide: × physics.slideMu while skidding; mu: impact friction; lie.mu: face–ball friction from this lie (grass between face and ball)
+  tee:      { name: "Tee Box", slide: 1,    maxBack: 1.2, crater: 0.62, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+  fairway:  { name: "Fairway", slide: 1,    maxBack: 1.3, crater: 0.62, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
   firstCut: { name: "First Cut", slide: 1.2,  maxBack: 0.6, crater: 0.85, eMul: 1.20, mu: 0.36, grassDrag: 0.15, rollRes: 2.0,  lie: { mu: 0.42, speed: 0.98, spin: 0.88, launch: 0.3, disp: 0.3 } },
   fringe:   { name: "Fringe", slide: 0.8,     maxBack: 1.6, crater: 0.90, eMul: 1.10, mu: 0.40, grassDrag: 0.05, rollRes: 1.0,  lie: { mu: 0.75, speed: 0.98, spin: 0.95, launch: 0,   disp: 0.2 } },
   green:    { name: "Green", slide: 0.62,      maxBack: 1.75, crater: 1.0, eMul: 0.87, mu: 0.37, grassDrag: 0.00, rollRes: 0.52, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },

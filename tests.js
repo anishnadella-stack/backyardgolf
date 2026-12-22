@@ -277,6 +277,84 @@
         fitP.speedMul > stock.speedMul && fitP.strikeMul > stock.strikeMul && fitC.speedMul < stock.speedMul && fitC.strikeMul < stock.strikeMul, "Equipment");
     }
 
+    // ===================== v25 regression tests (each V24 issue has a check)
+    {
+      const full = ["D", "3W", "5W", "7W", "3H", "4H", "5H", "2i", "3i", "4i", "5i", "6i", "7i", "8i", "9i", "PW", "GW", "SW", "LW", "XW", "P"];
+      Golf.Clubs.setBag(full); Golf.Clubs.init("tour");
+      const BT = Golf.Clubs.BENCH.tour;
+      // A. driver strike height (MyGolfSpy vertical-impact study: both misses cost ball speed; high = higher launch, less spin and
+      //    almost no lost total distance; low = lower launch, more spin and clearly less distance)
+      const D0 = C("D"), y0 = Golf.Clubs.profile.teeY, cen = impactRaw(D0, { strikeY: y0 }), hi = impactRaw(D0, { strikeY: y0 + 10 }), lo = impactRaw(D0, { strikeY: y0 - 10 });
+      const mph = (r) => r.I.speed / Golf.MPH;
+      add("V25-A. Driver ±10 mm high/low strikes", "both lose ball speed (≥1 mph) · high: launch +1.2° or more, spin −250 or more · low: launch −1.2° or more, spin +250 or more · high keeps more TOTAL distance than low",
+        `centre ${f1(mph(cen))} mph ${f1(cen.I.launchDeg)}° ${Math.round(cen.I.spinRpm)} → total ${f1(cen.total)} · high ${f1(mph(hi))} ${f1(hi.I.launchDeg)}° ${Math.round(hi.I.spinRpm)} → ${f1(hi.total)} · low ${f1(mph(lo))} ${f1(lo.I.launchDeg)}° ${Math.round(lo.I.spinRpm)} → ${f1(lo.total)}`,
+        mph(cen) - mph(hi) >= 1 && mph(cen) - mph(lo) >= 1 && hi.I.launchDeg - cen.I.launchDeg >= 1.2 && cen.I.spinRpm - hi.I.spinRpm >= 250 &&
+        cen.I.launchDeg - lo.I.launchDeg >= 1.2 && lo.I.spinRpm - cen.I.spinRpm >= 250 && hi.total > lo.total && cen.total >= hi.total, "V25 regressions");
+      const ht = impactRaw(D0, { strikeY: y0, strikeX: 10 }), hh = impactRaw(D0, { strikeY: y0, strikeX: -10 });
+      add("V25-A. Driver heel/toe symmetry and consistency", "toe and heel lose the same speed; mirror-image start line and curve; neither carries further than centre",
+        `toe ${f1(mph(ht))} mph start ${f1(ht.I.startDeg)}° lat ${f1(ht.lat)} · heel ${f1(mph(hh))} start ${f1(hh.I.startDeg)}° lat ${f1(hh.lat)}`,
+        Math.abs(mph(ht) - mph(hh)) < 0.05 && Math.abs(ht.I.startDeg + hh.I.startDeg) < 0.05 && Math.abs(ht.lat + hh.lat) < 0.2 && ht.carry < cen.carry && hh.carry < cen.carry, "V25 regressions");
+      // B. pitching wedge (V24: 130 carry, 12 yd short)
+      const pw = C("PW").stock, n9 = C("9i").stock;
+      add("V25-B. Pitching-wedge carry", "within 6% of TrackMan 2023 (142) and keeps a physically plausible gap to the 9-iron (PW/9i carry ≥ 0.87)",
+        `PW ${f1(pw.carry)} (ball ${f1(pw.ballMph)}, apex ${f1(pw.apex)}, land ${f1(pw.landAngle)}°) · 9i ${f1(n9.carry)} · ratio ${f3(pw.carry / n9.carry)}`,
+        Math.abs(pw.carry - BT.PW[6]) <= BT.PW[6] * 0.06 && pw.carry / n9.carry >= 0.87, "V25 regressions");
+      // C. long-iron descent (V24: 5–6° too shallow)
+      const li = ["3i", "4i", "5i"].map((id) => [id, C(id).stock.landAngle, BT[id][5]]);
+      add("V25-C. Long-iron descent angles", "3i–5i land within 4.5° of TrackMan (V24 missed by 5–6°)", li.map(([id, a, b]) => `${id} ${f1(a)}° (TM ${b}°)`).join(" · "),
+        li.every(([, a, b]) => Math.abs(a - b) <= 4.5), "V25 regressions");
+      // D. short-iron rollout (V24: stopped dead on fairways)
+      const roll = (id, o = {}) => { const r = sim(C(id), o); return r.sim.total - r.sim.carry; };
+      const r7 = roll("7i"), r8 = roll("8i"), r9 = roll("9i"), rp = roll("PW"), r7g = roll("7i", { landSurface: "green" }), r7f = roll("7i", { firmness: 1.3 }), r7s = roll("7i", { firmness: 0.85 }), r5 = roll("5i");
+      add("V25-D. Short-iron rollout on fairways", "7i–9i release 0.5–8 yd on a normal fairway, PW ≤ 3 yd; firm > normal > soft; less on a green; a 5-iron releases more than a 7-iron",
+        `5i ${f1(r5)} · 7i ${f1(r7)} · 8i ${f1(r8)} · 9i ${f1(r9)} · PW ${f1(rp)} yd · 7i firm ${f1(r7f)} / soft ${f1(r7s)} / green ${f1(r7g)}`,
+        [r7, r8, r9].every((v) => v >= 0.5 && v <= 8) && rp <= 3 && r7f > r7 && r7 >= r7s && r7g <= r7 && r5 > r7, "V25 regressions");
+      // all 20 full-swing clubs, both profiles: finite, ordered, plausible
+      for (const pk of ["tour", "amateur"]) {
+        Golf.Clubs.init(pk); const bad = []; let prev = null;
+        for (const id of full) { const c = C(id); if (c.putter) continue; const st = c.stock;
+          if (!(isFin(st.carry) && st.carry > 30 && st.landAngle > 20 && st.landAngle < 62 && st.total >= st.carry - 0.01 && st.total - st.carry < 40)) bad.push(id);
+          // (an amateur can't launch an 18° 2-iron: it may carry a little less than the 3-iron — real, so exempt below 20° loft)
+          if (prev && c.type === prev.type && c.loft > prev.loft && st.carry > prev.stock.carry + 0.5 && !(pk === "amateur" && prev.loft < 20)) bad.push(`${id}>${prev.id}`); prev = c; }
+        add(`V25. All 20 full-swing clubs — ${pk}`, "finite; carry falls with loft within each club type (amateur 2-iron exempt); descent 20–62°; roll 0–40 yd", bad.length ? bad.join(", ") : full.filter((x) => x !== "P").map((id) => `${id} ${f1(C(id).stock.carry)}`).join(" · "), !bad.length, "V25 regressions");
+      }
+      Golf.Clubs.init("tour");
+      // shared physics consistency: the bag screen's stock numbers are the game's own shot
+      { const c = C("7i"), r = sim(c), st = c.stock;
+        add("V25. Bag screen = gameplay shot", "the stock numbers shown in the bag are a real centred shot through the same engine", `bag ${f1(st.carry)} / ${f1(st.total)} · shot ${f1(r.sim.carry)} / ${f1(r.sim.total)}`,
+          Math.abs(st.carry - r.sim.carry) < 1e-6 && Math.abs(st.total - r.sim.total) < 1e-6, "V25 regressions"); }
+      // equipment: forgiveness ordering and every shop description vs the measured effect
+      { const E = Golf.Equipment, M = (c, look, f) => E.measure(C(c), { look, fittings: f || [], level: 1 }, "spin");
+        const dm = M("D", "max"), ds = M("D", "stk"), dl = M("D", "lowspin"), is = M("7i", "sgi"), ib = M("7i", "mb"), ist = M("7i", "stk"), ff = M("D", "stk", ["forgiveness"]), mini = E.build(C("D"), { look: "mini" }, 115);
+        add("V25. Forgiveness ordering", "MAX driver > stock > low-spin; SGI iron > game-improvement > blade; forgiveness fitting > none; a shorter (mini) driver tightens strikes",
+          `D max ${f3(dm.forg)} · stock ${f3(ds.forg)} · low-spin ${f3(dl.forg)} · 7i SGI ${f3(is.forg)} · GI ${f3(ist.forg)} · blade ${f3(ib.forg)} · fitting ${f3(ff.forg)} · mini strike×${f3(mini.strikeMul)}`,
+          dm.forg > ds.forg && ds.forg > dl.forg && is.forg > ist.forg && ist.forg > ib.forg && ff.forg > 0 && mini.strikeMul < 1, "V25 regressions");
+        const CD = Golf.CareerData;
+        if (CD && CD.GEAR) {
+          const slotClub = { driver: "D", woods: "3W", hybrids: "3H", irons: "7i", wedges: "SW" }, bad = []; let n = 0;
+          const RULES = [[/least forgiving|pure strikes|demanding/i, (fx) => fx.forg < 0], [/forgiv|straighter|fairway finder|out of anything|point and shoot/i, (fx) => fx.forg > 0],
+            [/low(est)? spin|penetrating/i, (fx) => fx.spin < 0], [/hot face|hollow(-body)? speed/i, (fx) => fx.speed > 0], [/high launch|easy to get up|off the deck/i, (fx) => fx.launch > 0],
+            [/tighter/i, (fx) => fx.disp < 0], [/shorter/i, (fx) => fx.speed < 0]];
+          for (const fam of Object.keys(slotClub)) for (const r of CD.GEAR.models[fam] || []) {
+            const fx = E.measure(C(slotClub[fam]), { look: r[6] || r[0], fittings: [], level: 1 }, "spin");
+            for (const [re, ok] of RULES) if (re.test(r[4] || "")) { n++; if (!ok(fx)) bad.push(`${r[1]} "${r[4]}"`); if (/least forgiving/i.test(r[4])) break; }
+          }
+          const bfx = (id) => E.measure(C("D"), null, id), wfx = (id) => E.measure(C("SW"), null, id);
+          for (const b of CD.GEAR.balls) { const d = b[4] || "";
+            if (/low(er)? spin|less bite/i.test(d)) { n++; if (!(wfx(b[0]).spin < 0)) bad.push(`${b[1]} "${d}"`); }
+            if (/longer|fast/i.test(d)) { n++; if (!(bfx(b[0]).speed > 0)) bad.push(`${b[1]} "${d}"`); }
+            if (/extra driver spin/i.test(d)) { n++; if (!(bfx(b[0]).spin > 0)) bad.push(`${b[1]} "${d}"`); } }
+          add("V25. Pro Shop descriptions match the physics", "every forgiveness / spin / speed / launch claim in a club or ball description is borne out by the measured effect", bad.length ? bad.join("; ") : `${n} claims checked, all consistent`, !bad.length, "V25 regressions");
+        }
+      }
+      // ground: same landing, different conditions
+      { const L0 = { pos: { x: 0, y: 0, z: 0 }, speed: 45, launchDeg: 18, dir: 0, spinRpm: 7000, tiltDeg: 0 }, run = (surf, firm, wx) => { Golf.Env.weather = wx || "clear"; Golf.Env.reset({ firmness: firm || 1 }); const r = Golf.Physics.simulate(L0, testHole({ surface: surf }), { noWind: true, rng: () => 0.9 }); Golf.Env.weather = "clear"; return r.total - r.carry; };
+        const fw = run("fairway"), fwW = run("fairway", 1, "rain"), fc = run("firstCut"), rg = run("rough"), fwF = run("fairway", 1.3);
+        add("V25. Ground conditions for a 7-iron-type landing", "firm > dry > wet fairway; fairway > first cut > rough", `firm ${f1(fwF)} · dry ${f1(fw)} · wet ${f1(fwW)} · first cut ${f1(fc)} · rough ${f1(rg)} yd`,
+          fwF > fw && fw > fwW && fw > fc && fc >= rg, "V25 regressions"); }
+      Golf.Clubs.setBag(null);
+    }
+
     Golf.Clubs.init("tour");
     Golf.Env.reset({});
     return R;

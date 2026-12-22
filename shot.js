@@ -99,6 +99,7 @@
     const te = sw.tempoErr || 0;
     let sx = det ? 0 : gauss() * fsd + (te < 0 ? -te * 2.5 : -te * 2.5), sy = det ? 0 : gauss() * fsd * 0.7;
     let low = det ? 0 : gauss() * (profile.lowSd ?? 2) * (0.5 + 1.5 * (1 - q)) * lieSd + te * 3.0;
+    { const FS = ctx.forceStrike || Golf.Shot.forceStrike; if (FS) { sx += FS.x || 0; sy += FS.y || 0; low += FS.low || 0; } }   // test/visual-review hook (never set by gameplay)
     if (wood && ctx.lie !== "tee") sy += profile.turfWoodY ?? -3;   // woods off the turf are struck below centre
     if (offDeck) sy -= 2;
     if (ctx.plugged) low += 9;                                            // a buried ball: you have to dig it out
