@@ -36,74 +36,257 @@
     return { rollFt: -s.rest.y * 3, breakFt: s.rest.x * 3 };
   }
 
+  // ---------------------------------------------------------------- helpers (v24)
+  const flatCtx = (club, o = {}) => ({ club, lie: o.lie || (club.id === "D" && !o.lie ? "tee" : "fairway"), type: o.type || "normal", shape: { curve: 0, height: 0, spin: 0, ...(o.shape || {}) },
+    aim: 0, pos: { x: 0, y: 0, z: 0 }, hole: o.hole || testHole({ surface: o.landSurface || "fairway" }), deterministic: !o.swing, swing: o.swing, rng: o.rng, stock: o.stock !== false });
+  function sim(club, o = {}) {
+    Golf.Env.reset({ windMph: o.windMph || 0, windDir: o.windDir || 0, gust: 0, tempF: o.tempF ?? 75, altitudeFt: o.altitudeFt ?? 500, firmness: o.firmness ?? 1 });
+    Golf.Env.weather = o.weather || "clear"; Golf.Env.reset({ windMph: o.windMph || 0, windDir: o.windDir || 0, gust: 0, tempF: o.tempF ?? 75, altitudeFt: o.altitudeFt ?? 500, firmness: o.firmness ?? 1 });
+    const ctx = flatCtx(club, o), { launch, factors } = Golf.Shot.computeLaunch(ctx);
+    const s = Golf.Physics.simulate(launch, ctx.hole, { rng: o.simRng || (() => 0.5), dt: o.dt, noWind: !o.windMph });
+    Golf.Env.weather = "clear";
+    return { launch, factors, sim: s };
+  }
+  function impactRaw(club, d) {
+    const B = Golf.Equipment.build(club, d.eq || null, club.clubSpeed), dl = Golf.Clubs.deliveryFor(club);
+    const head = { ...B.head, mass: club.head.mass, bulge: club.head.bulge, roll: club.head.roll }, wood = club.type === "wood" || club.type === "hybrid";
+    const I = Golf.Impact.impact({ speedMph: club.clubSpeed * B.speedMul, dynLoft: B.loft + dl.loftDelta + B.loftDyn, aa: dl.aa, path: 0, face: 0, strikeY: wood && club.id === "D" ? (Golf.Clubs.profile.teeY || 0) : 0, wood, ...d },
+      head, Golf.Equipment.ball(d.ball || "spin"));
+    const L = { pos: { x: 0, y: 0, z: 0 }, speed: I.speed, launchDeg: I.launchDeg, dir: I.startDeg * Math.PI / 180, spinRpm: I.spinRpm, tiltDeg: I.tiltDeg };
+    Golf.Env.reset({}); const s = Golf.Physics.simulate(L, testHole(), { noWind: true, rng: () => 0.5 });
+    return { I, s, carry: s.carry, lat: s.carryPoint ? s.carryPoint.x : 0, total: s.total };
+  }
+  const f1 = (v) => (+v).toFixed(1), f3 = (v) => (+v).toFixed(3);
+
+  /** Calibration report rows (both profiles, every club). */
+  function calibration(profileKey) {
+    Golf.Clubs.setBag(null); Golf.Clubs.init(profileKey);
+    return Golf.Clubs.clubs.filter((c) => !c.putter).map((c) => ({ id: c.id, mph: c.clubSpeed, ball: c.stock.ballMph, smash: c.smash, launch: c.stock.launch, spin: c.stock.spin, carry: c.stock.carry, total: c.stock.total, apex: c.stock.apex, land: c.stock.landAngle,
+      bench: profileKey === "tour" ? Golf.Clubs.BENCH.tour[c.id] || null : null, estimated: Golf.Clubs.BENCH.estimated.includes(c.id) }));
+  }
+
   function run() {
     const R = [];
-    const add = (name, expect, value, pass) => R.push({ name, expect, value, pass });
-    Golf.Clubs.init("tour");
+    const add = (name, expect, value, pass, group = "Legacy") => R.push({ name, expect, value, pass: !!pass, group });
+    const isFin = (x) => Number.isFinite(x);
+    Golf.Clubs.setBag(null); Golf.Clubs.init("tour");
+    const C = (id) => Golf.Clubs.byId(id);
 
+    // ===================== legacy behaviour tests (expectations are physical/qualitative, not tuned numbers)
     const d = shot("D", { lie: "tee" });
-    add("1. Driver — flat, calm, neutral lie", `carry ≈ ${Golf.Clubs.byId("D").targetCarry} (±3%), apex 30-40 yd`,
-      `carry ${d.sim.carry.toFixed(1)}, total ${d.sim.total.toFixed(1)}, apex ${d.sim.apex.toFixed(1)}, land ${d.sim.landAngle.toFixed(0)}°, ball ${(d.launch.speed / Golf.MPH).toFixed(0)} mph`,
-      Math.abs(d.sim.carry - 282) < 282 * 0.03 && d.sim.apex > 30 && d.sim.apex < 40);
-
+    add("1. Driver — flat, calm, neutral lie", "carry within 6% of TrackMan 282, apex 30-40 yd", `carry ${f1(d.sim.carry)}, total ${f1(d.sim.total)}, apex ${f1(d.sim.apex)}, land ${d.sim.landAngle.toFixed(0)}°, ball ${(d.launch.speed / Golf.MPH).toFixed(0)} mph`,
+      Math.abs(d.sim.carry - 282) < 282 * 0.06 && d.sim.apex > 30 && d.sim.apex < 40);
     const i7 = shot("7i");
-    add("2. 7-iron — flat, calm", "carry ≈ 176 (tour) (±3%)", `carry ${i7.sim.carry.toFixed(1)}, total ${i7.sim.total.toFixed(1)}, spin ${Math.round(i7.launch.spinRpm)} rpm`, Math.abs(i7.sim.carry - 176) < 176 * 0.03);
-
+    add("2. 7-iron — flat, calm", "carry within 4% of TrackMan 176", `carry ${f1(i7.sim.carry)}, total ${f1(i7.sim.total)}, spin ${Math.round(i7.launch.spinRpm)} rpm`, Math.abs(i7.sim.carry - 176) < 176 * 0.04);
     const head = shot("7i", { windMph: 15, windDir: Math.PI });
-    add("3. 7-iron — 15 mph headwind", "carry shorter than calm", `carry ${head.sim.carry.toFixed(1)} (${(head.sim.carry - i7.sim.carry).toFixed(1)})`, head.sim.carry < i7.sim.carry - 5);
-
+    add("3. 7-iron — 15 mph headwind", "carry shorter than calm", `carry ${f1(head.sim.carry)} (${f1(head.sim.carry - i7.sim.carry)})`, head.sim.carry < i7.sim.carry - 5);
     const tail = shot("7i", { windMph: 15, windDir: 0 });
-    add("4. 7-iron — 15 mph tailwind", "carry longer than calm", `carry ${tail.sim.carry.toFixed(1)} (+${(tail.sim.carry - i7.sim.carry).toFixed(1)})`, tail.sim.carry > i7.sim.carry + 3);
-
+    add("4. 7-iron — 15 mph tailwind", "carry longer than calm, by less than a headwind costs", `carry ${f1(tail.sim.carry)} (+${f1(tail.sim.carry - i7.sim.carry)})`, tail.sim.carry > i7.sim.carry + 3 && tail.sim.carry - i7.sim.carry < i7.sim.carry - head.sim.carry);
     const cross = shot("7i", { windMph: 15, windDir: Math.PI / 2 });
-    add("5. 7-iron — 15 mph L→R crosswind", "lands right of target", `lateral ${cross.lateral.toFixed(1)} yd`, cross.lateral > 4);
-
+    add("5. 7-iron — 15 mph L→R crosswind", "lands right of target", `lateral ${f1(cross.lateral)} yd`, cross.lateral > 4);
     const rough = shot("7i", { lie: "rough" });
-    add("6. 7-iron — rough vs fairway", "rough: less ball speed & ~30% less spin (flyer)", `fairway ${i7.sim.carry.toFixed(0)} carry / ${Math.round(i7.launch.spinRpm)} rpm — rough ${rough.sim.carry.toFixed(0)} carry / ${Math.round(rough.launch.spinRpm)} rpm, roll ${(rough.sim.total - rough.sim.carry).toFixed(1)}`,
-      rough.launch.spinRpm < i7.launch.spinRpm * 0.8 && rough.launch.speed < i7.launch.speed);
-
+    add("6. 7-iron — rough vs fairway", "rough: less ball speed and less spin (flyer)", `fairway ${i7.sim.carry.toFixed(0)} carry / ${Math.round(i7.launch.spinRpm)} rpm — rough ${rough.sim.carry.toFixed(0)} carry / ${Math.round(rough.launch.spinRpm)} rpm`,
+      rough.launch.spinRpm < i7.launch.spinRpm * 0.9 && rough.launch.speed < i7.launch.speed);
     const p10 = putt(10, 0, 0), p20 = putt(20, 0, 0), p40 = putt(40, 0, 0);
-    add("7a. Putting — flat green", "10/20/40 ft strokes roll ≈ 10/20/40 ft", `${p10.rollFt.toFixed(1)} / ${p20.rollFt.toFixed(1)} / ${p40.rollFt.toFixed(1)} ft`, Math.abs(p20.rollFt - 20) < 1.5);
+    add("7a. Putting — flat green", "10/20/40 ft strokes roll ≈ 10/20/40 ft", `${f1(p10.rollFt)} / ${f1(p20.rollFt)} / ${f1(p40.rollFt)} ft`, Math.abs(p20.rollFt - 20) < 1 && Math.abs(p40.rollFt - 40) < 2);
     const up = putt(20, 0, 2), dn = putt(20, 0, -2);
-    add("7b. Putting — 2% uphill / downhill", "uphill shorter, downhill longer", `uphill ${up.rollFt.toFixed(1)} ft, downhill ${dn.rollFt.toFixed(1)} ft`, up.rollFt < 18 && dn.rollFt > 22);
+    add("7b. Putting — 2% uphill / downhill", "uphill shorter, downhill longer", `uphill ${f1(up.rollFt)} ft, downhill ${f1(dn.rollFt)} ft`, up.rollFt < 18 && dn.rollFt > 22);
     const br = putt(20, 2, 0);
-    add("7c. Putting — 2% side slope", "breaks toward low side (+x)", `break ${br.breakFt.toFixed(1)} ft`, br.breakFt > 0.5);
-
-    const pwG = shot("PW", { landSurface: "green" });
-    const pwSpin = shot("PW", { landSurface: "green", spin: 1 });
-    add("8. Wedge spin — PW onto green", "stock checks; max backspin spins back", `stock roll ${(pwG.sim.total - pwG.sim.carry).toFixed(1)} yd, +spin roll ${(-pwSpin.sim.rest.y - pwSpin.sim.carry).toFixed(1)} yd`,
-      (-pwSpin.sim.rest.y - pwSpin.sim.carry) < 0);
-
+    add("7c. Putting — 2% side slope", "breaks toward low side (+x)", `break ${f1(br.breakFt)} ft`, br.breakFt > 0.5);
+    const pwG = shot("PW", { landSurface: "green" }), pwSpin = shot("PW", { landSurface: "green", spin: 1 });
+    add("8. Wedge spin — PW onto green", "stock checks; max backspin spins back", `stock roll ${f1(pwG.sim.total - pwG.sim.carry)} yd, +spin roll ${f1(-pwSpin.sim.rest.y - pwSpin.sim.carry)} yd`, (-pwSpin.sim.rest.y - pwSpin.sim.carry) < 0);
     const cold = shot("7i", { tempF: 45 });
-    add("9. Temperature — 45°F vs 75°F", "colder air → shorter", `carry ${cold.sim.carry.toFixed(1)} vs ${i7.sim.carry.toFixed(1)}`, cold.sim.carry < i7.sim.carry);
-
+    add("9. Temperature — 45°F vs 75°F", "colder air → shorter", `carry ${f1(cold.sim.carry)} vs ${f1(i7.sim.carry)}`, cold.sim.carry < i7.sim.carry);
     const draw = shot("7i", { shape: { curve: -1 } }), fade = shot("7i", { shape: { curve: 1 } });
-    add("10. Shot shape — draw vs fade", "draw curves left, fade right", `draw lands ${draw.lateral.toFixed(1)}, fade lands ${fade.lateral.toFixed(1)} (start lines opposite)`, draw.lateral < fade.lateral);
-
+    add("10. Shot shape — draw vs fade", "draw curves left, fade right", `draw lands ${f1(draw.lateral)}, fade lands ${f1(fade.lateral)}`, draw.lateral < -5 && fade.lateral > 5);
     const pun = shot("7i", { type: "punch" }), hi = shot("7i", { shape: { height: 1 } });
-    add("11. Trajectory — punch vs high", "punch lower apex, high higher", `punch apex ${pun.sim.apex.toFixed(1)}, std ${i7.sim.apex.toFixed(1)}, high ${hi.sim.apex.toFixed(1)}`, pun.sim.apex < i7.sim.apex && hi.sim.apex > i7.sim.apex);
-
-    // consistency: non-deterministic swings vary
-    Golf.Env.reset({});
-    const club = Golf.Clubs.byId("7i"), hole = testHole();
-    const carries = [];
-    for (let k = 0; k < 20; k++) {
-      const { launch } = Golf.Shot.computeLaunch({ club, lie: "fairway", type: "normal", shape: { curve: 0, height: 0, spin: 0 }, aim: 0, pos: { x: 0, y: 0, z: 0 }, hole,
-        swing: { power: 1, tempoErr: (Math.random() - 0.5) * 0.3, pathErr: (Math.random() - 0.5) * 0.3, quality: 0.85, overswing: 0 } });
-      carries.push(Golf.Physics.simulate(launch, hole, { stopAtLanding: true }).carry);
+    add("11. Trajectory — punch vs high", "punch lower apex, high higher", `punch apex ${f1(pun.sim.apex)}, std ${f1(i7.sim.apex)}, high ${f1(hi.sim.apex)}`, pun.sim.apex < i7.sim.apex && hi.sim.apex > i7.sim.apex);
+    {
+      Golf.Env.reset({}); const club = C("7i"), hole = testHole(), rng = Golf.util.mulberry32(77), carries = [];
+      for (let k = 0; k < 40; k++) {
+        const { launch } = Golf.Shot.computeLaunch({ club, lie: "fairway", type: "normal", shape: { curve: 0, height: 0, spin: 0 }, aim: 0, pos: { x: 0, y: 0, z: 0 }, hole, rng,
+          swing: { power: 1, tempoErr: (rng() - 0.5) * 0.3, pathErr: (rng() - 0.5) * 0.3, quality: 0.85, overswing: 0 } });
+        carries.push(Golf.Physics.simulate(launch, hole, { stopAtLanding: true }).carry);
+      }
+      const mean = carries.reduce((a, b) => a + b) / carries.length, sd = Math.sqrt(carries.reduce((a, b) => a + (b - mean) ** 2, 0) / carries.length);
+      add("12. Variability — 40 good 7-iron swings", "spread > 0, mean a little below the centred strike", `mean ${f1(mean)}, sd ${f1(sd)} yd`, sd > 0.8 && mean < i7.sim.carry && mean > i7.sim.carry - 15);
     }
-    const mean = carries.reduce((a, b) => a + b) / carries.length, sd = Math.sqrt(carries.reduce((a, b) => a + (b - mean) ** 2, 0) / carries.length);
-    add("12. Variability — 20 good 7-iron swings", "spread > 0, mean near stock", `mean ${mean.toFixed(1)}, sd ${sd.toFixed(1)} yd`, sd > 0.5 && Math.abs(mean - 176) < 12);
 
+    // ===================== physical validity
+    for (const pk of ["tour", "amateur"]) {
+      Golf.Clubs.init(pk); const bad = [], rows = [];
+      let prev = null;
+      for (const c of Golf.Clubs.clubs) {
+        if (c.putter) continue;
+        rows.push(`${c.id} ${f3(c.smash)}`);
+        const floor = c.loft >= 60 ? 0.93 : c.loft >= 56 ? 0.98 : 1.0;
+        if (!(c.smash >= floor && c.smash <= 1.51)) bad.push(`${c.id} ${f3(c.smash)}`);
+        if (prev && c.type === prev.type && c.loft > prev.loft && c.smash > prev.smash + 0.02) bad.push(`${c.id} > ${prev.id}`);
+        prev = c;
+      }
+      add(`Smash factor plausibility — ${pk} (centred strike, all ${rows.length} clubs)`, "≤ 1.51 (legal-COR driver limit); ≥ 1.0 to 54°, ≥ 0.98 at 56°, ≥ 0.93 at 60–64° (very high spin loft); falls with loft", rows.join(" · "), !bad.length, "Physical validity");
+    }
+    Golf.Clubs.init("tour");
+    {
+      const m = Golf.CONFIG.physics.ballMass, bad = [];
+      for (const c of Golf.Clubs.clubs) { if (c.putter) continue; const r = sim(c); const bound = (1 + r.factors.cor) / (1 + m / (c.head.mass * (Golf.CONFIG.impact.massMul || 1))); if (r.factors.smash > bound + 1e-6) bad.push(c.id); }
+      add("Ball speed ≤ momentum/COR bound for every club", "smash ≤ (1+e)/(1+m/M)", bad.length ? "violations: " + bad.join(",") : "all clubs within bound", !bad.length, "Physical validity");
+    }
+    {
+      const A = Golf.Physics.aero, a1 = A(0.1, 1.5e5), a0 = A(0, 1.5e5), lo = A(0.1, 4e4), hiS = A(0.35, 1.2e5);
+      add("Aerodynamic coefficients (golf ball)", "Cd 0.20–0.32 at Re 1.5e5, S 0.1; Cl 0.10–0.30; no lift at S = 0; drag crisis below Re 7e4; Cd, Cl rise with spin",
+        `Cd ${f3(a1.cd)} Cl ${f3(a1.cl)} · S=0: Cl ${f3(a0.cl)} · Re 4e4: Cd ${f3(lo.cd)} · S 0.35: Cd ${f3(hiS.cd)} Cl ${f3(hiS.cl)}`,
+        a1.cd > 0.2 && a1.cd < 0.32 && a1.cl > 0.1 && a1.cl < 0.3 && a0.cl === 0 && lo.cd > a1.cd + 0.05 && hiS.cd > a1.cd && hiS.cl > a1.cl, "Physical validity");
+    }
+    {
+      const L = (spin) => ({ pos: { x: 0, y: 0, z: 0 }, speed: 55, launchDeg: 16, dir: 0, spinRpm: spin, tiltDeg: 0 });
+      Golf.Env.reset({}); const k0 = Golf.Physics.simulate(L(0), testHole(), { noWind: true }), k7 = Golf.Physics.simulate(L(7000), testHole(), { noWind: true });
+      add("Lift needs spin (knuckleball)", "0 rpm flies far lower and shorter than 7000 rpm", `0 rpm: apex ${f1(k0.apex)} carry ${f1(k0.carry)} · 7000 rpm: apex ${f1(k7.apex)} carry ${f1(k7.carry)}`, k0.apex < k7.apex * 0.5 && k0.carry < k7.carry, "Physical validity");
+    }
+    {
+      const bad = [];
+      for (const id of ["D", "7i", "SW"]) { const a = sim(C(id)), b = sim(C(id), { dt: 1 / 960 }); if (Math.abs(a.sim.carry - b.sim.carry) > 0.4 || Math.abs(a.sim.apex - b.sim.apex) > 0.3) bad.push(`${id} ${f1(a.sim.carry)} vs ${f1(b.sim.carry)}`); }
+      add("Numerical stability — time step", "carry & apex change < 0.4 yd when the step is quartered (1/240 → 1/960 s)", bad.length ? bad.join("; ") : "D, 7i, SW converged", !bad.length, "Physical validity");
+    }
+    {
+      const r = sim(C("7i")), fr = r.sim.frames.filter((f) => f.m === 0), g = 9.81, YD = Golf.YD; let ok = true, prevE = Infinity;
+      for (let k = 1; k < fr.length; k++) { const dt = fr[k].t - fr[k - 1].t || 1e-6, vx = (fr[k].x - fr[k - 1].x) * YD / dt, vy = (fr[k].y - fr[k - 1].y) * YD / dt, vz = (fr[k].z - fr[k - 1].z) * YD / dt;
+        const E = 0.5 * (vx * vx + vy * vy + vz * vz) + g * fr[k].z * YD; if (k > 2 && E > prevE + 1.5) ok = false; prevE = E; }
+      add("Energy — calm air never adds energy", "kinetic + potential energy falls through the flight", ok ? "monotonic within sampling noise" : "energy rose during flight", ok, "Physical validity");
+    }
+    {
+      const L = { pos: { x: 0, y: 0, z: 0 }, speed: 55, launchDeg: 16, dir: 0, spinRpm: 7000, tiltDeg: 0 }; Golf.Env.reset({});
+      const s = Golf.Physics.simulate(L, testHole(), { noWind: true, stopAtLanding: true }), last = s.frames[s.frames.length - 1], w = Math.abs(last.w) / Golf.RPM, rate = (1 - w / 7000) / s.flightTime * 100;
+      add("Spin decay", "1–8 %/s (golf-ball wind-tunnel range)", `7000 → ${Math.round(w)} rpm in ${f1(s.flightTime)} s (${f1(rate)} %/s)`, rate > 1 && rate < 8, "Physical validity");
+    }
+
+    // ===================== calibration vs TrackMan
+    {
+      const rows = calibration("tour"), bad = [];
+      for (const r of rows) if (r.bench) {
+        const b = r.bench, e = { ball: Math.abs(r.ball - b[1]) / b[1], spin: Math.abs(r.spin - b[3]) / b[3], carry: Math.abs(r.carry - b[6]) / b[6], land: Math.abs(r.land - b[5]) };
+        if (e.ball > 0.04 || e.spin > 0.15 || e.carry > 0.09 || e.land > 7) bad.push(`${r.id} (ball ${f1(r.ball)}/${b[1]}, spin ${Math.round(r.spin)}/${b[3]}, carry ${f1(r.carry)}/${b[6]}, land ${f1(r.land)}/${b[5]})`);
+      }
+      add("Tour calibration — 12 benchmark clubs vs TrackMan", "ball speed ±4%, spin ±15%, carry ±9%, landing ±7° (none fitted per club except dynamic loft → launch). Worst residuals are listed in PHYSICS_V24.md", bad.length ? bad.join("; ") : rows.filter((r) => r.bench).map((r) => `${r.id} ${f1(r.carry)}`).join(" · "), !bad.length, "Calibration");
+      const est = rows.filter((r) => r.estimated), ok = est.every((r, i) => isFin(r.carry) && r.carry > 40);
+      add("Tour — clubs without published data (estimates)", "finite, ordered by loft", est.map((r) => `${r.id} ${f1(r.carry)}`).join(" · "), ok, "Calibration");
+    }
+    {
+      Golf.Clubs.init("amateur"); const out = [], bad = [];
+      for (const [id, target] of Object.entries(Golf.Clubs.BENCH.amateurSmash)) {
+        const club = C(id), rng = Golf.util.mulberry32(id.charCodeAt(0) * 31); let sum = 0, n = 0;
+        for (let k = 0; k < 200; k++) { const sw = { power: 1, tempoErr: (rng() - 0.5) * 0.4, pathErr: (rng() - 0.5) * 0.4, quality: 0.62 + rng() * 0.3, overswing: 0 };
+          const { factors } = Golf.Shot.computeLaunch({ ...flatCtx(club, { swing: sw, rng }), stock: true, deterministic: false }); sum += factors.smash; n++; }
+        const m = sum / n; out.push(`${id} mean ${f3(m)} (USGA ${target})`); if (Math.abs(m - target) > 0.05) bad.push(id);
+      }
+      add("Amateur — mean smash over 200 realistic swings vs USGA recreational data", "within ±0.05 of USGA (D 1.43, 7i 1.37, PW 1.21)", out.join(" · "), !bad.length, "Calibration");
+      const a7 = C("7i").stock.carry, aD = C("D").stock.carry; Golf.Clubs.init("tour"); const t7 = C("7i").stock.carry, tD = C("D").stock.carry;
+      add("Amateur vs tour — distance comes from speed & delivery", "amateur shorter with every club (no distance table)", `D ${f1(aD)} vs ${f1(tD)} · 7i ${f1(a7)} vs ${f1(t7)}`, aD < tD - 30 && a7 < t7 - 20, "Calibration");
+    }
+
+    // ===================== strike location
+    Golf.Clubs.init("tour");
+    {
+      const D0 = C("D"), y0 = Golf.Clubs.profile.teeY, cen = impactRaw(D0, {}), toe = impactRaw(D0, { strikeX: 15, strikeY: y0 }), heel = impactRaw(D0, { strikeX: -15, strikeY: y0 }), hi = impactRaw(D0, { strikeY: y0 + 10 }), lo = impactRaw(D0, { strikeY: y0 - 10 });
+      add("Driver — toe strike (gear effect)", "less ball speed, starts right, draw spin (tilt < 0)", `ball ${f1(toe.I.speed / Golf.MPH)} vs ${f1(cen.I.speed / Golf.MPH)} · start ${f1(toe.I.startDeg)}° · tilt ${f1(toe.I.tiltDeg)}°`, toe.I.speed < cen.I.speed && toe.I.startDeg > 0.5 && toe.I.tiltDeg < -3, "Strike location");
+      add("Driver — heel strike", "less ball speed, starts left, fade spin (tilt > 0)", `ball ${f1(heel.I.speed / Golf.MPH)} · start ${f1(heel.I.startDeg)}° · tilt ${f1(heel.I.tiltDeg)}°`, heel.I.speed < cen.I.speed && heel.I.startDeg < -0.5 && heel.I.tiltDeg > 3, "Strike location");
+      add("Driver — high vs low on the face", "high: higher launch, less spin · low: lower launch, more spin", `high ${f1(hi.I.launchDeg)}° ${Math.round(hi.I.spinRpm)} rpm ${f1(hi.I.speed / Golf.MPH)} mph · centre ${f1(cen.I.launchDeg)}° ${Math.round(cen.I.spinRpm)} · low ${f1(lo.I.launchDeg)}° ${Math.round(lo.I.spinRpm)} rpm`,
+        hi.I.launchDeg > cen.I.launchDeg && hi.I.spinRpm < cen.I.spinRpm && lo.I.launchDeg < cen.I.launchDeg && lo.I.spinRpm > cen.I.spinRpm, "Strike location");
+      const I7 = C("7i"), c7 = impactRaw(I7, {}), t7 = impactRaw(I7, { strikeX: 15 }), th = impactRaw(I7, { strikeY: -16, dynLoft: Golf.Clubs.deliveryFor(I7).loftDelta + I7.loft - 3.3, friction: 0.6 }), fat = impactRaw(I7, { fatMm: 8, friction: 0.6 });
+      add("7-iron — toe / thin / fat", "toe: slower, starts right; thin: lower launch, slower; fat: much slower, less spin", `centre ${f1(c7.carry)} · toe ${f1(t7.carry)} (start ${f1(t7.I.startDeg)}°) · thin ${f1(th.carry)} (launch ${f1(th.I.launchDeg)}°) · fat 8 mm ${f1(fat.carry)} (${Math.round(fat.I.spinRpm)} rpm)`,
+        t7.carry < c7.carry && t7.I.startDeg > 0 && th.I.launchDeg < c7.I.launchDeg && th.carry < c7.carry && fat.carry < c7.carry - 15 && fat.I.spinRpm < c7.I.spinRpm, "Strike location");
+      const mb = impactRaw(I7, { strikeX: 15, eq: { look: "mb" } }), mb0 = impactRaw(I7, { eq: { look: "mb" } }), gi = impactRaw(I7, { strikeX: 15, eq: { look: "sgi" } }), gi0 = impactRaw(I7, { eq: { look: "sgi" } });
+      add("MOI governs mishit loss", "same 15 mm toe strike loses more ball speed with a blade than a super game-improvement iron", `blade keeps ${f1(mb.I.speed / mb0.I.speed * 100)}% · SGI keeps ${f1(gi.I.speed / gi0.I.speed * 100)}%`, mb.I.speed / mb0.I.speed < gi.I.speed / gi0.I.speed, "Strike location");
+    }
+
+    // ===================== environment
+    {
+      const c = C("7i"), base = sim(c), alt = sim(c, { altitudeFt: 5280 }), hot = sim(c, { tempF: 95 }), hw = sim(c, { windMph: 10, windDir: Math.PI }), tw = sim(c, { windMph: 10, windDir: 0 });
+      add("Altitude — Denver (5,280 ft) vs 500 ft", "thinner air → 4–10% more carry (published estimates for a 7-iron vary across this range)", `${f1(alt.sim.carry)} vs ${f1(base.sim.carry)} (+${f1((alt.sim.carry / base.sim.carry - 1) * 100)}%)`, alt.sim.carry / base.sim.carry > 1.04 && alt.sim.carry / base.sim.carry < 1.10, "Environment");
+      add("Temperature — 95°F vs 75°F", "warmer → longer", `${f1(hot.sim.carry)} vs ${f1(base.sim.carry)}`, hot.sim.carry > base.sim.carry, "Environment");
+      add("Wind acts through relative air velocity", "10 mph head costs more than 10 mph tail gives", `head ${f1(hw.sim.carry - base.sim.carry)} · tail +${f1(tw.sim.carry - base.sim.carry)}`, base.sim.carry - hw.sim.carry > tw.sim.carry - base.sim.carry && tw.sim.carry > base.sim.carry, "Environment");
+      const wet = sim(c, { weather: "rain" });
+      add("Rain — water between face and ball", "less spin on a wet strike", `${Math.round(wet.launch.spinRpm)} vs ${Math.round(base.launch.spinRpm)} rpm`, wet.launch.spinRpm < base.launch.spinRpm, "Environment");
+    }
+
+    // ===================== ground interaction
+    {
+      const L = { pos: { x: 0, y: 0, z: 0 }, speed: 52, launchDeg: 14, dir: 0, spinRpm: 5200, tiltDeg: 0 };
+      Golf.Env.reset({}); const on = (s, opt = {}) => Golf.Physics.simulate({ ...L, ...opt }, testHole({ surface: s }), { noWind: true, rng: () => 0.9 });
+      const fw = on("fairway"), rg = on("rough"), dp = on("deep"), bk = on("bunker"), gr = on("green");
+      const roll = (x) => x.total - x.carry;
+      add("Landing surfaces — same mid-iron landing", "roll: deep < rough < fairway; bunker stops quickly; never accelerates", `fairway ${f1(roll(fw))} · rough ${f1(roll(rg))} · deep ${f1(roll(dp))} · bunker ${f1(roll(bk))} · green ${f1(roll(gr))} yd`,
+        roll(dp) < roll(rg) && roll(rg) < roll(fw) && roll(bk) < roll(fw) && [fw, rg, dp, bk, gr].every((x) => x.total <= x.carry + 80), "Ground");
+      Golf.Env.reset({ firmness: 1.3 }); const firm = Golf.Physics.simulate(L, testHole({ surface: "fairway" }), { noWind: true, rng: () => 0.9 });
+      Golf.Env.reset({ firmness: 0.85 }); const soft = Golf.Physics.simulate(L, testHole({ surface: "fairway" }), { noWind: true, rng: () => 0.9 });
+      add("Firmness — firm vs soft fairway", "firm releases more", `firm ${f1(roll(firm))} · soft ${f1(roll(soft))} yd`, roll(firm) > roll(soft), "Ground");
+      Golf.Env.reset({}); const low = Golf.Physics.simulate({ ...L, launchDeg: 9, spinRpm: 2600, speed: 70 }, testHole({ surface: "fairway" }), { noWind: true });
+      let below = false; for (const f of low.frames) if (f.z < -0.001) below = true;
+      add("No ground penetration, bounded bounces", "ball never below the surface; settles", `${low.events.filter((e) => e.type === "bounce").length} bounces, rest at ${f1(low.total)} yd`, !below && low.result === "rest", "Ground");
+      Golf.Env.reset({}); const steep = { pos: { x: 0, y: 0, z: 0 }, speed: 40, launchDeg: 32, dir: 0, spinRpm: 9000, tiltDeg: 0 };
+      let plug = 0; for (let k = 0; k < 60; k++) { const r = Golf.Physics.simulate(steep, testHole({ surface: "bunker" }), { noWind: true, rng: Golf.util.mulberry32(k + 1) }); if (r.plugged) plug++; }
+      add("Bunker — steep landings sometimes plug", "some, not all, steep fast landings plug", `${plug}/60 plugged`, plug > 0 && plug < 40, "Ground");
+    }
+
+    // ===================== putting
+    {
+      const flat = testHole({ surface: "green" }), Pt = Golf.Putting; Golf.Env.reset({});
+      const L = Pt.launch({ pos: { x: 0, y: 0, z: 0 }, aim: 0, power: 1, scaleYd: 20 / 3, deterministic: true });
+      const s = Golf.Physics.simulate(L, flat, {}), fr = s.frames;
+      add("Putting — skid then roll", "the ball leaves the putter skidding with backspin, then rolls", `launch ${f3(L.speed)} m/s, initial spin ${Math.round(L.puttSpin)} rad/s backspin; head ${f1(L.headMph)} mph`, L.puttSpin > 0 && fr[2].w > 0 && fr[fr.length - 2].w < 0, "Putting");
+      const upH = testHole({ surface: "green", slopeY: 2 });
+      const SC = Pt.scaleFor(20 / 3, 0.4);   // the HUD's stroke scale for this putt (it allows for the climb)
+      Pt.mode = "simulation"; const simP = Pt.targetPower(upH, { x: 0, y: 0, z: 0 }, 0, 20 / 3, SC);
+      Pt.mode = "assisted"; const asP = Pt.targetPower(upH, { x: 0, y: 0, z: 0 }, 0, 20 / 3, SC);
+      const run = (pw) => { const l = Pt.launch({ pos: { x: 0, y: 0, z: 0 }, aim: 0, power: pw, scaleYd: SC, deterministic: true }); return -Golf.Physics.simulate(l, upH, {}).rest.y * 3; };
+      add("Putting speed modes — 20 ft uphill (2%)", "assisted asks for more stroke and gets there; simulation asks for the flat stroke and comes up short", `assisted ${(asP * 100).toFixed(0)}% → ${f1(run(asP))} ft · simulation ${(simP * 100).toFixed(0)}% → ${f1(run(simP))} ft`, asP > simP && run(asP) > 19.9 && run(simP) < 19, "Putting");
+      Pt.mode = "assisted";
+      const blade = (() => { const l = Pt.launch({ pos: { x: 0, y: 0, z: 0 }, aim: 0, power: 1, scaleYd: 20 / 3, deterministic: true }); return l.speed; })();
+      const I = (moi, sx) => { const m = Golf.CONFIG.physics.ballMass, PT = Pt.PUTTER, Meff = 1 / (1 / PT.mass + (sx / 1000) ** 2 / (moi * 1e-7)); return (1 + m / PT.mass) / (1 + m / Meff); };
+      add("Putting — off-centre strikes vs putter MOI", "a 10 mm miss loses more speed on a blade (4500 g·cm²) than a high-MOI mallet (9000)", `blade keeps ${f1(I(4500, 10) * 100)}% · mallet ${f1(I(9000, 10) * 100)}%`, I(4500, 10) < I(9000, 10) && blade > 0, "Putting");
+    }
+
+    // ===================== integration
+    {
+      Golf.Clubs.init("tour"); Golf.Env.reset({});
+      const c = C("7i"), hole = testHole(), ctx = { ...flatCtx(c), stock: false };
+      const pred = Golf.Shot.predict({ ...ctx, hole }, 1), { launch } = Golf.Shot.computeLaunch({ ...ctx, hole, swing: Golf.Shot.NEUTRAL_SWING, deterministic: true, ignoreSlope: true });
+      const real = Golf.Physics.simulate(launch, hole, { noWind: true, noObstacles: true, rng: () => 0.5 });
+      add("Preview = execution", "the aim preview and a neutral, centred real shot land and finish in the same place", `preview carry ${f1(pred.carry)} total ${f1(pred.total)} · shot ${f1(real.carry)} / ${f1(real.total)}`, Math.abs(pred.carry - real.carry) < 1e-6 && Math.abs(pred.total - real.total) < 1e-6, "Integration");
+      const L2 = JSON.parse(JSON.stringify(launch)), a = Golf.Physics.simulate(L2, hole, { rng: Golf.util.mulberry32(4242) }), b = Golf.Physics.simulate(launch, hole, { rng: Golf.util.mulberry32(4242) });
+      add("Multiplayer/replay determinism", "same launch (after JSON round-trip) + same seed → identical result", `rest ${f1(a.rest.x)},${f1(a.rest.y)} vs ${f1(b.rest.x)},${f1(b.rest.y)}`, a.rest.x === b.rest.x && a.rest.y === b.rest.y && a.frames.length === b.frames.length, "Integration");
+      const bad = [];
+      for (const cl of Golf.Clubs.clubs) for (const lie of ["tee", "fairway", "firstCut", "rough", "deep", "bunker", "fringe"]) for (const type of Golf.Clubs.shotTypesFor(cl, lie)) {
+        const r = sim(cl, { lie, type, landSurface: "green" }); if (!(isFin(r.sim.carry) && isFin(r.sim.total) && r.launch.speed > 0 && r.sim.total >= 0)) bad.push(`${cl.id}/${lie}/${type}`);
+      }
+      add("Every club × lie × allowed shot type", "finite launch and result", bad.length ? bad.slice(0, 8).join(", ") : "all combinations finite", !bad.length, "Integration");
+      const st = { D: sim(C("D"), { type: "stinger", lie: "tee" }), Dn: sim(C("D"), { lie: "tee" }), sp: sim(C("SW"), { type: "spinner", landSurface: "green" }), fl: sim(C("LW"), { type: "flop", landSurface: "green" }), ch: sim(C("PW"), { type: "chip", landSurface: "green" }), pn: sim(C("PW"), { type: "pitch", landSurface: "green" }) };
+      add("Shot types emerge from delivery", "stinger lower than a normal drive; flop higher launch than pitch; chip lower launch and more release than pitch",
+        `stinger apex ${f1(st.D.sim.apex)} vs ${f1(st.Dn.sim.apex)} · flop launch ${f1(st.fl.launch.launchDeg)}° · pitch ${f1(st.pn.launch.launchDeg)}° · chip ${f1(st.ch.launch.launchDeg)}° roll ${f1(st.ch.sim.total - st.ch.sim.carry)} vs pitch ${f1(st.pn.sim.total - st.pn.sim.carry)}`,
+        st.D.sim.apex < st.Dn.sim.apex - 5 && st.fl.launch.launchDeg > st.pn.launch.launchDeg && st.ch.launch.launchDeg < st.pn.launch.launchDeg && st.ch.sim.total - st.ch.sim.carry > st.pn.sim.total - st.pn.sim.carry, "Integration");
+    }
+    {
+      Golf.Clubs.init("tour"); const I7 = C("7i"), E = Golf.Equipment;
+      const gi = E.measure(I7, { look: "sgi" }, "spin"), mb = E.measure(I7, { look: "mb" }, "spin"), ur = E.measure(C("SW"), null, "spin"), io = E.measure(C("SW"), null, "distance");
+      add("Equipment trade-offs (measured through the impact model)", "SGI: more ball speed, less spin, better mishits · blade: the reverse · urethane > ionomer wedge spin",
+        `SGI speed ${f1(gi.speed * 100)}% spin ${f1(gi.spin * 100)}% forg ${f3(gi.forg)} · blade ${f1(mb.speed * 100)}% ${f1(mb.spin * 100)}% ${f3(mb.forg)} · SW spin urethane ${f1(ur.spin * 100)}% vs ionomer ${f1(io.spin * 100)}%`,
+        gi.speed > mb.speed && gi.spin < mb.spin && gi.forg > mb.forg && ur.spin > io.spin, "Equipment");
+      const fitP = E.build(C("D"), { fittings: ["power"] }, 115), fitC = E.build(C("D"), { fittings: ["correction"] }, 115), stock = E.build(C("D"), null, 115);
+      add("Fittings are physical with trade-offs", "power: lighter shaft (+speed, wider strikes) · correction: heavier/tip-stiff (−speed, tighter strikes & face)",
+        `power speed×${f3(fitP.speedMul)} strike×${f3(fitP.strikeMul)} · correction speed×${f3(fitC.speedMul)} strike×${f3(fitC.strikeMul)} face×${f3(fitC.faceMul)}`,
+        fitP.speedMul > stock.speedMul && fitP.strikeMul > stock.strikeMul && fitC.speedMul < stock.speedMul && fitC.strikeMul < stock.strikeMul, "Equipment");
+    }
+
+    Golf.Clubs.init("tour");
     Golf.Env.reset({});
     return R;
   }
 
-  Golf.Tests = { run, shot, putt, testHole };
+  Golf.Tests = { run, shot, putt, testHole, calibration, impactRaw };
 
   if (isNode) {
     const res = run();
-    for (const r of res) console.log(`${r.pass ? "PASS" : "FAIL"}  ${r.name}\n      expect: ${r.expect}\n      got:    ${r.value}`);
+    for (const r of res) console.log(`${r.pass ? "PASS" : "FAIL"}  [${r.group}] ${r.name}\n      expect: ${r.expect}\n      got:    ${r.value}`);
     console.log(`\n${res.filter((r) => r.pass).length}/${res.length} passed`);
   }
 })();

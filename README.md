@@ -134,11 +134,12 @@ All modules are plain scripts sharing a `window.Golf` namespace, so the game wor
 | File | System | Responsibility |
 |---|---|---|
 | `js/config.js` | config | **Every tunable**: physics constants, surfaces, shot types, swing timing, golfer profiles, units |
-| `js/clubs.js` | GolfClubSystem | Club specs (loft, lie, length, club speed, launch, spin, forgiveness, dispersion); smash-factor **calibration through the physics** |
+| `js/clubs.js` | GolfClubSystem | Club specs (loft, lie, length, head mass, COR, MOI, CG, bulge/roll), tour delivery, TrackMan benchmarks; stock numbers measured through the physics |
+| `js/impact.js` | Impact + Equipment | Club–ball collision model; equipment archetypes, shafts, balls and fittings as physical specs |
 | `js/environment.js` | EnvironmentSystem | Wind (speed and direction at 10 m, height shear, gusts), temperature, altitude, air density |
 | `js/course.js` | CourseSystem | Hole geometry, 3D terrain heightfield (elevation profile, mounds, greens, bunker bowls, water), surface classification, trees |
 | `js/physics.js` | GolfBallPhysics | Flight (gravity, drag, Magnus lift, spin decay, wind), Penner crater bounce, skid/spin-back, roll on slopes, cup capture |
-| `js/shot.js` | ShotCalculationSystem | Club, swing, lie, shot type and shape → launch conditions; predictions, dispersion, power-for-target, shot explanations |
+| `js/shot.js` | ShotCalculationSystem | Club, swing, lie, shot type, shape and equipment → club delivery → impact → launch; predictions (cached), power-for-target, shot explanations |
 | `js/swing.js` | SwingSystem | Drag-back swing input → power, tempo, path, quality, grade |
 | `js/putting.js` | PuttingSystem | Stroke-to-speed, green speed (stimp), break read, putt preview line, slope grid |
 | `js/camera.js` | CameraSystem | Intro flyover, address, putting, overhead, chase, landing, replay; all smoothed |
@@ -151,49 +152,31 @@ All modules are plain scripts sharing a `window.Golf` namespace, so the game wor
 
 A shot is simulated end to end the moment you strike it. That produces a timeline of frames which the game plays back. The same timeline drives the landing camera, the tracer, the replay and the debug view.
 
-## The physics, briefly
+## The physics, briefly (v24)
 
-1. **Launch.**
-   - Clubhead speed = club speed × golfer speed × power<sup>0.95</sup>.
-   - Ball speed = clubhead speed × smash factor (lowered by poor contact, scaled by lie and shot type).
-   - Launch angle and spin come from the club, the lie, the shot type, trajectory and spin settings, and the strike.
-   - Face angle sets the start line. Path relative to face tilts the spin axis, which produces draws, fades, hooks and slices.
-2. **Flight.** Air density is ρ (from temperature and altitude); v<sub>rel</sub> is ball velocity minus wind.
-   - Drag = ½ρC<sub>d</sub>A|v<sub>rel</sub>|², with C<sub>d</sub> = 0.20 + 0.35·S.
-   - Lift = ½ρC<sub>l</sub>A|v<sub>rel</sub>|² along ω×v (Magnus), with C<sub>l</sub> = 0.10 + 0.80·S.
-   - S = rω/|v<sub>rel</sub>| is the spin factor. Spin decays with τ = 24 s.
-   - The coefficients were fitted to TrackMan tour smash factor, apex and landing angle for driver, 7-iron and PW.
-3. **Bounce** (Penner model). On landing, the ball digs a crater that tilts the impact plane back against its motion. Restitution depends on impact speed. Friction is impulse-limited and acts on the spinning ball, which is what makes wedges check.
-4. **Skid and roll.**
-   - While sliding, turf friction trades spin for linear speed. Enough backspin pulls the ball backward, capped per surface.
-   - Once rolling, it slows by rolling resistance (green 0.52 m/s² ≈ stimp 10.6) and accelerates downhill at (5/7)g·slope.
-5. **Cup.** A ball drops if its line passes within the cup radius and its speed is below the capture speed (1.31 m/s dead center, less off-center). Firm putts hop over the back, and glancing ones lip out.
+Full detail, formulas and the club-by-club calibration tables are in **`PHYSICS_V24.md`**.
 
-### Calibration results (`tests.html`)
+1. **Delivery.** `Golf.Shot.delivery` turns club, swing, lie, shot type, shape and equipment into what a launch monitor measures at the club: club speed, dynamic loft, attack angle, path, face, strike location on the face (heel/toe, high/low), fat/thin and face–ball friction.
+2. **Impact** (`js/impact.js`). An impulse-momentum collision of the ball with a rigid head (mass, MOI, CG depth, bulge/roll). Ball speed comes from the effective mass at the strike point and a COR that falls with impact speed and away from the hot spot; spin comes from the tangential impulse (rolling limit vs friction limit, so rough produces flyers) along the D-plane spin axis, plus gear effect. Smash factor is an output, never a table.
+3. **Flight.** Drag and Magnus lift with golf-ball coefficients that depend on the spin ratio S and Reynolds number (including the drag crisis), relative to the wind (with height shear and gusts); air density from temperature, altitude and humidity; spin decays with airspeed. Integrated with RK2 at 240 Hz. Previews use exactly the same integrator.
+4. **Ground.** Penner crater bounce with an energy guard, lateral friction from spin, firmness and moisture by surface, bunker plugging, speed-dependent turf drag on chips, rolling resistance from the green's stimp, grain, slopes.
+5. **Putting.** Putter impact (COR, mass, loft, MOI off-centre loss and twist) → skid → roll. Settings → *Putting speed*: **Assisted** (the stroke meter allows for slope, as before) or **Simulation** (the meter shows flat-green distance; you read the slope).
+6. **Course conditions.** `Golf.Env.applyCourse` sets stimp, rough height, firmness, grain and altitude per course (majors play firmer and faster in career).
 
-| Test | Result |
-|---|---|
-| Driver | 282 carry, apex 35 yds, landing angle 38°, ball speed 169 mph |
-| 7-iron | 176 carry, 7100 rpm |
-| 15 mph headwind | 148 carry (−28) |
-| 15 mph tailwind | 189 carry (+13) |
-| 15 mph crosswind | 21 yds right |
-| From rough | 3900 rpm instead of 7100 (flyer); rolls out about 23 yds |
-| Putting (flat) | 10/20/40 ft strokes roll 10/20/40 ft |
-| Putting (2% slope) | Uphill 15.7 ft, downhill 27.4 ft; 2.9 ft of break on a 2% side slope |
-| Release on a normal green | 4-iron ~5 yds, 7-iron ~2 yds, PW stops; topspin adds a few yards; firm links greens add a few more |
-| 20 "good" 7-iron swings | 3 yds standard deviation in carry |
+### Calibration (`tests.html`, `node tools/calibrate-physics.js`)
+
+One set of aerodynamic and impact constants for every club, fitted to TrackMan PGA Tour averages; per club only the dynamic loft (shaft lean) is solved to match launch angle. Tour driver 169 mph ball / 1.469 smash / 277 carry; 7-iron 176.0 carry at 7193 rpm (TrackMan 176 / 7124). `tests.html` runs 48 checks (physical validity, calibration, strikes, environment, ground, putting, integration, equipment).
 
 ### Tuning
 
-Change values in `js/config.js` and reload. The clubs recalibrate automatically.
+Change values in `js/config.js` and reload; clubs re-measure their stock numbers through the physics automatically.
 
-- `CONFIG.physics`: aerodynamics, cup size and capture speed, spin absorption.
-- `SURFACES`: bounce, check, rolling speed and lie penalties for every surface.
-- `SHOT_TYPES`: what Punch, Pitch, Chip, Flop, Spinner, Stinger and Splash do to launch.
-- `CONFIG.swing`: tempo window, path tolerance, backswing drag length (`backswingPx`, bigger = slower meter), the downswing commit point (`commitFrac`).
-- `CONFIG.shaping`: curve/backspin limits per club class and lie, and the spin-back threshold.
-- `CONFIG.profiles` and `CARRY` tables in `js/clubs.js`: golfer distances. Settings also has sliders for speed, consistency and forgiveness.
+- `CONFIG.physics`: aerodynamic coefficients, integration step, turf drag, cup.
+- `CONFIG.impact`: COR, friction, spin efficiency, gear effect.
+- `CONFIG.profiles`: tour/amateur club-speed scale, strike scatter, attack/loft habits.
+- `SURFACES`: bounce, slide friction, lie friction, roll.
+- `SHOT_TYPES`: Punch, Pitch, Chip, Flop, Spinner, Stinger and Splash as **delivery changes** (speed, loft, attack, open face).
+- `CONFIG.swing`, `CONFIG.shaping`: input timing and shaping limits.
 - `LENGTH_SCALE` in `courses.js`: stretches all holes to tour length (1.12 by default).
 
 ## Status
@@ -449,3 +432,13 @@ A PGA TOUR 2K25-style shop under Career → Pro Shop. It runs on the gear data t
 - **Putting input:** putts no longer use the full-swing 1.3 s backswing limit. A putt is only cancelled if the stroke stalls for 2.5 s or the take-back runs past 6 s.
 - **Walk-in:** re-aiming no longer restarts the walk-in. It triggers only when the ball has moved.
 - **Replays:** the Save button in a replay now records the replay from the start and downloads it as a video (MP4 or WebM, depending on the browser). The old in-game "Saved shots" list is gone.
+
+### v24: unified golf physics
+
+- One impact engine (`js/impact.js`) for every shot in every mode: club delivery → collision → launch. No per-club smash, launch or spin tables; no distance multipliers.
+- New aerodynamics (spin- and Reynolds-dependent drag and lift, spin decay with airspeed), RK2 integration; previews match real shots exactly.
+- All 21 clubs recalibrated for tour and amateur profiles (tables in `PHYSICS_V24.md`).
+- Heel/toe/high/low/thin/fat strikes with gear effect; equipment (heads, shafts, balls, fittings) changes the physics, with trade-offs.
+- Ground: energy-safe bounces, lateral spin friction, bunker plugging, turf drag for chips, stimp/firmness/rough height per course.
+- Putting: skid-to-roll, putter MOI; *Putting speed* setting (Assisted / Simulation).
+- `tests.html`: 48 checks; `node tools/calibrate-physics.js [--fit|--md]`.

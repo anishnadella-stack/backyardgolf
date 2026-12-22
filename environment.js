@@ -13,19 +13,42 @@
 
     /** Round weather. Effects are multipliers on the ball and turf; temperature changes air density. */
     WEATHER: {
-      clear:    { name: "Clear",      desc: "Sunny, dry",                spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: null,     turf: null },
-      overcast: { name: "Overcast",   desc: "Grey and cool",             spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: [55, 68], turf: null },
-      rain:     { name: "Rain",       desc: "Less spin, less rollout, heavy rough", spin: 0.86, roll: 1.9,  greenRoll: 1.12, soft: 1.06, bounce: 0.72, sand: 0.95, temp: [56, 70], turf: "Wet", roughGrab: 0.93, wetLieSpin: 0.78, plug: 1.25 },
-      holy:     { name: "Holy sh*t",  desc: "Downpour, fog and cold",    spin: 0.74, roll: 2.8,  greenRoll: 1.25, soft: 1.1, bounce: 0.55, sand: 0.88, temp: [38, 46], turf: "Soaked", roughGrab: 0.87, wetLieSpin: 0.66, plug: 1.5 },
+      clear:    { name: "Clear",      desc: "Sunny, dry",                faceMu: 1, moisture: 0, spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: null,     turf: null },
+      overcast: { name: "Overcast",   desc: "Grey and cool",             faceMu: 1, moisture: 0.1, spin: 1,    roll: 1,    greenRoll: 1,    bounce: 1,    sand: 1,    temp: [55, 68], turf: null },
+      rain:     { name: "Rain",       desc: "Less spin, less rollout, heavy rough", faceMu: 0.42, moisture: 0.7, spin: 0.86, roll: 1.9,  greenRoll: 1.12, soft: 1.06, bounce: 0.72, sand: 0.95, temp: [56, 70], turf: "Wet", roughGrab: 0.93, wetLieSpin: 0.78, plug: 1.25 },
+      holy:     { name: "Holy sh*t",  desc: "Downpour, fog and cold",    faceMu: 0.28, moisture: 1, spin: 0.74, roll: 2.8,  greenRoll: 1.25, soft: 1.1, bounce: 0.55, sand: 0.88, temp: [38, 46], turf: "Soaked", roughGrab: 0.87, wetLieSpin: 0.66, plug: 1.5 },
     },
     weather: "clear",
     wx() { return this.WEATHER[this.weather] || this.WEATHER.clear; },
+
+    /**
+     * Course / event playing conditions (v24). Every course can carry a `conditions` block:
+     *   { stimp, firm: { fairway, green, rough }, roughHeight (in), altitudeFt, grain: { dir rad, mag 0..1 }, note }
+     * Missing values come from the course's style; `tournament` set-ups (majors) speed up and firm up.
+     */
+    cond: { stimp: 11, firm: { fairway: 1, green: 1, rough: 1 }, roughHeight: 2.5, moisture: 0, grain: null, key: "default" },
+    applyCourse(course, opts = {}) {
+      const c = (course && course.conditions) || {}, firm = (course && course.firmness) || 1;
+      const style = ((course && course.style) || "").toLowerCase(), links = /links/.test(style) || firm >= 1.2;
+      let stimp = c.stimp ?? (links ? 10 : 11.5), rh = c.roughHeight ?? (links ? 3.2 : 2.5);
+      const f = { fairway: 1, green: 1, rough: 1, ...(c.firm || {}) };
+      if (opts.tournament) { stimp += c.tournamentStimp ?? 1.5; rh += 1; f.green *= 1.05; f.fairway *= 1.04; }
+      const W = this.wx();
+      const grain = c.grain ? { x: Math.sin(c.grain.dir), y: -Math.cos(c.grain.dir), mag: c.grain.mag } : null;
+      this.cond = { stimp: stimp * (W.greenStimp || 1), firm: f, roughHeight: rh, moisture: W.moisture || 0, grain, key: `${course ? course.id : "-"}:${stimp}:${rh}:${opts.tournament ? 1 : 0}:${this.weather}` };
+      this.altitudeFt = c.altitudeFt ?? Golf.CONFIG.environment.altitudeFt;
+      return this.cond;
+    },
+    /** Rolling deceleration (m/s²) for a stimp reading (stimpmeter releases the ball at 1.83 m/s). */
+    stimpToRollRes(stimp) { return (1.83 * 1.83) / (2 * stimp * 0.3048); },
 
     reset(opts = {}) {
       this.tempF = opts.tempF ?? C().environment.tempF;
       this.altitudeFt = opts.altitudeFt ?? C().environment.altitudeFt;
       this.wind = { mph: opts.windMph ?? 0, dir: opts.windDir ?? 0, gust: opts.gust ?? C().environment.gustiness, phase: opts.phase ?? 0 };
       this.firmness = opts.firmness ?? 1;
+      if (opts.cond) this.cond = opts.cond;
+      else if (!opts.keepCond) this.cond = { stimp: 10.56, firm: { fairway: 1, green: 1, rough: 1 }, roughHeight: 2.5, moisture: (this.wx().moisture || 0), grain: null, key: "default:" + this.weather };
     },
 
     /** Turf firmness: >1 = firm & fast (links), <1 = soft & receptive (parkland/forest). */
@@ -34,9 +57,17 @@
 
     /** Surface properties adjusted for today's firmness (firm = less check, more bounce & roll). */
     surface(name) {
-      const S = Golf.SURFACES[name] || Golf.SURFACES.rough;
+      const S0 = Golf.SURFACES[name] || Golf.SURFACES.rough, cd = this.cond || {};
+      let S = S0;
+      // per-course conditions: green speed from the stimp, rough height, firmness by surface
+      if (name === "green" && cd.stimp) S = { ...S, rollRes: this.stimpToRollRes(cd.stimp) };
+      if ((name === "rough" || name === "deep") && cd.roughHeight && cd.roughHeight !== 2.5) {
+        const k = Math.sqrt(cd.roughHeight / 2.5);
+        S = { ...S, grassDrag: Math.min(0.9, S.grassDrag * k), rollRes: S.rollRes * k, crater: S.crater * Math.pow(k, 0.5), eMul: S.eMul / Math.pow(k, 0.3) };
+      }
+      const fs = cd.firm ? (name === "green" || name === "fringe" ? cd.firm.green : name === "rough" || name === "deep" ? cd.firm.rough : cd.firm.fairway) || 1 : 1;
       // greens are watered: firmness shows mostly on fairways, only a little on greens
-      const f = name === "green" || name === "fringe" ? 1 + (this.firmness - 1) * 0.3 : this.firmness;
+      const f = (name === "green" || name === "fringe" ? 1 + (this.firmness - 1) * 0.3 : this.firmness) * fs;
       const W = this.wx(), wet = W.roll !== 1 && S.crater;
       if ((f === 1 || !S.crater) && !wet) return S;
       if (f === 1 || !S.crater) return this.wetSurface(name, S, W);

@@ -415,6 +415,7 @@
       Golf.Game.prefs.style !== this.st.style && Golf.Golfer.setStyle(this.st.style, (Golf.Game.prefs.looks || {})[this.st.style]);
       G.career = { live: true, ...extra };
       Golf.Shot.mods = (club) => this.mods(club);
+      Golf.Shot.equip = (club) => this.equipSpec(club);
       Golf.ClubModels.variant = (club) => {   // clubs look like the models (and brands) you own
         try { const cat = this.gearCat(club), id = this.gear().use[cat] || "stk", row = (D.GEAR.models[this.slotFam(cat)] || []).find((m) => m[0] === id); return row ? { look: row[6] || id, brand: row[5] || "titleist" } : id; } catch (e) { return null; }
       };
@@ -575,7 +576,7 @@
     },
     leaveGame() {
       const G = Golf.Game.state;
-      G.career = null; G.pressure = 0; Golf.Swing.pressure = 0; Golf.Shot.mods = null; Golf.ClubModels.variant = null;
+      G.career = null; G.pressure = 0; Golf.Swing.pressure = 0; Golf.Shot.mods = null; Golf.Shot.equip = null; Golf.ClubModels.variant = null;
       this.hud(false);
       Golf.Golfer.setStyle(Golf.Game.prefs.style || "scott", (Golf.Game.prefs.looks || {})[Golf.Game.prefs.style || "scott"]);
       Golf.Game.quitToHome(true);
@@ -695,13 +696,26 @@
     modelCost(slot, m) { const S = D.GEAR.slots[slot]; return Math.round(m[2] * (S[0] === "irons" ? S[2] : 1)); },
     levelCost(slot, lvl) { return Math.round(D.GEAR.levelCost[lvl] * D.GEAR.slots[slot][2] / 50) * 50; },
     /** Summed effects of the model in this slot + its level + its fittings. */
-    gearFx(slot) {
-      const g = this.gear(), fam = this.slotFam(slot), fx = { speed: 0, disp: 0, spin: 0, forg: 0, putt: 0 }, add = (o, k = 1) => { for (const x in o) if (x in fx) fx[x] += o[x] * k; };
-      const mid = g.use[slot], m = D.GEAR.models[fam].find((x) => x[0] === mid) || D.GEAR.models[fam][0];
-      add(m[3]);
-      add(D.GEAR.levelFx, ((g.own[slot] || {})[mid] || 1) - 1);
-      for (const f of ((g.fit[slot] || {})[mid] || [])) { const F = D.GEAR.fittings.find((x) => x[0] === f); if (F) add(F[2]); }
+    /** Representative club for a shop slot (for measuring equipment). */
+    slotClub(slot) {
+      const id = { longIrons: "5i", shortIrons: "8i", wedges: "SW", putter: "P" }[slot] || slot;
+      return (Golf.Clubs.template && Golf.Clubs.template(id)) || Golf.Clubs.byId(id);
+    },
+    /** v24: equipment effects are MEASURED through the impact model (ball speed, spin, mishit retention, dispersion, putting). */
+    gearFx(slot, midOver) {
+      const g = this.gear(), fam = this.slotFam(slot), mid = midOver || g.use[slot] || "stk";
+      const row = (D.GEAR.models[fam] || []).find((x) => x[0] === mid) || (D.GEAR.models[fam] || [])[0] || [];
+      const club = this.slotClub(slot); if (!club || !Golf.Equipment) return { speed: 0, disp: 0, spin: 0, forg: 0, putt: 0 };
+      const eq = { look: row[6] || "stk", fittings: ((g.fit[slot] || {})[mid] || []).slice(), level: ((g.own[slot] || {})[mid] || 1) };
+      const fx = { ...Golf.Equipment.measure(club, eq, "spin") };
+      if (row[3] && row[3].feel) fx.feel = 1;
       return fx;
+    },
+    /** Measured ball effects (driver ball speed / spin, wedge spin, mishit). */
+    ballFx(id) {
+      const D0 = this.slotClub("D"), W = this.slotClub("wedges"); if (!D0 || !Golf.Equipment) return {};
+      const d = Golf.Equipment.measure(D0, null, id), w = Golf.Equipment.measure(W, null, id);
+      return { speed: d.speed, spin: w.spin, disp: d.spin * 0.4, forg: d.forg };
     },
     gear() {
       const st = this.st, SL = Object.keys(D.GEAR.slots);
@@ -744,21 +758,27 @@
       if (n === 0) { const alt = Object.keys(g.stock).find((k) => g.stock[k] > 0); if (alt) { g.ball = alt; const an = D.GEAR.balls.find((x) => x[0] === alt)[1]; this.news(`Out of ${nm}s`, `Switched to your ${an}s. Restock in the Pro Shop.`, "sponsor"); if (Golf.Game.state.career) Golf.UI.toast(`Out of ${nm}s — switching to ${an}s`, 2400); return; } }
       if (n === 0) { this.news(`Out of ${nm}s`, "You're playing scuffed generic balls until you restock in the Pro Shop.", "sponsor"); if (Golf.Game.state.career) Golf.UI.toast(`Out of ${nm}s! Generic ball until you restock`, 2600); }
     },
+    /** The physical equipment for a club (v24): head archetype ("look"), fittings, level, and the ball in play. */
+    equipSpec(club) {
+      const g = this.gear(), cat = this.gearCat(club), fam = this.slotFam(cat), mid = g.use[cat] || "stk";
+      const row = (D.GEAR.models[fam] || []).find((m) => m[0] === mid) || (D.GEAR.models[fam] || [])[0] || [];
+      const cons = g.consActive ? (D.GEAR.consumables.find((x) => x[0] === g.consActive) || [0, 0, 0, {}])[3] : {};
+      return { slot: cat, model: mid, look: row[6] || "stk", fittings: ((g.fit[cat] || {})[mid] || []).slice(), level: (g.own[cat] || {})[mid] || 1,
+        ball: this.ballInPlay() || "generic", ballAdj: { cd: cons.speed ? 1 - cons.speed * 3 : 1, coverEta: cons.spin ? 1 + cons.spin * 0.6 : 1 } };
+    },
+    /** Attribute, pressure and consumable effects on a shot (career only). Equipment is physical: see equipSpec(). */
     mods(club) {
       const st = this.st, a = this.eff ? this.eff() : st.attrs, g = this.gear(), cat = this.gearCat(club);
-      const fx = this.gearFx(cat);
-      const bip = this.ballInPlay(), ball = bip ? (D.GEAR.balls.find((b) => b[0] === bip) || D.GEAR.balls[0])[3] : D.GEAR.generic;
       const cons = g.consActive ? (D.GEAR.consumables.find((x) => x[0] === g.consActive) || [0, 0, 0, {}])[3] : {};
-      const sum = (k) => (fx[k] || 0) + (cat === "putter" ? 0 : (ball[k] || 0) + (cons[k] || 0));
       const fam = this.slotFam(cat), wood = fam === "driver" || fam === "woods" || fam === "hybrids", wedge = fam === "wedges";
       const P = Golf.Game.state.pressure || 0;
       const skill = wood ? 1 - (a.acc - 75) * 0.012 : wedge ? 1 - (a.sg - 75) * 0.011 : 1 - (a.app - 75) * 0.012;
       return {
-        speed: 1 + (wood ? (a.drive - 75) * 0.0022 : (a.drive - 75) * 0.0009) + sum("speed") + (st.protoWk && st.protoWk.wk === st.year * 100 + st.week && club.id === "D" ? (st.protoWk.good ? 0.02 : -0.015) : 0),
-        disp: U.clamp(skill * (1 + sum("disp")), 0.5, 1.5),
-        spin: 1 + sum("spin"),
-        forg: U.clamp(sum("forg"), -0.3, 0.45),
-        putt: U.clamp((1 - (a.putt - 75) * 0.012) * (1 + fx.putt), 0.5, 1.5),
+        speed: 1 + (wood ? (a.drive - 75) * 0.0022 : (a.drive - 75) * 0.0009) + (st.protoWk && st.protoWk.wk === st.year * 100 + st.week && club.id === "D" ? (st.protoWk.good ? 0.02 : -0.015) : 0),
+        disp: U.clamp(skill, 0.5, 1.5),
+        spin: 1,
+        forg: U.clamp(cons.forg || 0, 0, 0.3),
+        putt: U.clamp(1 - (a.putt - 75) * 0.012, 0.5, 1.5),
         spinless: 0.4 * P,
         tempoWobble: 0.24 * P,
       };

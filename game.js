@@ -80,7 +80,7 @@
       if (n > 9 && setup.holes === "back") set = set.slice(9);
       const k0 = Math.max(0, set.indexOf(setup.start));
       G.order = opts.order ? opts.order.slice() : set.map((_, k) => set[(k0 + k) % set.length]); G.roundPos = 0;
-      if (!G.career) { Golf.Shot.mods = null; Golf.Swing.pressure = 0; G.pressure = 0; }
+      if (!G.career) { Golf.Shot.mods = null; Golf.Shot.equip = null; Golf.Swing.pressure = 0; G.pressure = 0; }
       Golf.UI.close();
       if (opts.mp) return;                 // multiplayer: the room tells us which hole to load
       this.loadHole(G.order[0]);
@@ -107,7 +107,7 @@
       G.courseIdx = ci; G.course = C; G.holes = []; G.scores = Array(C.holes.length).fill(null); G.career = null;
       G.setup = { tees: "tips", wind: "calm", weather: Math.random() < 0.8 ? "clear" : "overcast" }; G.mode = "attract";
       G.tee = Golf.Course.teePlan(C, "tips"); G.order = [Math.min(h, C.holes.length - 1)]; G.roundPos = 0;
-      Golf.Shot.mods = null; G.pressure = 0; Golf.Swing.pressure = 0;
+      Golf.Shot.mods = null; Golf.Shot.equip = null; G.pressure = 0; Golf.Swing.pressure = 0;
       const P = this.prefs, Gf = Golf.Golfer, pros = Golf.CareerData ? Object.entries(Golf.CareerData.LOOKS) : [];
       if (pros.length && Math.random() < 0.6) { const [pid, look] = pros[Math.floor(Math.random() * pros.length)]; Gf.setStyle(look.lefty ? "phil" : ["scott", "tiger", "rory", "scheffler"][[...String(pid)].reduce((h, c) => h + c.charCodeAt(0), 0) % 4], look); G.attractWho = (Golf.CareerData.PROS.find((p) => p.id === pid) || { name: "" }).name; }
       else { Gf.setStyle(P.style || "scott", (P.looks || {})[P.style || "scott"]); G.attractWho = P.name || ""; }
@@ -161,11 +161,12 @@
       if (G.setup && G.setup.windTrend && G.mode !== "mp") Golf.Env.wind.mph = Math.max(0, Math.round(Golf.Env.wind.mph * (1 + G.setup.windTrend * (G.roundPos || 0) / 17)));
       if (G.mode === "mp") Golf.Multi.applyHole(H);   // everyone gets the same pin, wind and temperature
       Golf.Env.firmness = G.course.firmness ?? 1;
+      Golf.Env.applyCourse(G.course, { tournament: !!(G.career && Golf.Career && Golf.Career.ev && Golf.Career.ev.kind === "major" && G.career.kind === "event") });   // stimp, rough height, firmness, altitude
       if (G.career && Golf.Career) Golf.Career.beforeHole(i, H);     // sims skipped holes, pressure, major setup
       Golf.Scene.buildHole(H);
       Golf.Scene.setPin(H.pin);
       Golf.Scene.showPuttPreview && Golf.Scene.showPuttPreview(null); G.previewOn = false; G.previewUsed = null;
-      Object.assign(G, { ball: { ...H.tee }, lie: "tee", strokes: 0, lastShot: null, lastSwing: null, lastTrail: null, view: "auto", greenRead: false, pred: null, shapeMenu: false, reliefOpts: null });
+      Object.assign(G, { plugged: false, ball: { ...H.tee }, lie: "tee", strokes: 0, lastShot: null, lastSwing: null, lastTrail: null, view: "auto", greenRead: false, pred: null, shapeMenu: false, reliefOpts: null });
       if (G.career && Golf.Career) Golf.Career.placeBall(i, H);     // spotlight shots start mid-hole
       Golf.Scene.showDebug(null);
       Golf.UI.result(null);
@@ -314,7 +315,7 @@
 
     shotCtx() {
       return { club: this.club(), lie: G.lie, type: G.type, shape: G.shape, aim: G.aim,
-        pos: { x: G.ball.x, y: G.ball.y, z: G.ball.z + (G.lie === "tee" ? 0.03 : 0) }, hole: G.hole, profile: Golf.Clubs.profile,
+        pos: { x: G.ball.x, y: G.ball.y, z: G.ball.z + (G.lie === "tee" ? 0.03 : 0) }, hole: G.hole, profile: Golf.Clubs.profile, plugged: !!G.plugged,
         lefty: Golf.Golfer.lefty };
     },
 
@@ -327,7 +328,7 @@
       if (club.putter) {
         const dPin = Math.hypot(H.pin.x - b.x, H.pin.y - b.y);
         G.puttScale = Golf.Putting.scaleFor(Math.max(dPin, dT), H.pin.z - b.z);
-        const power = Golf.Putting.powerFor(H, b, G.aim, dT, G.puttScale);   // slope handled — read the break, not the speed
+        const power = Golf.Putting.targetPower(H, b, G.aim, dT, G.puttScale);   // assisted: slope handled · simulation: flat-green pace, judge the slope yourself
         const preview = Golf.Putting.preview(H, b, G.aim, dT);
         const aimPts = [];
         for (let k = 0; k <= 30; k++) { const s = (dT * k) / 30; const x = b.x + Math.sin(G.aim) * s, y = b.y - Math.cos(G.aim) * s; aimPts.push({ x, y, z: H.heightAt(x, y) }); }
@@ -391,6 +392,7 @@
       const mpSeed = G.mode === "mp" ? Golf.Multi.shotSeed() : null;
       const sim = Golf.Physics.simulate(launch, H, mpSeed != null ? { rng: U.mulberry32(mpSeed) } : {});
       if (mpSeed != null) Golf.Multi.recordShot(launch, mpSeed, G.ball);
+      G.plugged = false;
       G.lastShot = { sim, frames: sim.frames, launch, factors, clubName: club.name, clubId: club.id, putt: !!club.putter, type: G.type, sw,
         expectedCarry: G.pred ? G.pred.carry : null, start: { ...G.ball, lie: G.lie }, fired: new Set(), landSide: Math.random() < 0.5 ? -1 : 1, aim: G.aim, clubIdx: G.clubIdx };
       G.state = "flight"; G.playT = 0; G.fast = false;
@@ -524,6 +526,8 @@
       if (sim.result === "water" || sim.result === "oob") { this.offerRelief(shot); return; }
       G.ball = { x: sim.rest.x, y: sim.rest.y, z: H.heightAt(sim.rest.x, sim.rest.y) };
       G.lie = H.surfaceAt(G.ball.x, G.ball.y);
+      G.plugged = !!sim.plugged && G.lie === "bunker";
+      if (G.plugged) setTimeout(() => Golf.UI.toast("Plugged in the bunker — a buried lie", 2400), 300);
       // finished out among the gallery: the fans crowd round to have a look
       Golf.Scene.poolCrowd(G.ball, H.pin, G.lie === "deep");   // fans only gather round the ball in the deep rough; elsewhere they just step out of the way
       if (G.strokes >= 10) { G.state = "holed"; setTimeout(() => this.finishHole(10, true), 1200); return; }
@@ -963,6 +967,7 @@
       Golf.CONFIG.units = o.units;
       Golf.Swing.mode = "stick"; Golf.Swing.reset();
       Golf.Audio.enabled = o.sound;
+      Golf.Putting.mode = o.puttSpeed === "simulation" ? "simulation" : "assisted";
       Golf.Clubs.init(o.profile, { speedPct: o.speedPct, consistency: o.consistency, forgiveness: o.forgiveness });
       if (G.hole && G.state === "address") { this.configureGolfer(); this.markPred(); }
       Golf.UI.refresh();

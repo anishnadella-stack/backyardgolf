@@ -1,8 +1,11 @@
 /* ============================================================================
  * GolfBallPhysics — the ball is a simulated object.
  *
- * Flight: gravity + quadratic drag + Magnus lift (ω × v), spin decay, wind with
- * height shear and gusts, air density from the environment.
+ * Flight (v24): gravity + drag + Magnus lift with golf-ball coefficients that
+ * depend on spin ratio S and Reynolds number (drag crisis below Re ≈ 7e4),
+ * speed-dependent spin decay, wind through the RELATIVE air velocity (height
+ * shear + gusts), air density and viscosity from temperature/altitude.
+ * Integrated with RK2 (midpoint); previews use exactly the same step.
  * Ground: bounces off the terrain normal (restitution + tangential loss per
  * surface), then slides (spin vs. turf friction — this is what makes wedges
  * check and spin back) and rolls (rolling resistance + gravity along slope).
@@ -31,6 +34,20 @@
     heightAt: () => 0, normalAt: () => ({ x: 0, y: 0, z: 1 }), surfaceAt: () => "fairway",
     waterAt: () => null, trees: [], pin: null, flat: true,
   };
+
+  /** Aerodynamic coefficients for a golf ball. V m/s (air-relative), S = rω/V, Re, ball {cd, cl} multipliers. */
+  function aero(S, Re, ball) {
+    const C = P();
+    const crisis = C.cdSub / (1 + Math.exp((Re - C.reCrit) / C.reWidth));
+    const cd = (C.cdA + C.cdS * S / (1 + S / (C.cdSat || 1e9)) + (C.cdRe || 0) * (1.5e5 - Re) / 1e5 + crisis) * ((ball && ball.cd) || 1);
+    const cl = S > 1e-5 ? Math.min(C.clMax, C.clA * Math.pow(S, C.clP)) * ((ball && ball.cl) || 1) : 0;
+    return { cd, cl };
+  }
+  function viscosity() {   // Sutherland's law, Pa·s
+    const C = P(); if (C.airViscosity) return C.airViscosity;
+    const T = Golf.Env ? (Golf.Env.tempF - 32) * 5 / 9 + 273.15 : 297;
+    return 1.458e-6 * Math.pow(T, 1.5) / (T + 110.4);
+  }
 
   function standardRho() {
     const T = (75 - 32) * 5 / 9 + 273.15, h = 500 * 0.3048;
@@ -63,13 +80,16 @@
       const la = L.launchDeg * Math.PI / 180;
       v = add(mul(d, Math.cos(la) * L.speed), v3(0, 0, Math.sin(la) * L.speed));
       const tilt = (L.tiltDeg || 0) * Math.PI / 180;
-      const axis = norm(add(mul(right, Math.cos(tilt)), v3(0, 0, -Math.sin(tilt))));
+      // spin axis perpendicular to the launch direction: "right" tilted toward "up-perpendicular" by the tilt
+      const upPerp = v3(-d.x * Math.sin(la), -d.y * Math.sin(la), Math.cos(la));
+      const axis = norm(add(mul(right, Math.cos(tilt)), mul(upPerp, -Math.sin(tilt))));
       w = mul(axis, (L.spinRpm || 0) * RPM);
     }
-
+    const ballAero = L.ball || null, mu_air = viscosity(), dBall = 2 * r;
     const frames = [], events = [];
     const startG = { x: L.pos.x, y: L.pos.y };
     let t = 0, nextRec = 0, carryPoint = null, landSpeed = 0, landAngle = 0, flightTime = 0;
+    let plugged = false; const U2 = Golf.util;
     let maxZ = p.z, apexPoint = { x: L.pos.x, y: L.pos.y, z: L.pos.z };
     let result = "timeout", restSurface = null, treeCool = 0, cupCool = 0, shrubHit = null;
     // rolling state
@@ -78,6 +98,9 @@
     // Earned spin-back: the ball skips forward a few times before the spin bites
     const skips = backAllow > 0.05 && L.spinBack != null ? (backAllow > 0.55 && !(L.bite > 1.3) ? 3 : 2) : 0;
     let contactN = 0, movedBack = false, spinRec = 0;
+    // a putt leaves the face skidding: initial spin from the putter's loft/attack (wb > 0 backspin, < 0 topspin)
+    if (L.putt) { rollDir = v3(d.x, d.y, 0); wb = L.puttSpin != null ? L.puttSpin : 0; sliding = L.skid !== false; maxBack = 0; }
+    const cond = (Golf.Env && Golf.Env.cond) || {};
 
     const g2 = () => ({ x: p.x, y: -p.y });
     const record = (force) => {
@@ -87,26 +110,39 @@
     const pin = hole.pin;
     const cupR = C.cupRadius / YD;
 
+    const _a1 = [0, 0, 0, 0], _a2 = [0, 0, 0, 0];
     record(true);
     while (t < C.maxSimTime) {
       if (mode === "air") {
         const dt = opts.dt || C.flightDt;
-        const gp = g2();
-        const ground = hole.heightAt(gp.x, gp.y);
-        const hAbove = Math.max(0, (p.z - ground) * YD);
-        const wind = opts.noWind || !Golf.Env ? v3(0, 0, 0) : Golf.Env.windAt(hAbove, t);
-        const vr = sub(v, wind);
-        const V = len(vr) || 1e-6;
-        const wl = len(w);
-        const S = (r * wl) / V;
-        const Cd = C.cd0 + C.cdSpin * Math.min(S, 0.5);
-        const Cl = Math.min(C.clMax, (C.clBase || 0) + C.clSlope * S);
-        let a = v3(0, 0, -C.g);
-        a = add(a, mul(vr, -k * Cd * V));
-        if (wl > 1e-3) a = add(a, mul(norm(cross(w, vr)), k * Cl * V * V));
-        v = add(v, mul(a, dt));
-        p = add(p, mul(v, dt / YD));
-        w = mul(w, Math.exp(-dt / C.spinDecayTau));
+        // --- RK2 (midpoint) with scalar maths (no per-step allocation)
+        const acc = (px, py, pz, vx, vy, vz, tt, out) => {
+          const ground = hole.heightAt(px, -py);
+          const hAbove = Math.max(0, (pz - ground) * YD);
+          let wxv = 0, wyv = 0;
+          if (!opts.noWind && Golf.Env) { const W = Golf.Env.windAt(hAbove, tt); wxv = W.x; wyv = W.y; }
+          const rx = vx - wxv, ry = vy - wyv, rz = vz;
+          const V = Math.hypot(rx, ry, rz) || 1e-6;
+          const wl = Math.hypot(w.x, w.y, w.z);
+          const S = (r * wl) / V, Re = rho * V * dBall / mu_air;
+          const A = aero(S, Re, ballAero);
+          let ax = -k * A.cd * V * rx, ay = -k * A.cd * V * ry, az = -C.g - k * A.cd * V * rz;
+          if (wl > 1e-3) {
+            // Magnus: along ω × v_rel
+            let lx = w.y * rz - w.z * ry, ly = w.z * rx - w.x * rz, lz = w.x * ry - w.y * rx;
+            const ll = Math.hypot(lx, ly, lz) || 1, f = k * A.cl * V * V / ll;
+            ax += lx * f; ay += ly * f; az += lz * f;
+          }
+          out[0] = ax; out[1] = ay; out[2] = az; out[3] = V;
+        };
+        const a1 = acc(p.x, p.y, p.z, v.x, v.y, v.z, t, _a1) || _a1;
+        const hx = v.x + a1[0] * dt / 2, hy = v.y + a1[1] * dt / 2, hz = v.z + a1[2] * dt / 2;
+        const a2 = acc(p.x + v.x * dt / 2 / YD, p.y + v.y * dt / 2 / YD, p.z + v.z * dt / 2 / YD, hx, hy, hz, t + dt / 2, _a2) || _a2;
+        p.x += hx * dt / YD; p.y += hy * dt / YD; p.z += hz * dt / YD;
+        v.x += a2[0] * dt; v.y += a2[1] * dt; v.z += a2[2] * dt;
+        // spin decay (Smits & Smith form): dω/dt = −k·ω·V/r
+        const dec = Math.exp(-C.spinDecayK * a2[3] / r * dt);
+        w.x *= dec; w.y *= dec; w.z *= dec;
         spinRec = w.x * right.x + w.y * right.y + w.z * right.z;
         t += dt;
         if (!carryPoint) { flightTime = t; if (p.z > maxZ) { maxZ = p.z; apexPoint = { x: p.x, y: -p.y, z: p.z }; } }
@@ -224,6 +260,12 @@
             landSpeed = len(v);
             landAngle = Math.atan2(-v.z, Math.hypot(v.x, v.y)) * 180 / Math.PI;
             if (opts.stopAtLanding) { result = "landed"; record(true); break; }
+            // a steep, fast landing in soft sand plugs ("fried egg"): the ball stays in its pitch mark
+            if (surf === "bunker" && landAngle > 38 && landSpeed > 14) {
+              const wet = Golf.Env ? (Golf.Env.cond && Golf.Env.cond.moisture) || 0 : 0;
+              const pc = (C.plugChance || 0) * U2.clamp((landAngle - 38) / 20, 0, 1) * U2.clamp((landSpeed - 14) / 12, 0.3, 1) * (1 + wet);
+              if (rng() < pc) { events.push({ type: "plug", t, x: q.x, y: q.y }); plugged = true; result = "rest"; restSurface = "bunker"; record(true); break; }
+            }
           }
           // direct hole-out (ball lands in the cup)
           if (pin && Math.hypot(q.x - pin.x, q.y - pin.y) < cupR && len(v) < (hole.flagIn === false ? 3.5 : 7)) {   // the flagstick stops a fast one
@@ -258,20 +300,28 @@
             // friction impulse toward the rolling condition, limited by mu*(1+e)*|vn|
             const vc = vt + r * wbNow;                      // contact-point slip speed
             const maxD = S2.mu * (skipping ? (L.check ? (backAllow < 0.12 ? 2.2 : 1.25) : 0.85) : 1) * (1 + e) * vnA;   // a spinner bites hard on the first hops
-            const D = Math.sign(vc) * Math.min(Math.abs(vc) * 2 / 7, maxD);
+            let D = Math.sign(vc) * Math.min(Math.abs(vc) * 2 / 7, maxD);
+            // lateral: spin about the travel direction (a tilted axis on a descending ball, i.e. draw/fade spin) grips sideways
+            const wf = dot(w, fwd), vlat = dot(v, ax), vcl = vlat - r * wf;
+            let Dl = Math.sign(vcl) * Math.min(Math.abs(vcl) * 2 / 7, maxD);
+            const Dt = Math.hypot(D, Dl); if (Dt > maxD && Dt > 0) { D *= maxD / Dt; Dl *= maxD / Dt; }
             let vtNew = (vt - D) * (1 - S2.grassDrag);
             if (backAllow < 1 && vtNew < 0) vtNew *= backAllow;   // no backward hop unless spin-back is earned
             let wbNew = skipping ? wbNow * 0.9 : wbNow - 2.5 * D / r;
+            const wfNew = wf + 2.5 * Dl / r, wn = dot(w, n);
             const vnNew = vnA * e;
             events.push({ type: "bounce", t, x: q.x, y: q.y, z: hG, surface: surf, vn: vnA });
-            let vOut = add(mul(tT, vtNew), mul(nT, vnNew));
+            let vOut = add(add(mul(tT, vtNew), mul(nT, vnNew)), mul(ax, (vlat - Dl) * (1 - S2.grassDrag)));
+            { // energy guard: a bounce never adds speed
+              const vi = len(v), vo = len(vOut); if (vo > vi * 0.98 && vo > 0) vOut = mul(vOut, vi * 0.98 / vo);
+            }
             { // backward motion off a bounce is limited by what the turf can do with the spin
               const al = vOut.x * d.x + vOut.y * d.y;   // relative to the shot's original direction
               const lim = (S2.maxBack ?? 1.5) * backAllow;
               if (al < -lim) vOut = sub(vOut, v3(d.x * (al + lim), d.y * (al + lim), 0));
             }
             const vOutN = dot(vOut, n);
-            if (vOutN < C.rollThreshold && !skipping) {
+            if ((vOutN < C.rollThreshold && !skipping) || contactN > (C.maxBounces || 40)) {
               mode = "roll";
               const hv = sub(vOut, mul(n, vOutN));
               const hl = Math.hypot(hv.x, hv.y);
@@ -292,7 +342,7 @@
               void sameDir;
             } else {
               v = vOut;
-              w = mul(ax, wbNew);
+              w = add(add(mul(ax, wbNew), mul(fwd, wfNew)), mul(n, wn * 0.8));   // keep every spin component (side spin decays a little)
             }
           }
         }
@@ -316,7 +366,7 @@
         if (sliding && rollDir) {
           const along = v.x * rollDir.x + v.y * rollDir.y;
           const slip = along + r * wb;                       // contact-point speed along rollDir
-          const mu = C.slideMu * (surf === "bunker" ? 3 : surf === "rough" || surf === "deep" ? 1.8 : 1) * (skips ? (L.bite || 1) * 1.5 : 1);
+          const mu = C.slideMu * (S2.slide ?? (surf === "bunker" ? 3 : surf === "rough" || surf === "deep" ? 1.8 : 1)) * (skips ? (L.bite || 1) * 1.5 : 1);
           if (Math.abs(slip) < 0.02) { sliding = false; }
           else {
             const sgn = Math.sign(slip);
@@ -328,10 +378,18 @@
             if (nb < -maxBack) { const vb = v.x * d.x + v.y * d.y; v = v3(v.x - d.x * (vb + maxBack), v.y - d.y * (vb + maxBack), 0); a = v3(slope.x, slope.y, 0); sliding = false; if (maxBack < 0.02) { v = v3(0, 0, 0); } }   // keep the sideways (slope) part
           }
           a = add(a, slope);
-          if (sp > 1e-4) a = add(a, mul(v3(v.x / sp, v.y / sp, 0), -S2.rollRes * 0.5));
+          if (sp > 1e-4) a = add(a, mul(v3(v.x / sp, v.y / sp, 0), -S2.rollRes * 0.5 - (sp > 2.2 ? ((C.turfDragV || {})[surf] || 0) * (sp - 2.2) * (sp - 2.2) * 0.5 : 0)));
         } else {
           a = add(a, mul(slope, 5 / 7));
-          if (sp > 1e-4) a = add(a, mul(v3(v.x / sp, v.y / sp, 0), -S2.rollRes / (L.roll || 1)));
+          let rr = S2.rollRes / (L.roll || 1);
+          // grain (bermuda greens): the ball rolls faster down-grain, slower into it, and drifts with it
+          if (surf === "green" && cond.grain && sp > 1e-4) {
+            const gx = cond.grain.x, gy = -cond.grain.y, along = (v.x * gx + v.y * gy) / sp;
+            rr *= 1 - 0.12 * cond.grain.mag * along;
+            a = add(a, v3(gx * cond.grain.mag * 0.05, gy * cond.grain.mag * 0.05, 0));
+          }
+          if (sp > 2.2) rr += ((C.turfDragV || {})[surf] || 0) * (sp - 2.2) * (sp - 2.2);
+          if (sp > 1e-4) a = add(a, mul(v3(v.x / sp, v.y / sp, 0), -rr));
         }
 
         // stopping
@@ -412,6 +470,7 @@
     }
 
     const restG = { x: p.x, y: -p.y, z: p.z };
+    if (plugged) events.push({ type: "plugged", t, x: restG.x, y: restG.y });
     if (result === "rest") {
       restSurface = restSurface || hole.surfaceAt(restG.x, restG.y);
       if (restSurface === "oob") result = "oob";
@@ -421,12 +480,12 @@
     return {
       frames, events, result, rest: restG, restSurface,
       carry, carryPoint, total: Math.hypot(restG.x - startG.x, restG.y - startG.y),
-      apex: maxZ - L.pos.z, apexPoint, landAngle, landSpeed, flightTime, duration: t, launch: L,
+      apex: maxZ - L.pos.z, apexPoint, landAngle, landSpeed, flightTime, duration: t, launch: L, plugged,
     };
   }
 
   const Physics = {
-    simulate, FLAT, standardRho,
+    simulate, FLAT, standardRho, aero, viscosity,
     /** Carry (yds) on the flat range, standard air, no wind. */
     flatCarry(speed, launchDeg, spinRpm) {
       return simulate({ pos: { x: 0, y: 0, z: 0 }, speed, launchDeg, dir: 0, spinRpm, tiltDeg: 0 }, FLAT, { rho: standardRho(), noWind: true, stopAtLanding: true }).carry;

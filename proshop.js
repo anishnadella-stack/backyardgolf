@@ -154,12 +154,8 @@
     psState() { return (this.ps = this.ps || { cat: "driver", slot: null, sel: null, own: "all", sort: "rating", brand: "", tier: "" }); },
     /** fx of a club model in a slot, at its owned level + fittings (or level 1 if not owned). */
     psClubFx(slot, mid) {
-      const g = this.gear(), fam = this.slotFam(slot), m = D.GEAR.models[fam].find((x) => x[0] === mid) || D.GEAR.models[fam][0], fx = { speed: 0, disp: 0, spin: 0, forg: 0, putt: 0 };
-      const add = (o, k = 1) => { for (const x in o) if (x in fx) fx[x] += o[x] * k; };
-      add(m[3]); if (m[3].feel) fx.feel = 1;
-      add(D.GEAR.levelFx, ((g.own[slot] || {})[mid] || 1) - 1);
-      for (const f of ((g.fit[slot] || {})[mid] || [])) { const F = D.GEAR.fittings.find((x) => x[0] === f); if (F) add(F[2]); }
-      return fx;
+      // v24: measured through the impact model from the model's construction archetype, its level and fittings
+      return this.gearFx(slot, mid);
     },
     /** Every item in a category (for one club slot / apparel slot), as display records. */
     psItems(cat, slot) {
@@ -176,7 +172,7 @@
       if (cat === "balls") {
         const prices = D.GEAR.balls.map((b) => b[2]);
         return D.GEAR.balls.map(([id, name, doz, fx, desc]) => {
-          const bn = KNOWN_BALL.find((k) => name.startsWith(k)) || name.split(" ")[0], bk = textBrand(name) || "titleist", stats = rate("balls", fx);
+          const bn = KNOWN_BALL.find((k) => name.startsWith(k)) || name.split(" ")[0], bk = textBrand(name) || "titleist", stats = rate("balls", this.ballFx(id));
           return { key: "ball:" + id, cat, fam: "balls", slot: "ball", id, name, price: doz, desc: desc || "Tour ball", brand: bk, brandName: bn, tier: tierOf(doz, prices), stats, ovr: ovrOf(stats),
             owned: (g.stock[id] || 0) > 0, equipped: g.ball === id, stock: g.stock[id] || 0, fx };
         });
@@ -295,7 +291,7 @@
       const base = st.attrs, eff = this.eff ? this.eff() : st.attrs;
       const attrRows = ["drive", "acc", "app", "sg", "putt", "comp"].map((k) => { const d = +((eff[k] || 0) - (base[k] || 0)).toFixed(1); return `<div class="psAttr"><span>${ATTR_N[k]}</span><b>${Math.round(eff[k])}</b><em class="${d > 0 ? "up" : ""}">${d > 0 ? "+" + d : ""}</em></div>`; }).join("");
       const dfx = this.psClubFx("D", g.use.D), ifx = this.psClubFx("shortIrons", g.use.shortIrons), pfx = this.psClubFx("putter", g.use.putter);
-      const bfx = (D.GEAR.balls.find((b) => b[0] === (this.ballInPlay() || "")) || [0, 0, 0, D.GEAR.generic])[3];
+      const bfx = this.ballFx(this.ballInPlay() || "generic");
       const pct = (v) => `${v > 0 ? "+" : ""}${Math.round(v * 100)}%`;
       const impact = [["Driver ball speed", pct((dfx.speed || 0) + (bfx.speed || 0))], ["Driver accuracy", pct(-((dfx.disp || 0) + (bfx.disp || 0)))], ["Mishit forgiveness", pct((dfx.forg || 0) + (bfx.forg || 0))],
         ["Iron spin", pct((ifx.spin || 0) + (bfx.spin || 0))], ["Putting accuracy", pct(-(pfx.putt || 0))]].map(([n, v]) => `<div class="psImp"><span>${n}</span><b class="${v.startsWith("+") && v !== "+0%" ? "up" : v.startsWith("-") ? "dn" : ""}">${v}</b></div>`).join("");

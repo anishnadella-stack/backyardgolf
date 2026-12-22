@@ -1,4 +1,4 @@
-window.Golf = window.Golf || {}; Golf.VERSION = 23;   // bump on every push — shown on the home screen
+window.Golf = window.Golf || {}; Golf.VERSION = 24;   // bump on every push — shown on the home screen
 /* ============================================================================
  * CONFIG — every tunable number lives here. Nothing in the physics, shot or
  * course code hard-codes distances; change values here and reload.
@@ -17,28 +17,50 @@ Golf.CONFIG = {
     g: 9.81,                  // m/s^2
     ballMass: 0.04593,        // kg (USGA max)
     ballRadius: 0.02134,      // m
-    flightDt: 1 / 400,        // s — integration step while airborne
-    rollDt: 1 / 240,          // s — integration step on the ground
-    // Aerodynamics. S = spin factor = r*omega / airspeed.
-    // Fitted to TrackMan tour averages (smash, apex, landing angle) for D / 7i / PW.
-    cd0: 0.20,                // base drag coefficient (dimpled ball, supercritical)
-    cdSpin: 0.35,             // extra drag per unit spin factor
-    clBase: 0.10,             // lift coefficient at zero spin factor
-    clSlope: 0.80,            // lift coefficient per unit spin factor (Magnus)
-    clMax: 0.30,
-    spinDecayTau: 24,         // s — spin e-folding time in flight
+    flightDt: 1 / 240,        // s — RK2 (midpoint) step while airborne; previews use the SAME step
+    rollDt: 1 / 240,          // s — integration step on the ground (previews use the same)
+    // ---- Aerodynamics (v24). S = spin ratio rω/|v_rel|, Re = ρ|v_rel|d/μ.
+    // Functional forms follow golf-ball wind-tunnel work (Bearman & Harvey 1976; Smits & Smith 1994):
+    //   Cd = cdA + cdS·S + drag-crisis bump below Re ≈ 7e4;  Cl = clA·S^clP (no lift without spin).
+    // The coefficients were then fitted ONCE, globally, to TrackMan tour averages (D … PW) by
+    // tools/calibrate-physics.js — no per-club distance targets are used at run time.
+    cdA: 0.1851, cdS: 0.5001, cdSat: 0.6585, cdRe: 0.01005, cdSub: 0.23, reCrit: 7.0e4, reWidth: 9e3,
+    clA: 0.5083, clP: 0.469, clMax: 0.38,
+    spinDecayK: 9.5e-6,      // dω/dt = −k·ω·|v|/r  (Smits & Smith form)
+    airViscosity: null,       // null = from temperature (Sutherland)
     windRefHeight: 10,        // m — wind speed is specified at this height
     windShear: 0.2,           // power-law exponent (wind weaker near the ground)
     // Bouncing / rolling
     rollThreshold: 0.9,       // m/s — normal speed below which the ball stops hopping and rolls
-    slideMu: 0.32,            // sliding friction coefficient (spin vs. turf while skidding)
+    slideMu: 0.32,            // sliding friction coefficient (spin vs. turf while skidding); × surface.slide
     spinAbsorb: 0.7,          // fraction of backspin that survives into the skid (turf absorbs the rest)
+    maxBounces: 40,           // safety: after this many contacts the ball is forced to roll
     maxSimTime: 45,           // s
     cupRadius: 0.054,         // m (4.25 in diameter)
     cupCaptureSpeed: 1.31,    // m/s — max dead-center speed that still drops (Holmes 1991)
     treeDamping: 0.3,         // fraction of speed kept after clipping a tree
+    plugChance: 0.3, 
+    // speed-dependent turf drag (m/s² per (m/s)² above 2.2 m/s): a fast ball hops and skids through the grass blades.
+    // Zero effect at putting/stimp speeds, so green-speed calibration is unchanged.
+    turfDragV: { green: 0.06, fringe: 0.07, fairway: 0.045, tee: 0.045, firstCut: 0.07, rough: 0.12, deep: 0.2, bunker: 0.3, oob: 0.12 },         // bunker: chance a steep, fast landing plugs (scaled by steepness, wet sand)
   },
 
+  /* Club–ball impact (js/impact.js). Fitted constants are marked [fit] (tools/calibrate-physics.js). */
+  impact: {
+    corRefSpeed: 48,          // m/s normal impact speed at which head.cor applies
+    corSlope: 0.00383,        // [fit] COR gained per m/s slower normal impact (ball property)
+    compressionK: 0.00025,    // COR per compression point, signed by impact speed (firm balls at speed, soft at low speed)
+    corOff: 0.12,             // relative COR loss at 20 mm off the face's hot spot (face flex is concentrated in the middle)
+    faceMu: 0.45,             // clean face–ball friction coefficient
+    etaA: 0.4998, etaB: 1.549, etaC: -0.6628,   // [fit] spin efficiency η(δ) = A + B(δ/30) + C(δ/30)²
+    gearEff: 1.0,            // [fit] fraction of the ideal gear-effect spin
+    massMul: 1.05,            // [fit] effective head mass ÷ head mass (shaft and hands add a little effective mass at impact)
+    corWoodAdj: 0.0237,         // [fit] COR offset for wood faces vs the table (impact COR with a ball in play ≠ the pendulum test value)
+    corIronAdj: -0.0894,         // [fit] COR offset for iron/wedge faces vs the table (thick steel faces vs thin titanium/maraging wood faces)
+    contactTime: 0.00045,     // s — the ball is on the face ~0.45 ms (head twist during contact)
+    turfDrag: 0.022,          // fraction of club speed lost per mm of turf taken before the ball
+    thinY: -13,               // mm below the sweet spot: leading-edge contact (thin/bladed) begins
+  },
   environment: {
     tempF: 75,
     altitudeFt: 500,
@@ -64,10 +86,18 @@ Golf.CONFIG = {
     pathMax: 0.40,            // rad of drift that counts as a maximum miss
   },
 
-  // Golfer profiles. "carryTable" picks the calibration targets in clubs.js.
+  // Golfer profiles. Distances are NOT set here: they emerge from club speed, delivery and strike.
+  //   speedScale : club speed vs the tour reference speeds in clubs.js
+  //   strikeSd   : strike-location spread on the face (mm, 1 sd) for a good swing
+  //   lowSd      : low-point (thin/fat) spread (mm, 1 sd)
+  //   aaAdj/loftAdj: attack-angle and dynamic-loft offsets vs the tour delivery (degrees, by club family)
+  //   bench      : which benchmark table the tests compare against (reference only)
   profiles: {
-    tour:    { name: "Tour Pro",     carryTable: "tour",    speedPct: 100, consistency: 0.85, forgiveness: 0.6 },
-    amateur: { name: "Amateur (10 hcp)", carryTable: "amateur", speedPct: 100, consistency: 0.55, forgiveness: 0.4 },
+    tour:    { name: "Tour Pro", bench: "tour", speedPct: 100, speedScale: 1, consistency: 0.85, forgiveness: 0.6, strikeSd: 3.2, lowSd: 1.6, teeY: 5.6, turfWoodY: -4,
+               aaAdj: {}, loftAdj: {} },
+    amateur: { name: "Amateur (10 hcp)", bench: "amateur", speedPct: 100, speedScale: 0.82, consistency: 0.55, forgiveness: 0.4, strikeSd: 9.5, lowSd: 2.4, teeY: 0.5, turfWoodY: -4.5,
+               aaAdj: { driver: -0.6, woods: 0.6, hybrids: 1.2, irons: 1.6, wedges: 1.8 },          // shallower with irons, a touch down on the driver
+               loftAdj: { driver: 1.2, woods: 1.5, hybrids: 1.8, irons: 1.6, wedges: 2.0 } },      // less shaft lean: more dynamic loft
   },
 
   // Shot shaping limits. Max |curve| and max backspin you can dial in, by club and lie.
@@ -95,41 +125,40 @@ Golf.CONFIG = {
  *   lie.speed: ball-speed multiplier, lie.spin: spin multiplier,
  *   lie.launch: extra launch degrees, lie.disp: extra face scatter (deg sd)
  */
-Golf.SURFACES = {
-  tee:      { name: "Tee Box",    maxBack: 1.2, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
-  fairway:  { name: "Fairway",    maxBack: 1.3, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
-  firstCut: { name: "First Cut",  maxBack: 0.6, crater: 0.85, eMul: 1.20, mu: 0.36, grassDrag: 0.15, rollRes: 2.0,  lie: { speed: 0.98, spin: 0.88, launch: 0.3, disp: 0.3 } },
-  fringe:   { name: "Fringe",     maxBack: 1.6, crater: 0.90, eMul: 1.10, mu: 0.40, grassDrag: 0.05, rollRes: 1.0,  lie: { speed: 0.98, spin: 0.95, launch: 0,   disp: 0.2 } },
-  green:    { name: "Green",      maxBack: 1.75, crater: 1.0, eMul: 0.87, mu: 0.37, grassDrag: 0.00, rollRes: 0.52, lie: { speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
-  rough:    { name: "Rough",      maxBack: 0.2, crater: 1.20, eMul: 0.75, mu: 0.30, grassDrag: 0.40, rollRes: 3.6,  lie: { speed: 0.93, spin: 0.7, launch: 1.2, disp: 1.2 } },
-  deep:     { name: "Deep Rough", maxBack: 0.05, crater: 1.40, eMul: 0.50, mu: 0.25, grassDrag: 0.70, rollRes: 7.0,  lie: { speed: 0.82, spin: 0.55, launch: 3.0, disp: 2.4 } },
-  bunker:   { name: "Bunker",     maxBack: 0.0, crater: 2.00, eMul: 0.25, mu: 0.50, grassDrag: 0.85, rollRes: 14,   lie: { speed: 0.92, spin: 0.82, launch: 0.5, disp: 1.8 } },
+Golf.SURFACES = {   // slide: × physics.slideMu while skidding; mu: impact friction; lie.mu: face–ball friction from this lie (grass between face and ball)
+  tee:      { name: "Tee Box", slide: 1,    maxBack: 1.2, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+  fairway:  { name: "Fairway", slide: 1,    maxBack: 1.3, crater: 1.0, eMul: 0.78, mu: 0.38, grassDrag: 0.06, rollRes: 3.0, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+  firstCut: { name: "First Cut", slide: 1.2,  maxBack: 0.6, crater: 0.85, eMul: 1.20, mu: 0.36, grassDrag: 0.15, rollRes: 2.0,  lie: { mu: 0.42, speed: 0.98, spin: 0.88, launch: 0.3, disp: 0.3 } },
+  fringe:   { name: "Fringe", slide: 0.8,     maxBack: 1.6, crater: 0.90, eMul: 1.10, mu: 0.40, grassDrag: 0.05, rollRes: 1.0,  lie: { mu: 0.75, speed: 0.98, spin: 0.95, launch: 0,   disp: 0.2 } },
+  green:    { name: "Green", slide: 0.62,      maxBack: 1.75, crater: 1.0, eMul: 0.87, mu: 0.37, grassDrag: 0.00, rollRes: 0.52, lie: { mu: 1, speed: 1.00, spin: 1.00, launch: 0,   disp: 0.0 } },
+  rough:    { name: "Rough", slide: 1.8,      maxBack: 0.2, crater: 1.20, eMul: 0.75, mu: 0.30, grassDrag: 0.40, rollRes: 3.6,  lie: { mu: 0.17, speed: 0.93, spin: 0.7, launch: 1.2, disp: 1.2 } },
+  deep:     { name: "Deep Rough", slide: 2.2, maxBack: 0.05, crater: 1.40, eMul: 0.50, mu: 0.25, grassDrag: 0.70, rollRes: 7.0,  lie: { mu: 0.11, speed: 0.82, spin: 0.55, launch: 3.0, disp: 2.4 } },
+  bunker:   { name: "Bunker", slide: 3,     maxBack: 0.0, crater: 2.00, eMul: 0.25, mu: 0.50, grassDrag: 0.85, rollRes: 14,   lie: { mu: 0.7, speed: 0.92, spin: 0.82, launch: 0.5, disp: 1.8 } },
   water:    { name: "Water" },
-  oob:      { name: "Out of Bounds", maxBack: 0.2, crater: 1.2, eMul: 0.75, mu: 0.3, grassDrag: 0.4, rollRes: 3.6, lie: { speed: 0.9, spin: 0.55, launch: 1, disp: 1.2 } },
+  oob:      { name: "Out of Bounds", slide: 1.8, maxBack: 0.2, crater: 1.2, eMul: 0.75, mu: 0.3, grassDrag: 0.4, rollRes: 3.6, lie: { mu: 0.17, speed: 0.9, spin: 0.55, launch: 1, disp: 1.2 } },
 };
 
-/* Shot types. They change real launch conditions (speed, launch, spin) —
- * the physics decides the result.
- *   speed   : ball-speed multiplier (shorter swing)
- *   launch  : launch angle multiplier, launchAdd: extra degrees
- *   spin    : spin multiplier
- *   clubs   : which club ids can play it (null = all except putter)
- *   lies    : restrict to these lies (null = any)
- *   ignoreLie: the technique already accounts for this lie (splash: bunker only)
+/* Shot types (v24): each one is a change of DELIVERY — the impact model and the
+ * aerodynamics decide what the ball does. No launch/spin/roll multipliers.
+ *   speed : club-speed multiplier (shorter / softer swing)
+ *   dLoft : dynamic loft change (° — ball back / hands forward = negative; open face = positive)
+ *   dAA   : attack angle change (° — steeper = negative)
+ *   fatMm : intended turf/sand contact before the ball (splash)
+ *   clubs / lies / liesByClub: availability. bite: ground "check" behaviour on landing (spinner)
  */
-// Ball-speed multiplier out of the rough by loft: [driver-loft (10°), sand-wedge-loft (56°)].
-// Short clubs cut through the grass; long clubs and woods get grabbed. Curve favours the short clubs.
-Golf.CONFIG.roughByLoft = { rough: [0.70, 0.95], deep: [0.46, 0.85] };
+// Club-speed kept through the rough, by loft [driver-loft (10°), sand-wedge-loft (56°)] at 2.5" rough.
+// Grass wraps the hosel and slows long, flat-faced clubs most; scaled by √(rough height / 2.5").
+Golf.CONFIG.roughByLoft = { rough: [0.74, 0.97], deep: [0.52, 0.9] };
 
 Golf.SHOT_TYPES = {
-  normal:  { name: "Normal",  desc: "Full swing.",                                            speed: 1.00, launch: 1.00, launchAdd: 0,  spin: 1.00, clubs: null },
-  punch:   { name: "Punch",   desc: "Ball back, hands forward. Low, under the wind, runs out.", speed: 0.84, launch: 0.55, launchAdd: 0,  spin: 0.70, clubs: ["3H","4H","5H","2i","3i","4i","5i","6i","7i","8i","9i","PW"] },
-  pitch:   { name: "Pitch",   desc: "Three-quarter wedge. Controlled distance, good spin.",   speed: 0.72, launch: 1.08, launchAdd: 0,  spin: 1.0, roll: 1.2, clubs: ["9i","PW","GW","SW","LW","XW"] },
-  chip:    { name: "Chip",    desc: "Short and low. Lands and releases like a putt.",          speed: 0.42, launch: 0.75, launchAdd: 0,  spin: 0.7, roll: 1.2, clubs: ["6i","7i","8i","9i","PW","GW","SW","LW","XW"] },
-  flop:    { name: "Flop",    desc: "Open face, sky-high, lands softly and stops dead.",        speed: 0.58, launch: 1.0,  launchAdd: 18, spin: 0.55, clubs: ["SW","LW","XW"] },
-  spinner: { name: "Spinner", desc: "Low, zippy wedge: skips once or twice and stops. Needs a clean lie; from the rough it usually comes out hot with no spin.", speed: 0.86, launch: 0.70, launchAdd: 0, spin: 1.45, clubs: ["GW","SW","LW","XW"], lies: ["tee","fairway","fringe","firstCut","rough","deep"], bite: 1.5 },   // gap wedge is the strongest club that can spin it
-  stinger: { name: "Stinger", desc: "Delofted, low and boring. Stays under the wind and runs out.", speed: 0.95, launch: 0.52, launchAdd: 0, spin: 1.12, clubs: ["D","2i"], lies: ["tee","fairway","firstCut","fringe"], liesByClub: { D: ["tee"] }, roll: 2.6, rollByClub: { D: 1.25 } },
-  splash:  { name: "Splash",  desc: "Bunker technique: hit the sand behind the ball.",        speed: 0.62, launch: 1.25, launchAdd: 0,  spin: 0.70, clubs: ["GW","SW","LW","XW"], ignoreLie: "bunker" },   // playable from any lie; only suggested in bunkers
+  normal:  { name: "Normal",  desc: "Full swing.", speed: 1.00, dLoft: 0, dAA: 0, clubs: null },
+  punch:   { name: "Punch",   desc: "Ball back, hands forward. Low, under the wind, runs out.", speed: 0.86, dLoft: -9, dAA: -2.5, clubs: ["3H","4H","5H","2i","3i","4i","5i","6i","7i","8i","9i","PW"] },
+  pitch:   { name: "Pitch",   desc: "Three-quarter wedge. Controlled distance, good spin.", speed: 0.74, dLoft: 2, dAA: -0.5, clubs: ["9i","PW","GW","SW","LW","XW"] },
+  chip:    { name: "Chip",    desc: "Short and low. Lands and releases like a putt.", speed: 0.42, dLoft: -9, dAA: -1, clubs: ["6i","7i","8i","9i","PW","GW","SW","LW","XW"] },
+  flop:    { name: "Flop",    desc: "Open face, sky-high, lands softly and stops dead.", speed: 0.78, dLoft: 17, dAA: 1.5, openFace: true, clubs: ["SW","LW","XW"] },
+  spinner: { name: "Spinner", desc: "Low, zippy wedge: skips once or twice and stops. Needs a clean lie; from the rough it usually comes out hot with no spin.", speed: 0.84, dLoft: -9, dAA: -3.5, clubs: ["GW","SW","LW","XW"], lies: ["tee","fairway","fringe","firstCut","rough","deep"], bite: 1.5 },
+  stinger: { name: "Stinger", desc: "Delofted, low and boring. Stays under the wind and runs out.", speed: 0.95, dLoft: -3, dAA: -2.5, clubs: ["D","2i"], lies: ["tee","fairway","firstCut","fringe"], liesByClub: { D: ["tee"] } },
+  splash:  { name: "Splash",  desc: "Bunker technique: hit the sand behind the ball.", speed: 0.96, dLoft: 10, dAA: -3, fatMm: 12, sandShot: true, openFace: true, clubs: ["GW","SW","LW","XW"], ignoreLie: "bunker" },   // playable from any lie; only suggested in bunkers
 };
 
 Golf.fmt = {

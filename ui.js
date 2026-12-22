@@ -834,7 +834,7 @@
         const d = c.putter ? "—" : `${F.distShort(c.stock.carry)} / ${F.distShort(c.stock.total)}`;
         html += `<button class="bagItem ${i === G.clubIdx ? "on" : ""}" data-i="${i}"><b>${c.name}</b><span>${c.loft}° · ${d}${c.putter ? "" : " carry/total"}</span><br><span>${c.putter ? "" : `${Math.round(Golf.Clubs.swingSpeed(c))} mph · ${Math.round(c.launch)}° · ${Math.round(c.spin)} rpm`}</span></button>`;
       });
-      this.modal(`<h2>Club bag</h2><div class="msub">${Golf.Clubs.profile.name} — stock numbers from the physics calibration (clean strike, calm, 75°F).</div><div class="bag">${html}</div><div class="btns"><button class="btn alt" id="mClose">Close</button></div>`);
+      this.modal(`<h2>Club bag</h2><div class="msub">${Golf.Clubs.profile.name} — measured from the physics: centred strike, neutral swing, calm, 75°F.</div><div class="bag">${html}</div><div class="btns"><button class="btn alt" id="mClose">Close</button></div>`);
       document.querySelectorAll(".bagItem").forEach((b) => (b.onclick = () => { this.g.setClub(+b.dataset.i, true); this.close(); }));
       $("mClose").onclick = () => this.close();
     },
@@ -844,7 +844,8 @@
       this.modal(`<h2>Gameplay</h2>
         <div class="settings">
           <div><label>Player name</label><input type="text" id="stName" value="${G.player}"></div>
-          <div><label>Golfer profile</label><select id="stProfile"><option value="tour">Tour Pro (TrackMan tour averages)</option><option value="amateur">Amateur (baseline table)</option></select></div>
+          <div><label>Golfer profile</label><select id="stProfile"><option value="tour">Tour Pro (TrackMan tour averages)</option><option value="amateur">Amateur (10 handicap delivery)</option></select></div>
+          <div><label>Putting speed</label><select id="stPutt"><option value="assisted">Assisted — the stroke allows for uphill/downhill</option><option value="simulation">Simulation — flat-green stroke, judge the slope yourself</option></select></div>
           <div><label>Swing speed: <b id="vSpeed">${pr.speedPct}%</b></label><input type="range" id="stSpeed" min="80" max="115" value="${pr.speedPct}"></div>
           <div><label>Consistency: <b id="vCons">${Math.round(pr.consistency * 100)}</b></label><input type="range" id="stCons" min="20" max="100" value="${Math.round(pr.consistency * 100)}"></div>
           <div><label>Forgiveness: <b id="vForg">${Math.round(pr.forgiveness * 100)}</b></label><input type="range" id="stForg" min="0" max="100" value="${Math.round(pr.forgiveness * 100)}"></div>
@@ -852,14 +853,14 @@
           <div><label>Sound</label><select id="stSound"><option value="1">On</option><option value="0">Off</option></select></div>
         </div>
         <div class="btns"><button class="btn" id="mSave">Save</button><button class="btn alt" id="mCancel">Cancel</button></div>`, home);
-      $("stProfile").value = Golf.Clubs.profileKey; $("stUnits").value = cfg.units; $("stSound").value = Golf.Audio.enabled ? "1" : "0";
+      $("stProfile").value = Golf.Clubs.profileKey; $("stUnits").value = cfg.units; $("stSound").value = Golf.Audio.enabled ? "1" : "0"; $("stPutt").value = Golf.Putting.mode || "assisted";
       for (const [id, out, f] of [["stSpeed", "vSpeed", (v) => v + "%"], ["stCons", "vCons", (v) => v], ["stForg", "vForg", (v) => v]]) $(id).oninput = (e) => ($(out).textContent = f(e.target.value));
       $("stProfile").onchange = (e) => { const p = cfg.profiles[e.target.value]; $("stCons").value = Math.round(p.consistency * 100); $("vCons").textContent = $("stCons").value; $("stForg").value = Math.round(p.forgiveness * 100); $("vForg").textContent = $("stForg").value; };
       $("mSave").onclick = () => {
         this.g.applySettings({
           player: $("stName").value.trim() || "Player", profile: $("stProfile").value,
           speedPct: +$("stSpeed").value, consistency: +$("stCons").value / 100, forgiveness: +$("stForg").value / 100,
-          swing: "stick", units: $("stUnits").value, sound: $("stSound").value === "1",
+          swing: "stick", units: $("stUnits").value, sound: $("stSound").value === "1", puttSpeed: $("stPutt").value,
         });
         back ? back() : fromMenu ? this.showHome(canResume) : this.close();
       };
