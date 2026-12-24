@@ -26,8 +26,12 @@
   const V = (x, y, z) => new T.Vector3(x, z, y); // game (x, y, z-up) -> three
 
   const Scene = {
-    init(canvas) {
-      let aa = true; try { aa = ((JSON.parse(localStorage.getItem("backnine.prefs") || "{}").gfx) || {}).aa !== "off"; } catch (e) { /* default on */ }
+    init(canvas, opts) {
+      let aa = true; try { const g = JSON.parse(localStorage.getItem("backnine.prefs") || "{}").gfx; aa = g ? g.aa !== "off" : !(opts && opts.aa === false); } catch (e) { /* default on */ }
+      // v26: mobile GPUs can drop the WebGL context (backgrounded tab, memory pressure). Keep the page alive and let
+      // three.js rebuild its GPU state when the browser restores it; the round itself lives in JS and is untouched.
+      canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.contextLost = true; if (Golf.UI && Golf.UI.toast) Golf.UI.toast("Graphics paused by the browser — restoring…", 2500); }, false);
+      canvas.addEventListener("webglcontextrestored", () => { this.contextLost = false; try { this.setGraphics({}); if (Golf.UI && Golf.UI.toast) Golf.UI.toast("Graphics restored", 1500); } catch (err) { /* next frame retries */ } }, false);
       const r = new T.WebGLRenderer({ canvas, antialias: aa, powerPreference: "high-performance" });
       r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       r.shadowMap.enabled = true;
@@ -741,7 +745,8 @@
       this._ft = this._ft == null ? dt : this._ft * 0.95 + dt * 0.05;
       this._pt = (this._pt || 0) + dt; if (this._pt < 2) return; this._pt = 0;
       const old = this.dynRes || 1;
-      if (this._ft > 0.024 && old > 0.6) this.dynRes = Math.max(0.6, old - 0.1);
+      const floor = this.dynFloor || 0.6;   // phones/tablets may drop to 50% before the frame rate suffers
+      if (this._ft > 0.024 && old > floor) this.dynRes = Math.max(floor, old - 0.1);
       else if (this._ft < 0.0135 && old < 1) this.dynRes = Math.min(1, old + 0.05);
       if (this.dynRes !== old) this.renderer.setPixelRatio((this.baseRes || 1) * this.dynRes);
     },
@@ -1836,7 +1841,7 @@
       const st = Golf.Game && Golf.Game.state && Golf.Game.state.state;
       this.ballMark.visible = this.ball.visible && dcam > 9 && st !== "flight" && st !== "replay" && st !== "holed";   // no outline while following the ball
       this.ballMark.material.opacity = U.clamp((dcam - 9) / 15, 0, 1);
-      this.renderer.render(this.scene, this.camera);
+      if (!this.contextLost) this.renderer.render(this.scene, this.camera);
     },
 
     project(p) { // game coords -> screen px

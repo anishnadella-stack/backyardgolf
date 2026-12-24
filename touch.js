@@ -1,0 +1,198 @@
+/* ============================================================================
+ * Touch / mobile layer (v26)
+ *
+ * Adapts the SAME game to phones and tablets. Nothing here simulates golf:
+ * every button calls an existing Game/UI action, the swing still goes through
+ * Golf.Swing (drag down = backswing, push up = downswing — the same stick
+ * gesture as the mouse, so tempo and path still decide the shot), and the
+ * camera still uses Golf.Camera.user. Multi-touch camera gestures live in
+ * Game.bindInput next to the mouse code.
+ *
+ *  - body.touch   : touch layout + on-screen action bar (auto on coarse
+ *                   pointers / first touch; Settings → Touch controls)
+ *  - body.lefty   : action bar on the left (Settings → Touch layout)
+ *  - aim pad      : hold ◀ ▲ ▼ ▶ = the WASD target keys (G.keys)
+ *  - rotate hint  : portrait rounds suggest landscape (dismissible, never forced)
+ *  - viewport     : visualViewport / orientation changes resize the renderer
+ *                   without touching the round state
+ *  - battery saver: 30 fps cap while a menu covers the game (auto on touch)
+ *  - fullscreen   : offered only where the Fullscreen API exists (not iPhone)
+ * ==========================================================================*/
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const mq = (q) => (window.matchMedia ? window.matchMedia(q).matches : false);
+
+  const Touch = {
+    on: false,
+    prefs: { ui: "auto", hand: "right", saver: "auto" },
+    sawTouch: false,
+
+    /** Phones/tablets: no fine pointer and no hover; or touch points without a mouse. */
+    coarse() { return mq("(pointer: coarse)") && !mq("(any-pointer: fine)") || (navigator.maxTouchPoints > 0 && mq("(hover: none)")); },
+    mobileGPU() { return this.coarse() || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); },
+
+    init(game) {
+      this.g = game;
+      try { this.prefs = { ...this.prefs, ...(JSON.parse(localStorage.getItem("backnine.touch") || "{}") || {}) }; } catch (e) { /* storage off */ }
+      if (this.mobileGPU() && Golf.Scene) Golf.Scene.dynFloor = 0.5;
+      this.build();
+      this.apply();
+      // auto: the first real touch switches the touch layout on (touch laptops, tablets with keyboards)
+      window.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch" && !this.sawTouch) { this.sawTouch = true; if (this.prefs.ui === "auto") this.apply(); } }, true);
+      // iOS Safari only starts WebAudio from a touchend / click handler
+      const unlock = () => { try { Golf.Audio.ensure(); } catch (e) { /* audio off */ } };
+      window.addEventListener("touchend", unlock, { passive: true });
+      // Safari's own pinch-zoom gestures must not fire over the game canvas / HUD (pages and menus can still zoom)
+      document.addEventListener("gesturestart", (e) => { if (e.target && e.target.closest && e.target.closest("#c, .hud, #touchBar")) e.preventDefault(); });
+      // address bar / keyboard / rotation: resize the renderer; the round itself is untouched
+      const vv = window.visualViewport, onVV = () => this.onViewport();
+      if (vv) vv.addEventListener("resize", onVV);
+      window.addEventListener("orientationchange", () => { setTimeout(onVV, 120); setTimeout(onVV, 500); });
+      setInterval(() => this.tick(), 150);
+    },
+
+    apply() {
+      const P = this.prefs, on = P.ui === "on" || (P.ui === "auto" && (this.coarse() || this.sawTouch));
+      this.on = on;
+      document.body.classList.toggle("touch", on);
+      document.body.classList.toggle("lefty", P.hand === "left");
+      const cb = $("btnControls"); if (cb) cb.textContent = on ? "? Controls" : "⌨ Controls";
+      const hs = document.querySelector("#holeOut span"); if (hs) hs.textContent = on ? "Replay — tap to continue" : "Replay — click or press Enter to continue";
+      const sk = $("skipHint"); if (sk) sk.textContent = on ? "Tap to skip" : "Click or press Space to skip";
+      const pb = document.querySelector("#practiceBadge span"); if (pb) pb.textContent = on ? "∿ to exit" : "C to exit";
+      if (Golf.UI && this.g && this.g.state && this.g.state.hole) Golf.UI.refresh();
+      this.tick();
+    },
+    // device-local on purpose: these describe this phone/tablet, not the player, so they never sync to another device
+    save(patch) { this.prefs = { ...this.prefs, ...patch }; try { localStorage.setItem("backnine.touch", JSON.stringify(this.prefs)); } catch (e) { /* storage off */ } this.apply(); },
+
+    onViewport() {
+      const w = window.innerWidth, h = window.innerHeight;
+      if (Golf.Scene && Golf.Scene.renderer) Golf.Scene.resize(w, h);
+      document.documentElement.style.setProperty("--vh", (window.visualViewport ? window.visualViewport.height : h) / 100 + "px");
+      this.tick();
+    },
+
+    // ------------------------------------------------------------------ action bar
+    build() {
+      const bar = document.createElement("div");
+      bar.id = "touchBar"; bar.className = "hidden";
+      const B = (act, label, title, cls = "") => `<button class="tb ${cls}" data-act="${act}" title="${title}" aria-label="${title}">${label}</button>`;
+      bar.innerHTML = `
+        <div class="tbPad" aria-label="Move target">
+          ${B("aim-f", "▲", "Target farther", "pad up")}
+          ${B("aim-l", "◀", "Aim left", "pad left")}
+          ${B("view", "◎", "Target view", "pad mid")}
+          ${B("aim-r", "▶", "Aim right", "pad right")}
+          ${B("aim-b", "▼", "Target closer", "pad down")}
+        </div>
+        <div class="tbCol">
+          ${B("shape", "↻<small>Shape</small>", "Shot shape: drag on the course to set draw/fade and spin", "notPutt")}
+          ${B("flag", "⚑<small>Flag</small>", "Flagstick in / out", "puttOnly")}
+          ${B("preview", "◌<small>Preview</small>", "Hold: preview the full putt (once per hole)", "puttOnly")}
+          ${B("practice", "∿<small>Practice</small>", "Practice swing on / off")}
+          ${B("cam", "⌖<small>Camera</small>", "Reset the camera")}
+          ${B("calib", "◷<small>Calibrate</small>", "Calibrate your swing timing")}
+        </div>`;
+      $("game").appendChild(bar);
+      this.bar = bar;
+      const hold = { "aim-f": "f", "aim-b": "b", "aim-l": "l", "aim-r": "r" };
+      bar.querySelectorAll(".tb").forEach((b) => {
+        const act = b.dataset.act;
+        // pointer events only (no duplicate mouse/touch), captured so a finger sliding off still releases
+        b.addEventListener("pointerdown", (e) => {
+          e.preventDefault(); e.stopPropagation();
+          try { b.setPointerCapture(e.pointerId); } catch (err) { /* old browsers */ }
+          b.classList.add("down"); Golf.Audio.ensure();
+          if (hold[act]) { if (this.canAim()) this.g.state.keys.add(hold[act]); return; }
+          if (act === "preview") { if (this.addr() && this.g.club().putter) this.g.puttPreview(true); return; }
+          this.tap(act);
+        });
+        const up = (e) => {
+          b.classList.remove("down");
+          if (hold[act]) this.g.state.keys && this.g.state.keys.delete(hold[act]);
+          if (act === "preview" && this.g.state.previewOn) this.g.puttPreview(false);
+        };
+        b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up); b.addEventListener("lostpointercapture", up);
+        b.addEventListener("contextmenu", (e) => e.preventDefault());
+      });
+
+      // portrait suggestion: rounds read best in landscape; never forced, dismissible for the session
+      const rh = document.createElement("div");
+      rh.id = "rotateHint"; rh.className = "hidden";
+      rh.innerHTML = `<span class="rhIcon">⟳</span><span>Rotate to landscape for the best view of the hole</span><button id="rhX" aria-label="Dismiss">✕</button>`;
+      $("game").appendChild(rh);
+      $("rhX").onclick = (e) => { e.stopPropagation(); this.rotateDismissed = true; rh.classList.add("hidden"); };
+    },
+
+    addr() { const G = this.g.state; return G.state === "address" && Golf.Swing.phase === "idle" && !Golf.UI.isOpen(); },
+    canAim() { return this.addr() && !this.g.state.shapeMenu; },
+
+    tap(act) {
+      const g = this.g, G = g.state;
+      if (act === "cam") { const C = Golf.Camera.user; C.yaw = 0; C.pitch = 0; C.zoom = 1; Golf.UI.toast("Camera reset", 900); return; }
+      if (act === "calib") { if (G.calib) { g.cancelCalibration(); Golf.UI.toast("Calibration stopped", 1400); } else if (this.addr()) g.startCalibration(); return; }
+      if (!this.addr() && !(act === "practice" && G.practice)) return;
+      if (act === "view") g.toggleTargetView();
+      else if (act === "shape") { G.shapePinned = !G.shapeMenu; g.openShapeMenu(!G.shapeMenu); }
+      else if (act === "flag") g.toggleFlag();
+      else if (act === "practice") g.togglePractice();
+    },
+
+    /** Button states follow the game (cheap: 150 ms poll, no work when the bar is hidden). */
+    tick() {
+      const G = this.g && this.g.state; if (!G || !this.bar) return;
+      const inRound = this.on && !!G.hole && !G.atHome && G.mode !== "attract" && !document.body.classList.contains("atHome");
+      const show = inRound && ["address", "rest", "flight"].includes(G.state) && !Golf.UI.isOpen();
+      this.bar.classList.toggle("hidden", !show);
+      this.bar.classList.toggle("idle", G.state !== "address");
+      if (show) {
+        const sel = (a) => this.bar.querySelector(`[data-act="${a}"]`);
+        sel("shape").classList.toggle("on", !!G.shapeMenu);
+        sel("practice").classList.toggle("on", !!G.practice);
+        sel("view").classList.toggle("on", G.view === "target");
+        sel("flag").classList.toggle("on", G.flagIn === false);
+        sel("calib").classList.toggle("on", !!G.calib);
+        sel("calib").querySelector("small").textContent = G.calib ? "Stop" : "Calibrate";
+      }
+      const portrait = window.innerHeight > window.innerWidth * 1.05;
+      const rh = $("rotateHint");
+      if (rh) rh.classList.toggle("hidden", !(inRound && portrait && !this.rotateDismissed && window.innerWidth < 760));
+    },
+
+    // ------------------------------------------------------------------ graphics defaults (first run on a phone/tablet only)
+    /** Applied when the player has never chosen graphics settings: no saved choice is ever overridden. */
+    gfxDefaults(P) {
+      if (!this.mobileGPU() || P.quality || P.gfx) return null;
+      const dpr = window.devicePixelRatio || 1;
+      // high-DPI phone screens hide aliasing, so render at ~1.25 device px, skip MSAA, keep medium shadows and grass
+      return { quality: "standard", gfx: { res: String(Math.min(1, 1.25 / dpr).toFixed(2)), aa: "off", shadows: "medium" } };
+    },
+
+    /** Battery saver: while a menu covers the game (or at home), draw at most 30 frames per second. */
+    skipFrame(now) {
+      const P = this.prefs, saver = P.saver === "on" || (P.saver === "auto" && this.on);
+      if (!saver) return false;
+      const G = this.g.state, covered = Golf.UI.isOpen() || document.body.classList.contains("atHome") || document.hidden;
+      const cap = P.saver === "on" && !covered ? 1000 / 45 : covered ? 1000 / 30 : 0;
+      if (!cap) return false;
+      if (this._lastDraw && now - this._lastDraw < cap - 1) return true;
+      this._lastDraw = now; return false;
+    },
+
+    /** Fullscreen where the browser allows it (Android Chrome, iPad); iPhone Safari has no element fullscreen. */
+    canFullscreen() { const d = document.documentElement; return !!(d.requestFullscreen || d.webkitRequestFullscreen) && !/iPhone|iPod/.test(navigator.userAgent); },
+    toggleFullscreen() {
+      const d = document.documentElement;
+      try {
+        if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+        else (d.requestFullscreen || d.webkitRequestFullscreen).call(d, { navigationUI: "hide" });
+      } catch (e) { Golf.UI.toast("Fullscreen isn't available in this browser", 1600); }
+    },
+
+    /** Text shown in hints: touch wording when the touch layout is on. */
+    hint(desk, touch) { return this.on ? touch : desk; },
+  };
+
+  Golf.Touch = Touch;
+})();

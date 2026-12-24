@@ -45,7 +45,9 @@
       $("spinBig").addEventListener("pointerdown", (e) => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); this._spinDrag = true; spinAt(e); });
       $("spinBig").addEventListener("pointermove", (e) => { if (this._spinDrag) spinAt(e); });
       $("spinBig").addEventListener("pointerup", () => (this._spinDrag = false));
-      this.mm.addEventListener("mousedown", (e) => {
+      $("spinBig").addEventListener("pointercancel", () => (this._spinDrag = false));
+      this.mm.addEventListener("pointerdown", (e) => {   // pointer events: mouse, pen and touch alike (no duplicate mouse event after a tap)
+        e.preventDefault();
         const r = this.mm.getBoundingClientRect();
         const w = this.mmToWorld(e.clientX - r.left, e.clientY - r.top);
         if (w) { if (game.state.mode === "putting") game.dropBall(w); else game.setTarget(w, true); }
@@ -115,9 +117,13 @@
       $("btnReplay").style.opacity = G.lastShot ? 1 : 0.35;
       $("btnRead").classList.toggle("on", !!G.greenRead);
       $("btnView").classList.toggle("on", G.view === "target");
-      $("swingHint").innerHTML = Golf.Swing.mode === "stick"
-        ? (G.view === "target" ? "<b>WASD / arrows</b> move target · <b>Space</b> back to the ball" : putt ? "Drag <b>down</b> for stroke length · push <b>up</b> smoothly · <b>Space</b> read from above" : "Drag <b>down</b> · push <b>up</b> · <b>Space</b> target view · hold <b>Shift</b> shape")
-        : "<b>Click</b>: start · set power · hit accuracy";
+      const TO = Golf.Touch && Golf.Touch.on;
+      $("swingHint").innerHTML = Golf.Swing.mode !== "stick" ? "<b>Click</b>: start · set power · hit accuracy"
+        : TO ? (G.view === "target" ? "<b>Tap</b> to place the target · <b>drag</b> to move it · <b>◎</b> back to the ball"
+          : G.shapeMenu ? "<b>Drag</b> on the course: ←→ draw/fade · ↑↓ top/backspin · <b>↻</b> done"
+          : putt ? "Swipe <b>down</b> for stroke length · push <b>up</b> smoothly · two fingers: camera"
+          : "Swipe <b>down</b> · push <b>up</b> · tap the course to aim · two fingers: camera")
+        : (G.view === "target" ? "<b>WASD / arrows</b> move target · <b>Space</b> back to the ball" : putt ? "Drag <b>down</b> for stroke length · push <b>up</b> smoothly · <b>Space</b> read from above" : "Drag <b>down</b> · push <b>up</b> · <b>Space</b> target view · hold <b>Shift</b> shape");
     },
 
     shotInfo() {
@@ -185,7 +191,7 @@
       $("game").classList.toggle("flying", !!flying || G.state === "replay");
       const locked = G.view === "target" || (G.mode === "mp" && Golf.Multi.watch);
       $("hudSwing").classList.toggle("locked", !!locked);
-      $("hudSwing").dataset.lockMsg = G.view === "target" ? "Press Space to return to address" : locked ? "Waiting for your turn" : "";
+      $("hudSwing").dataset.lockMsg = G.view === "target" ? (Golf.Touch && Golf.Touch.on ? "Tap ◎ to return to the ball" : "Press Space to return to address") : locked ? "Waiting for your turn" : "";
       if (flying) {
         const b = Golf.Scene.ball.position, d = Math.hypot(b.x - shot.start.x, b.z - shot.start.y);
         const shortD = shot.putt || d < 30;
@@ -263,6 +269,22 @@
       $("btnControls").classList.toggle("on", on);
     },
     controlsHTML() {
+      const touchRows = [
+        ["Swipe ↓ then ↑", "Swing: the same stick gesture as the mouse — pull down for power, push up through the start point. Tempo and straightness still decide the shot"],
+        ["Lift early", "Lifting your finger in the backswing cancels; past ~30% of the downswing it still hits"],
+        ["Tap the course", "Put the target there (also the minimap 🗺)"],
+        ["◀ ▲ ▼ ▶", "Hold to move the target (▲ stops at the club's max carry)"],
+        ["◎", "Bird's-eye target view: tap to place the target, drag to move it"],
+        ["‹ › and the club card", "Change club / open the bag · tap the shot-type bar to cycle"],
+        ["↻ Shape", "Then drag on the course: ←→ draw/fade, ↑↓ top/backspin (height: the bar in the panel)"],
+        ["Two fingers", "Drag = look around · pinch = zoom · ⌖ resets the camera"],
+        ["∿ Practice", "Practice swings (feedback only, no ball)"],
+        ["◷ Calibrate", "Eight relaxed swipes tune the timing window to your thumb"],
+        ["⚑ / ◌", "On the green: flagstick · hold for a one-time putt preview"],
+        ["Tap during flight", "Fast-forward / skip the flyover"],
+        ["▤ ▦ ⟲ ⚙ ☰", "Scorecard · green read · replay · settings · menu (pause)"],
+      ];
+      if (Golf.Touch && Golf.Touch.on) return touchRows.map(([k, v]) => `<kbd>${k}</kbd><span>${v}</span>`).join("");
       const rows = [
         ["Drag ↓ then ↑", "Swing: pull back for power, push up through the start point"],
         ["Release early", "Let go in the backswing to cancel. Past ~30% of the downswing it still hits"],
@@ -412,7 +434,7 @@
     lowerThird(html) {
       let el = $("lowerThird"); if (!el) { el = document.createElement("div"); el.id = "lowerThird"; el.className = "hidden"; $("game").appendChild(el); el.onclick = () => Golf.Game.endCutaway(); }
       if (!html) { el.classList.add("hidden"); return; }
-      el.innerHTML = `<div class="ltBar"></div><div class="ltTxt">${html}</div><div class="ltSkip">Space to skip</div>`; el.classList.remove("hidden");
+      el.innerHTML = `<div class="ltBar"></div><div class="ltTxt">${html}</div><div class="ltSkip">${Golf.Touch && Golf.Touch.on ? "Tap to skip" : "Space to skip"}</div>`; el.classList.remove("hidden");
     },
     holeOutBanner(text) { const el = $("holeOut"); if (!text) { el.classList.add("hidden"); return; } el.querySelector("b").textContent = text; el.classList.remove("hidden"); },
 
@@ -423,7 +445,7 @@
       if (!el) { el = document.createElement("div"); el.id = "calibHud"; document.body.appendChild(el); }
       const ts = c.swings.map((s) => Math.round(s.t * 1000));
       el.innerHTML = `<b>SWING CALIBRATION</b> <span>${Array.from({ length: c.need }, (_, i) => `<i class="${i < c.swings.length ? "on" : ""}"></i>`).join("")}</span>
-        <small>${ts.length ? "last downswing " + ts[ts.length - 1] + " ms" : "full, relaxed swings"} · Esc to stop</small>`;
+        <small>${ts.length ? "last downswing " + ts[ts.length - 1] + " ms" : "full, relaxed swings"} · ${Golf.Touch && Golf.Touch.on ? "◷ to stop" : "Esc to stop"}</small>`;
     },
     practiceBadge(on) { $("practiceBadge").classList.toggle("hidden", !on); },
 
@@ -443,7 +465,7 @@
       p.classList.add("preview");
       p.innerHTML = `<h3>${o.label} <em style="color:#ff8a7a;font-style:normal">+${o.strokes}</em></h3>
         <div class="rsub">Your next shot: ${F.dist(toPin)} to the pin from the ${((Golf.SURFACES[o.pos.lie] || {}).name || o.pos.lie).toLowerCase()}.</div>
-        <div class="prevBtns"><button class="ok" id="relOk">Select (Enter)</button><button class="back" id="relBack">Back to options (Esc)</button></div>`;
+        <div class="prevBtns"><button class="ok" id="relOk">Select${Golf.Touch && Golf.Touch.on ? "" : " (Enter)"}</button><button class="back" id="relBack">Back to options${Golf.Touch && Golf.Touch.on ? "" : " (Esc)"}</button></div>`;
       p.classList.remove("hidden");
       $("relOk").onclick = () => onDecide(true); $("relBack").onclick = () => onDecide(false);
     },
@@ -711,6 +733,16 @@
         ["On the green", "The putting grid shows the slope; the label tells you how far uphill or downhill the cup is. The stroke already allows for up/downhill — you read the break."],
         ["Handy keys", "<kbd>R</kbd> resets the shot · <kbd>F</kbd> flagstick in/out · <kbd>M</kbd> map · <kbd>G</kbd> green grid · <kbd>Tab</kbd> scorecard · <kbd>C</kbd> practice swings · ☰ Menu for everything else. Have fun!"],
       ];
+      if (Golf.Touch && Golf.Touch.on) {   // same lessons, touch wording
+        const T = {
+          "Aim and target": "<b>Tap the course</b> to put the target there, or hold <b>◀ ▲ ▼ ▶</b>. <b>◎</b> opens the bird's-eye view: tap or drag to move the target. The club and power follow the target; wind is up to you.",
+          "Clubs and shot types": "Tap <b>‹ ›</b> to change clubs (or the club card for the whole bag), and tap the shot-type bar to cycle punch, pitch, chip, flop, spinner, stinger, splash.",
+          "Shape the shot": "Tap <b>↻ Shape</b>, then drag on the course: left/right = draw/fade, up/down = top/backspin; the bar in the panel sets the height. Tap ↻ again when you're done.",
+          "Swing": "Put a finger on the course, <b>swipe down</b> to take the club back, then <b>push up</b> through where you started. Smooth and straight = PERFECT; lift early to cancel. <b>◷ Calibrate</b> tunes the timing to your thumb.",
+          "Handy keys": "<b>Two fingers</b>: look around and pinch to zoom (⌖ resets) · <b>⚑</b> flagstick · <b>∿</b> practice swings · ▤ scorecard · ☰ Menu pauses the round. Landscape gives the best view. Have fun!",
+        };
+        for (const st of steps) if (T[st[0]]) st[1] = T[st[0]];
+      }
       let i = 0;
       let el = $("tutorial");
       if (!el) { el = document.createElement("div"); el.id = "tutorial"; el.className = "hud"; document.getElementById("game").appendChild(el); }
@@ -851,8 +883,13 @@
           <div><label>Forgiveness: <b id="vForg">${Math.round(pr.forgiveness * 100)}</b></label><input type="range" id="stForg" min="0" max="100" value="${Math.round(pr.forgiveness * 100)}"></div>
           <div><label>Units</label><select id="stUnits"><option value="imperial">Yards / feet / mph</option><option value="metric">Meters / km/h</option></select></div>
           <div><label>Sound</label><select id="stSound"><option value="1">On</option><option value="0">Off</option></select></div>
+          <div><label>Touch controls</label><select id="stTouch"><option value="auto">Auto — on phones, tablets and the first touch</option><option value="on">Always on</option><option value="off">Off (mouse and keyboard only)</option></select></div>
+          <div><label>Touch layout</label><select id="stHand"><option value="right">Right-handed — action buttons on the right</option><option value="left">Left-handed — action buttons on the left</option></select></div>
+          <div><label>Battery saver</label><select id="stSaver"><option value="auto">Auto — 30 fps behind menus on touch devices</option><option value="on">On — 45 fps in play, 30 fps behind menus</option><option value="off">Off</option></select></div>
+          ${Golf.Touch && Golf.Touch.canFullscreen() ? `<div><label>Screen</label><button class="btn alt" id="stFull" type="button">Toggle fullscreen</button></div>` : ""}
         </div>
         <div class="btns"><button class="btn" id="mSave">Save</button><button class="btn alt" id="mCancel">Cancel</button></div>`, home);
+      if (Golf.Touch) { const T = Golf.Touch.prefs; $("stTouch").value = T.ui; $("stHand").value = T.hand; $("stSaver").value = T.saver; if ($("stFull")) $("stFull").onclick = () => Golf.Touch.toggleFullscreen(); }
       $("stProfile").value = Golf.Clubs.profileKey; $("stUnits").value = cfg.units; $("stSound").value = Golf.Audio.enabled ? "1" : "0"; $("stPutt").value = Golf.Putting.mode || "assisted";
       for (const [id, out, f] of [["stSpeed", "vSpeed", (v) => v + "%"], ["stCons", "vCons", (v) => v], ["stForg", "vForg", (v) => v]]) $(id).oninput = (e) => ($(out).textContent = f(e.target.value));
       $("stProfile").onchange = (e) => { const p = cfg.profiles[e.target.value]; $("stCons").value = Math.round(p.consistency * 100); $("vCons").textContent = $("stCons").value; $("stForg").value = Math.round(p.forgiveness * 100); $("vForg").textContent = $("stForg").value; };
@@ -862,6 +899,7 @@
           speedPct: +$("stSpeed").value, consistency: +$("stCons").value / 100, forgiveness: +$("stForg").value / 100,
           swing: "stick", units: $("stUnits").value, sound: $("stSound").value === "1", puttSpeed: $("stPutt").value,
         });
+        if (Golf.Touch) Golf.Touch.save({ ui: $("stTouch").value, hand: $("stHand").value, saver: $("stSaver").value });
         back ? back() : fromMenu ? this.showHome(canResume) : this.close();
       };
       $("mCancel").onclick = () => (back ? back() : fromMenu ? this.showHome(canResume) : this.close());
@@ -876,7 +914,7 @@
     holeComplete(strokes, title, last) {
       const G = this.g.state;
       this.modal(`<h2>${title}</h2><div class="msub">Hole ${G.hi + 1} · Par ${G.hole.par} · ${strokes} strokes</div>${this.scorecardHTML(G.hi)}
-        <div class="btns">${last ? `<button class="btn" id="mAgain">Play again</button><button class="btn alt" id="mCourses">Choose course</button>` : `<button class="btn" id="mNext">Next hole (Enter)</button>`}</div>`);
+        <div class="btns">${last ? `<button class="btn" id="mAgain">Play again</button><button class="btn alt" id="mCourses">Choose course</button>` : `<button class="btn" id="mNext">Next hole${Golf.Touch && Golf.Touch.on ? "" : " (Enter)"}</button>`}</div>`);
       if (last && G.career) { $("mAgain").textContent = "Finish practice round"; $("mCourses").remove(); $("mAgain").onclick = () => Golf.Career.endPractice(); }
       else if (last) { $("mAgain").onclick = () => this.showSetup(G.courseIdx); $("mCourses").onclick = () => this.g.quitToHome(); }
       else $("mNext").onclick = () => this.g.nextHole();

@@ -31,18 +31,20 @@
 
     init() {
       const P = this.loadPrefs();
-      if (P.swingCal && Golf.Swing) Golf.Swing.cal = P.swingCal;
+      if (P.swingCal && Golf.Swing) Golf.Swing.cal = P.swingCal;   // mouse/trackpad; touch has its own (swingCalTouch), chosen per pointer in bindInput
       Golf.Clubs.bagIds = P.bag || Golf.Clubs.DEFAULT_BAG;
       Golf.Clubs.init("tour");
       Golf.Env.reset();
       const canvas = $("c");
-      Golf.Scene.init(canvas);
+      const GD = Golf.Touch && Golf.Touch.gfxDefaults(P);   // phones/tablets with no saved graphics choice: lighter defaults
+      Golf.Scene.init(canvas, GD ? { aa: GD.gfx.aa !== "off" } : null);
       Golf.Golfer.create(Golf.Scene.scene);
       Golf.Golfer.setStyle(P.style || "scott", (P.looks || {})[P.style || "scott"]);
       Golf.Golfer.setBrand(P.brand || "titleist");
-      Golf.Scene.setGraphics({ quality: P.quality || "standard", ...(P.gfx || {}) });
+      Golf.Scene.setGraphics({ quality: P.quality || (GD && GD.quality) || "standard", ...(P.gfx || (GD && GD.gfx) || {}) });
       Golf.Camera.init(Golf.Scene.camera);
       Golf.UI.init(this);
+      if (Golf.Touch) Golf.Touch.init(this);
       const resize = () => Golf.Scene.resize(window.innerWidth, window.innerHeight);
       window.addEventListener("resize", resize); resize();
       this.bindInput(canvas);
@@ -182,7 +184,7 @@
 
     endIntro() {
       if (G.state !== "intro") return;
-      if (!this.prefs.swingCal && !this.prefs.calHint && G.mode === "round") { this.savePrefs({ calHint: 1 }); setTimeout(() => Golf.UI.toast("Tip: K calibrates your swing", 5000), 1500); }
+      if (!this.prefs.swingCal && !this.prefs.calHint && G.mode === "round") { this.savePrefs({ calHint: 1 }); setTimeout(() => Golf.UI.toast(Golf.Touch && Golf.Touch.on ? "Tip: ◷ Calibrate tunes the timing to your swipe" : "Tip: K calibrates your swing", 5000), 1500); }
       $("skipHint").classList.add("hidden");
       if (G.pendingCut) { const cut = G.pendingCut; G.pendingCut = null; if (this.cutaway(cut)) return; }
       G.state = "address";
@@ -976,9 +978,40 @@
     // ------------------------------------------------------------------ input
     bindInput(canvas) {
       let orbit = null;
+      // touch: up to two fingers. One finger = the same swing / tap-to-target as the mouse; a second finger turns the
+      // gesture into a camera move (drag = orbit, pinch = zoom) and cancels a swing that hasn't committed yet.
+      const fingers = new Map(), ignore = new Set();
+      let cam = null, aimDrag = null;
+      const camStart = () => {
+        const [a, b] = [...fingers.values()], C = Golf.Camera.user;
+        cam = { d0: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2, zoom0: C.zoom };
+      };
+      const camMove = () => {
+        const [a, b] = [...fingers.values()], C = Golf.Camera.user;
+        const d = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+        C.zoom = U.clamp(cam.zoom0 * cam.d0 / d, 0.45, 3);                       // spread = closer, like the mouse wheel
+        C.yaw = U.clamp(C.yaw + (cx - cam.cx) * 0.006, -2.6, 2.6);               // two-finger drag = right-drag orbit
+        C.pitch = U.clamp(C.pitch + (cy - cam.cy) * 0.006, -0.3, 2.5);
+        cam.cx = cx; cam.cy = cy;
+      };
       canvas.addEventListener("contextmenu", (e) => e.preventDefault());
       canvas.addEventListener("pointerdown", (e) => {
         Golf.Audio.ensure();
+        this.lastInput = e.pointerType === "touch" ? "touch" : "mouse";
+        if (e.pointerType === "touch") {
+          fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (fingers.size >= 2) {
+            const S = Golf.Swing, committed = S.phase === "forward" && S.fwd >= (Golf.CONFIG.swing.commitFrac ?? 0.3);
+            if (!committed && S.phase !== "idle") { S.reset(); Golf.Golfer.resetAddress(); canvas.classList.remove("dragging"); }
+            orbit = null; aimDrag = null; G.stick = null;
+            if (committed) { ignore.add(e.pointerId); return; }   // a committed downswing finishes; the extra finger is ignored
+            for (const id of fingers.keys()) ignore.add(id);
+            if (fingers.size === 2) camStart();
+            return;
+          }
+          // the swing / calibration uses the touch timing profile (a thumb swipe is not a mouse drag)
+          if (Golf.Swing.phase === "idle") Golf.Swing.cal = this.prefs.swingCalTouch || null;
+        } else if (Golf.Swing.phase === "idle") Golf.Swing.cal = this.prefs.swingCal || null;
         if (Golf.UI.isOpen()) return;
         if (G.state === "intro") { this.endIntro(); return; }
         if (G.state === "flight") { G.fast = true; return; }
@@ -994,11 +1027,26 @@
           // Shift + left-drag: left/right = draw/fade, up/down = topspin/backspin
           orbit = { x: e.clientX, y: e.clientY, spin: true }; canvas.setPointerCapture(e.pointerId); return;
         }
-        if (G.view === "target") { Golf.UI.toast("Press Space to return to address", 1200); return; }
+        if (G.view === "target") {
+          // touch: in the bird's-eye view, tap = put the target there, drag = move it like a joystick
+          if (e.pointerType === "touch") { aimDrag = { x0: e.clientX, y0: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); return; }
+          Golf.UI.toast("Press Space to return to address", 1200); return;
+        }
         if (G.mode === "mp" && !Golf.Multi.myTurn() && !G.practice) { Golf.UI.toast(Golf.Multi.room && Golf.Multi.room.turn ? `${Golf.Multi.nameOf(Golf.Multi.room.turn)} is playing` : "Waiting…", 1200); return; }
         if (Golf.Swing.pointerDown(e.clientX, e.clientY, performance.now())) { canvas.setPointerCapture(e.pointerId); canvas.classList.add("dragging"); }
       });
       canvas.addEventListener("pointermove", (e) => {
+        if (e.pointerType === "touch" && fingers.has(e.pointerId)) {
+          fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (cam && fingers.size >= 2) { camMove(); return; }
+          if (ignore.has(e.pointerId)) return;
+          if (aimDrag) {
+            const dx = e.clientX - aimDrag.x0, dy = e.clientY - aimDrag.y0;
+            if (Math.hypot(dx, dy) > 12) aimDrag.moved = true;
+            if (aimDrag.moved) G.stick = { f: U.clamp(-dy / 90, -1, 1), r: U.clamp(dx / 90, -1, 1) };
+            return;
+          }
+        }
         if (orbit && orbit.height) {
           orbit.acc = (orbit.acc || 0) + (e.clientY - orbit.y);
           const steps = Math.trunc(orbit.acc / 14);
@@ -1025,6 +1073,15 @@
         if (G.state === "address") Golf.Swing.pointerMove(e.clientX, e.clientY, performance.now(), window.innerHeight);
       });
       const up = (e) => {
+        if (e.pointerType === "touch") {
+          fingers.delete(e.pointerId);
+          if (fingers.size < 2) cam = null;
+          if (ignore.has(e.pointerId)) { ignore.delete(e.pointerId); return; }   // fingers that were part of a camera gesture never swing
+          if (aimDrag) {
+            if (!aimDrag.moved && e.type === "pointerup" && G.view === "target") { const p = Golf.Scene.pick(e.clientX, e.clientY, G.hole); if (p) this.setTarget(p, true); }
+            aimDrag = null; G.stick = null; return;
+          }
+        }
         if (orbit) { orbit = null; return; }
         canvas.classList.remove("dragging");
         if (G.state === "address") Golf.Swing.pointerUp(e.clientX, e.clientY, performance.now());
@@ -1125,12 +1182,13 @@
 
     /** Smoothly move the target with held keys (screen-relative to the aim line). */
     moveTarget(dt) {
-      if (!G.keys || !G.keys.size || !G.target || G.shapeMenu) return;
+      const st = G.stick;   // touch: drag in the target view (analog, -1..1)
+      if ((!G.keys || !G.keys.size) && !st || !G.target || G.shapeMenu) return;
       const b = G.ball, t = G.target, putt = this.club().putter;
       const d = Math.hypot(t.x - b.x, t.y - b.y);
       const speed = putt ? 0.35 + d * 0.035 : d < 70 ? 2 + d * 0.12 : 12 + d * 0.12;   // yds per second (putts and chips: fine control)
-      const f = (G.keys.has("f") ? 1 : 0) - (G.keys.has("b") ? 1 : 0);
-      const r = (G.keys.has("r") ? 1 : 0) - (G.keys.has("l") ? 1 : 0);
+      const f = U.clamp((G.keys.has("f") ? 1 : 0) - (G.keys.has("b") ? 1 : 0) + (st ? st.f : 0), -1, 1);
+      const r = U.clamp((G.keys.has("r") ? 1 : 0) - (G.keys.has("l") ? 1 : 0) + (st ? st.r : 0), -1, 1);
       if (!f && !r) return;
       const dir = { x: Math.sin(G.aim), y: -Math.cos(G.aim) }, right = { x: -dir.y, y: dir.x };
       let nx = t.x + (dir.x * f + right.x * r) * speed * dt, ny = t.y + (dir.y * f + right.y * r) * speed * dt;
@@ -1173,7 +1231,7 @@
       const med = (v) => v[Math.floor(v.length / 2)];
       const spread = ts[ts.length - 1] - ts[0];
       const cal = { tempo: U.clamp(med(ts), 0.12, 0.6), path: U.clamp(med(as), -0.12, 0.12), spread, at: Date.now() };
-      this.savePrefs({ swingCal: cal }); Golf.Swing.cal = cal; G.calib = null; Golf.UI.calibHud(null);
+      this.savePrefs(this.lastInput === "touch" ? { swingCalTouch: cal } : { swingCal: cal }); Golf.Swing.cal = cal; G.calib = null; Golf.UI.calibHud(null);
       const pace = cal.tempo < 0.2 ? "quick" : cal.tempo > 0.38 ? "smooth and slow" : "even";
       Golf.UI.toast(`Calibrated: ${pace} tempo (${Math.round(cal.tempo * 1000)} ms downswing)${Math.abs(cal.path) > 0.02 ? `, drift ${cal.path > 0 ? "right" : "left"} corrected` : ""}. ${spread > 0.18 ? "Your timing varied a lot — recalibrate any time." : ""}`, 4200);
     },
@@ -1182,7 +1240,7 @@
     togglePractice() {
       G.practice = !G.practice;
       Golf.UI.practiceBadge(G.practice);
-      Golf.UI.toast(G.practice ? "Practice swing mode — swings won't hit the ball (C to exit)" : "Practice mode off — next swing is for real", 2400);
+      Golf.UI.toast(G.practice ? `Practice swing mode — swings won't hit the ball (${Golf.Touch && Golf.Touch.on ? "∿" : "C"} to exit)` : "Practice mode off — next swing is for real", 2400);
     },
 
     cycleType(d) {
@@ -1243,6 +1301,7 @@
 
     // ------------------------------------------------------------------ loop
     loop(now) {
+      if (Golf.Touch && Golf.Touch.skipFrame(now)) { requestAnimationFrame((t) => this.loop(t)); return; }   // battery saver (menus over the game)
       const rawDt = (now - this.last) / 1000, dt = Math.min(0.05, rawDt); this.last = now;
       requestAnimationFrame((t) => this.loop(t));
       if (rawDt < 0.25 && !document.hidden) Golf.Scene.perfTick(rawDt);

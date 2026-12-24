@@ -10,6 +10,35 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Playing on a phone or tablet (v26)
+
+Open the same address in **Safari (iPhone/iPad)** or **Chrome (Android)**: <https://anishnadella-stack.github.io/backyardgolf/>. Nothing to install. It is the same game: same physics, courses, career, shop and saves.
+
+- **Orientation:** menus work in portrait and landscape. A round reads best in **landscape**; portrait is fully playable, and a small dismissible hint suggests rotating. Rotating mid-round keeps your hole, ball and score.
+- **Add to Home Screen** (Safari share menu / Chrome menu) to get the game without the browser bars. iPhone Safari has no fullscreen API; Android Chrome and iPad can use **Settings → Screen → Toggle fullscreen**.
+- **Sound** starts after your first tap (browsers require a touch before audio).
+
+### Touch controls
+
+| Action | Touch |
+|---|---|
+| **Swing** | Put a finger on the course, **swipe down** (backswing length = power), then **push up** through where you started. It is the same stick swing as the mouse, so downswing tempo and straightness still grade the shot (Perfect / Fast / Pushed…). Lifting in the backswing cancels; past ~30% of the downswing it still hits. |
+| **Putt** | Same gesture, shorter: swipe length = stroke length (the meter shows it), push up smoothly. Putts have their own, more forgiving timing. |
+| **Aim** | **Tap the course** to put the target there, tap the 🗺 minimap, or **hold ◀ ▲ ▼ ▶** to move it. **◎** opens the bird's-eye view: tap to place the target, drag to slide it. |
+| **Camera** | **Two fingers**: drag to look around, pinch to zoom. **⌖** resets. A second finger during a backswing cancels the swing, so camera moves never hit the ball. |
+| **Clubs / shot type** | **‹ ›** on the club card (tap the card for the whole bag); tap the shot-type bar to cycle punch, pitch, chip, flop, spinner, stinger, splash. |
+| **Shot shape** | **↻ Shape**, then drag on the course (←→ draw/fade, ↑↓ top/backspin; height bar in the panel). Tap ↻ again to finish. |
+| **Other** | **∿** practice swings · **◷** calibrate your swipe timing (8 swings, stored separately from mouse calibration) · **⚑** flagstick and **◌** (hold) putt preview on the green · tap during flight to fast-forward · ▤ scorecard · ▦ green read · ⟲ replay · ⚙ settings · ☰ menu/pause. |
+
+**Settings:**
+- **Touch controls:** Auto / Always / Off.
+- **Touch layout:** right- or left-handed. Left-handed puts the action buttons on the left.
+- **Battery saver:** Auto (30 fps behind menus on touch devices) / On / Off.
+
+These three are stored on the device only.
+
+**Graphics on phones:** the first run uses lighter defaults: about 1.25× render scale on high-DPI screens, no MSAA, medium shadows. Dynamic resolution can drop to 50% when frames run slow. Everything stays adjustable in Settings → Graphics, and a saved choice is never overridden.
+
 ## How to play
 
 Each hole opens with a flyover; click or press Space to skip it. The **⌨ Controls** button (top-left, or press H) opens a small panel listing every control.

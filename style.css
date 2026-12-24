@@ -696,3 +696,155 @@ body.shopWide #modal { width: min(1320px, 97vw); max-height: 94vh; padding: 18px
 .psCard { min-height: 212px; }
 .psCardTop { gap: 4px; } .psFlag { white-space: nowrap; }
 .recDot { color: #ff4d4d; font-weight: 900; margin-left: 6px; }
+
+/* ===================================================================================
+ * v26 — mobile & touch. The same HUD and menus, re-laid-out for small screens and
+ * fingers. Desktop is unchanged: safe-area insets are 0 there and every phone rule sits
+ * behind body.touch or a small-screen media query.
+ * =================================================================================== */
+:root { --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px); --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px); }
+html, body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { -webkit-tap-highlight-color: transparent; }
+button, select, input, .hbtn, .clubMain, [data-act] { touch-action: manipulation; }   /* no double-tap-zoom delay on controls */
+
+/* safe areas (notch, Dynamic Island, home indicator) */
+#hudHole { top: calc(18px + var(--sat)); left: calc(18px + var(--sal)); }
+#hudEnv { top: calc(18px + var(--sat)); }
+#hudMap { top: calc(18px + var(--sat)); right: calc(18px + var(--sar)); }
+#hudClub { left: calc(18px + var(--sal)); bottom: calc(18px + var(--sab)); }
+#hudSwing { bottom: calc(22px + var(--sab)); }
+#dialWrap { right: calc(26px + var(--sar)); bottom: calc(22px + var(--sab)); }
+.ctrlBtn { left: calc(18px + var(--sal)); top: calc(92px + var(--sat)); }
+#overlay { padding: var(--sat) var(--sar) var(--sab) var(--sal); box-sizing: border-box; }
+#modal { max-height: 90vh; max-height: calc(90dvh - var(--sat) - var(--sab)); overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; box-sizing: border-box; }
+.logo { font-size: clamp(28px, 9vw, 46px); }
+body.atHome.attractOn .logo { font-size: clamp(34px, 11vw, 64px); }
+
+/* ---------------- touch layout ---------------- */
+body.touch kbd, body.touch .keyhint, body.touch .rel kbd { display: none; }
+body.touch .keys kbd, body.touch #tutorial kbd { display: inline-block; }
+body.touch #c { cursor: default; }
+body.touch button:active, body.touch .hbtn:active, body.touch .clubMain:active, body.touch .tb.down { filter: brightness(1.3); transform: scale(.96); }
+body.touch .icon { width: 40px; height: 40px; font-size: 17px; }
+body.touch .arr { width: 44px; }
+body.touch #btnControls { padding: 7px 12px; }
+
+#touchBar { position: absolute; z-index: 4; right: calc(12px + var(--sar)); top: 50%; transform: translateY(-50%); display: flex; gap: 8px; align-items: center; pointer-events: none; }
+body.lefty #touchBar { right: auto; left: calc(12px + var(--sal)); flex-direction: row-reverse; }
+#touchBar > * { pointer-events: auto; }
+#touchBar.idle .tbPad, #touchBar.idle .tbCol .tb:not([data-act="cam"]):not([data-act="practice"]) { opacity: .35; pointer-events: none; }
+.tb { background: rgba(10,16,14,.62); border: 1px solid rgba(255,255,255,.14); color: #eef3f0; border-radius: 12px; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  min-width: 44px; min-height: 44px; display: grid; place-items: center; font-size: 18px; font-weight: 800; line-height: 1; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.tb small { display: block; font-size: 9px; letter-spacing: .4px; margin-top: 2px; color: #b9c8bf; font-weight: 800; }
+.tb.on { background: #1f8a52; border-color: #45d483; } .tb.on small { color: #fff; }
+.tbPad { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); gap: 4px; }
+.tbPad .up { grid-area: 1 / 2; } .tbPad .left { grid-area: 2 / 1; } .tbPad .mid { grid-area: 2 / 2; border-radius: 50%; } .tbPad .right { grid-area: 2 / 3; } .tbPad .down { grid-area: 3 / 2; }
+.tbCol { display: grid; grid-template-columns: repeat(2, 54px); gap: 4px; }
+.tbCol .tb { min-height: 46px; font-size: 16px; }
+#game:not(.ctx-putt) #touchBar .puttOnly { display: none; }
+#game.ctx-putt #touchBar .notPutt { display: none; }
+
+#rotateHint { position: absolute; z-index: 6; left: 50%; transform: translateX(-50%); top: calc(64px + var(--sat)); width: min(360px, 92vw); box-sizing: border-box;
+  display: flex; align-items: center; gap: 10px; background: rgba(10,16,14,.9); border: 1px solid rgba(255,213,74,.5); border-radius: 12px; padding: 8px 10px; font-size: 13px; font-weight: 700; }
+#rotateHint .rhIcon { font-size: 22px; color: var(--gold); animation: rhSpin 2.4s ease-in-out infinite; }
+#rotateHint button { margin-left: auto; min-width: 36px; min-height: 36px; border-radius: 50%; background: rgba(255,255,255,.08); }
+@keyframes rhSpin { 0%, 60% { transform: rotate(0); } 80%, 100% { transform: rotate(90deg); } }
+
+/* ---------------- small screens (phones) ---------------- */
+/* shared: tighter HUD, nothing wider than the screen */
+@media (max-width: 900px), (max-height: 540px) {
+  #modal { padding: 16px 14px; width: min(940px, 100%); border-radius: 10px; }
+  #modal h2 { font-size: 19px; }
+  .homeBtns { grid-template-columns: 1fr; }
+  #tutorial { max-height: 70vh; overflow: auto; }
+  #ctrlPanel { width: min(360px, calc(100vw - 36px)); max-height: 60vh; overflow: auto; }
+  #reliefPanel { width: min(460px, calc(100vw - 24px)); max-height: 80vh; overflow: auto; box-sizing: border-box; }
+  #careerHud, #pressMeter { transform: scale(.82); transform-origin: top left; }
+  #pressMeter { transform-origin: top right; }
+  #mpChat { width: min(290px, 60vw); }
+  #holeOut b { font-size: clamp(30px, 9vw, 54px); }
+  #lowerThird b { font-size: 18px; } #lowerThird span { font-size: 13px; }
+}
+
+/* phone landscape: short screen — hole card and env pill shrink, map buttons go two-up, club card compacts */
+@media (max-height: 540px) {
+  #hudHole { transform: scale(.74); transform-origin: top left; top: calc(8px + var(--sat)); left: calc(10px + var(--sal)); }
+  #hudEnv { top: calc(8px + var(--sat)); transform: translateX(-50%) scale(.78); transform-origin: top center; padding: 3px 12px 3px 4px; }
+  #hudEnv .dim { display: none; }
+  #hudMap { top: calc(8px + var(--sat)); right: calc(10px + var(--sar)); gap: 4px; }
+  #hudMap .iconRow { display: grid; grid-template-columns: repeat(4, auto); gap: 4px; }
+  #minimap { max-height: calc(100vh - 140px); width: auto; }
+  .ctrlBtn { top: calc(64px + var(--sat)); left: calc(10px + var(--sal)); }
+  #hudClub { transform: scale(.8); transform-origin: bottom left; left: calc(10px + var(--sal)); bottom: calc(8px + var(--sab)); }
+  #hudSwing { bottom: calc(8px + var(--sab)); }
+  .pmeter { width: min(420px, 38vw); }
+  #swingHint { font-size: 11px; max-width: 46vw; text-align: center; }
+  #toast { top: calc(56px + var(--sat)); max-width: 70vw; text-align: center; }
+  #result { transform: translateY(-50%) scale(.82); transform-origin: left center; left: calc(10px + var(--sal)); }
+  #replayBar { bottom: calc(70px + var(--sab)); }
+  #skipHint { bottom: calc(70px + var(--sab)); }
+  #calibHud { bottom: calc(80px + var(--sab)); }
+  #practiceBadge { top: calc(50px + var(--sat)); }
+  #spinPanel { bottom: auto; top: calc(70px + var(--sat)); left: calc(10px + var(--sal)); transform: scale(.85); transform-origin: top left; }
+  #dialWrap { transform: scale(.75); transform-origin: bottom right; right: calc(12px + var(--sar)); bottom: calc(8px + var(--sab)); }
+  body.touch #dialWrap { right: auto; left: 50%; bottom: calc(60px + var(--sab)); transform: translateX(-50%) scale(.7); transform-origin: bottom center; }
+  #touchBar { transform: translateY(-50%) scale(.86); transform-origin: right center; top: 54%; }
+  body.lefty #touchBar { transform-origin: left center; }
+  #tutorial { top: 50%; width: min(480px, 70vw); padding: 12px 14px; }
+}
+
+/* phone portrait: narrow — HUD stacks; env pill drops under the hole card */
+@media (max-width: 640px) and (min-height: 541px) {
+  #hudHole { transform: scale(.8); transform-origin: top left; top: calc(8px + var(--sat)); left: calc(8px + var(--sal)); }
+  #hudEnv { top: calc(70px + var(--sat)); left: calc(8px + var(--sal)); transform: scale(.8); transform-origin: top left; padding: 3px 10px 3px 4px; }
+  #hudEnv .dim { display: none; }
+  #hudMap { top: calc(8px + var(--sat)); right: calc(8px + var(--sar)); gap: 4px; }
+  #hudMap .iconRow { display: grid; grid-template-columns: repeat(4, auto); gap: 4px; }
+  #minimap { max-width: 42vw; height: auto; }
+  .ctrlBtn { top: calc(124px + var(--sat)); left: calc(8px + var(--sal)); }
+  #hudClub { transform: scale(.84); transform-origin: bottom left; left: calc(8px + var(--sal)); bottom: calc(8px + var(--sab)); }
+  #hudSwing { bottom: calc(150px + var(--sab)); }
+  .pmeter { width: calc(100vw - 40px); }
+  #swingHint { font-size: 11px; max-width: 90vw; text-align: center; }
+  #toast { top: calc(130px + var(--sat)); max-width: 86vw; text-align: center; }
+  #result { left: 50%; right: auto; top: calc(130px + var(--sat)); transform: translateX(-50%) scale(.9); transform-origin: top center; width: min(270px, 86vw); }
+  #replayBar, #skipHint { bottom: calc(210px + var(--sab)); }
+  #calibHud { bottom: calc(220px + var(--sab)); max-width: 92vw; }
+  #spinPanel { bottom: calc(200px + var(--sab)); left: calc(8px + var(--sal)); }
+  #dialWrap { transform: scale(.72); transform-origin: bottom right; right: calc(8px + var(--sar)); bottom: calc(196px + var(--sab)); }
+  #touchBar { top: auto; bottom: calc(10px + var(--sab)); transform: scale(.86); transform-origin: bottom right; flex-direction: column; align-items: flex-end; }
+  body.lefty #touchBar { transform-origin: bottom left; align-items: flex-start; flex-direction: column; }
+  body.touch #hudClub { max-width: calc(100vw - 210px); }
+  body.atHome.attractOn #modal { margin-left: 0; max-width: 100%; }
+  body.atHome.attractOn .home { text-align: center; }
+  body.atHome.attractOn .hbtn { text-align: center; justify-content: center; padding-left: 18px; }
+}
+/* v26 layout fixes found in phone/tablet screenshots */
+@media (max-width: 900px), (max-height: 540px) {
+  #hudMap .menuBtn { font-size: 0; width: 40px; padding: 0; }
+  #hudMap .menuBtn::before { content: "☰"; font-size: 17px; }
+  .logo { font-size: clamp(22px, 7vw, 46px); letter-spacing: clamp(2px, 1vw, 6px); }
+}
+@media (max-width: 1100px) and (min-height: 541px) and (min-width: 641px) {
+  #hudEnv { top: calc(76px + var(--sat)); }           /* tablets: the env pill sits under the top bar instead of colliding with it */
+  #toast { top: calc(140px + var(--sat)); }
+}
+@media (max-width: 640px) and (min-height: 541px) {
+  body.touch .icon { width: 38px; height: 38px; }
+  #hudMap .menuBtn { width: 38px; }
+  #rotateHint { top: calc(176px + var(--sat)); }
+  #touchBar { top: 50%; bottom: auto; transform: translateY(-50%) scale(.86); transform-origin: right center; }
+  body.lefty #touchBar { transform-origin: left center; }
+}
+@media (max-width: 640px) and (min-height: 541px) {
+  #hudEnv { top: calc(92px + var(--sat)); }
+  .ctrlBtn { top: calc(146px + var(--sat)); }
+  #toast { top: calc(150px + var(--sat)); }
+  #rotateHint { top: calc(196px + var(--sat)); }
+}
+@media (max-width: 640px), (max-height: 540px) { body.atHome.attractOn #attractCap { display: none; } }   /* phones: the "now showing" caption would sit on the menu */
+/* touch: menu tabs and chips get finger-sized hit areas (layout otherwise unchanged) */
+body.touch .crTab, body.touch .psCat, body.touch .seg button, body.touch .opt, body.touch .mini, body.touch #modal .btn { min-height: 40px; }
+body.touch .crTab { padding: 8px 12px; }
+body.touch #modal select, body.touch #modal input[type="text"], body.touch #modal input[type="email"], body.touch #modal input[type="password"] { min-height: 40px; font-size: 16px; }   /* 16px stops iOS zooming into focused inputs */
+body.touch input[type="range"] { min-height: 32px; }
