@@ -50,7 +50,17 @@
       on: (p, cb) => D.onValue(R(p), (s) => cb(s.val())),
       onDisconnectSet: (p, v) => D.onDisconnect(R(p)).set(v),
       serverTime: () => D.serverTimestamp(),
-      signInGoogle: () => Au.signInWithPopup(auth, new Au.GoogleAuthProvider()),
+      signInGoogle: async () => {
+        const prov = new Au.GoogleAuthProvider(); prov.setCustomParameters({ prompt: "select_account" });
+        // Home-screen web apps on iOS can't open popups: go straight to the redirect flow there.
+        const standalone = navigator.standalone === true || (window.matchMedia && matchMedia("(display-mode: standalone)").matches);
+        if (standalone) { sessionStorage.setItem("bn.gRedirect", "1"); return Au.signInWithRedirect(auth, prov); }
+        try { return await Au.signInWithPopup(auth, prov); }
+        catch (e) {
+          if (/popup-blocked|operation-not-supported-in-this-environment|web-storage-unsupported/.test(e && e.code || "")) { sessionStorage.setItem("bn.gRedirect", "1"); return Au.signInWithRedirect(auth, prov); }
+          throw e;
+        }
+      },
       signInEmail: (e, pw) => Au.signInWithEmailAndPassword(auth, e, pw),
       signUpEmail: async (e, pw, name) => { const c = await Au.createUserWithEmailAndPassword(auth, e, pw); if (name) await Au.updateProfile(c.user, { displayName: name }); Net._fromFb(c.user); return c; },
       signInGuest: () => Au.signInAnonymously(auth),
@@ -58,6 +68,10 @@
       setName: async (name) => { if (auth.currentUser) { await Au.updateProfile(auth.currentUser, { displayName: name }); Net._fromFb(auth.currentUser); } },
       _fromFb(u) { Net._setUser(u ? { uid: u.uid, name: u.displayName || (u.email ? u.email.split("@")[0] : "Guest " + u.uid.slice(0, 4)), email: u.email || null, guest: u.isAnonymous } : null); },
     });
+    if (sessionStorage.getItem("bn.gRedirect")) {   // coming back from a Google redirect sign-in
+      sessionStorage.removeItem("bn.gRedirect");
+      try { await Au.getRedirectResult(auth); } catch (e) { Net.authError = e; }
+    }
     await new Promise((res) => { let first = true; Au.onAuthStateChanged(auth, (u) => { Net._fromFb(u); if (first) { first = false; res(); } }); });
   }
 

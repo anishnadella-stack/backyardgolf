@@ -12,7 +12,9 @@
  *                   pointers / first touch; Settings → Touch controls)
  *  - body.lefty   : action bar on the left (Settings → Touch layout)
  *  - aim pad      : hold ◀ ▲ ▼ ▶ = the WASD target keys (G.keys)
- *  - rotate hint  : portrait rounds suggest landscape (dismissible, never forced)
+ *  - landscape    : the game is built for landscape on phones — a full-screen "rotate your phone" card
+ *                   covers portrait (a small "keep portrait" link stays for the stubborn); Android can lock
+ *                   landscape through fullscreen
  *  - viewport     : visualViewport / orientation changes resize the renderer
  *                   without touching the round state
  *  - battery saver: 30 fps cap while a menu covers the game (auto on touch)
@@ -117,12 +119,15 @@
         b.addEventListener("contextmenu", (e) => e.preventDefault());
       });
 
-      // portrait suggestion: rounds read best in landscape; never forced, dismissible for the session
+      // landscape gate: phones in portrait get a full-screen rotate card (game keeps running underneath)
       const rh = document.createElement("div");
       rh.id = "rotateHint"; rh.className = "hidden";
-      rh.innerHTML = `<span class="rhIcon">⟳</span><span>Rotate to landscape for the best view of the hole</span><button id="rhX" aria-label="Dismiss">✕</button>`;
-      $("game").appendChild(rh);
+      rh.innerHTML = `<div class="rhCard"><div class="rhPhone"><i></i></div><b>Turn your phone sideways</b><span>Backyard Golf is made for landscape.</span>
+        ${this.canFullscreen() ? `<button class="btn" id="rhFull">Play fullscreen landscape</button>` : `<span class="rhTip">Tip: Share → Add to Home Screen for a full-screen game.</span>`}
+        <button class="linkbtn" id="rhX">Keep playing in portrait</button></div>`;
+      document.body.appendChild(rh);
       $("rhX").onclick = (e) => { e.stopPropagation(); this.rotateDismissed = true; rh.classList.add("hidden"); };
+      const rf = $("rhFull"); if (rf) rf.onclick = (e) => { e.stopPropagation(); this.toggleFullscreen(true); };
     },
 
     addr() { const G = this.g.state; return G.state === "address" && Golf.Swing.phase === "idle" && !Golf.UI.isOpen(); },
@@ -157,7 +162,7 @@
       }
       const portrait = window.innerHeight > window.innerWidth * 1.05;
       const rh = $("rotateHint");
-      if (rh) rh.classList.toggle("hidden", !(inRound && portrait && !this.rotateDismissed && window.innerWidth < 760));
+      if (rh) rh.classList.toggle("hidden", !(this.on && portrait && !this.rotateDismissed && Math.min(window.innerWidth, window.innerHeight) < 600));
     },
 
     // ------------------------------------------------------------------ graphics defaults (first run on a phone/tablet only)
@@ -182,11 +187,13 @@
 
     /** Fullscreen where the browser allows it (Android Chrome, iPad); iPhone Safari has no element fullscreen. */
     canFullscreen() { const d = document.documentElement; return !!(d.requestFullscreen || d.webkitRequestFullscreen) && !/iPhone|iPod/.test(navigator.userAgent); },
-    toggleFullscreen() {
+    toggleFullscreen(enterOnly) {
       const d = document.documentElement;
       try {
-        if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
-        else (d.requestFullscreen || d.webkitRequestFullscreen).call(d, { navigationUI: "hide" });
+        if (document.fullscreenElement || document.webkitFullscreenElement) { if (!enterOnly) (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+        const p = (d.requestFullscreen || d.webkitRequestFullscreen).call(d, { navigationUI: "hide" });
+        // Android Chrome can then hold landscape; browsers without orientation lock just stay fullscreen
+        Promise.resolve(p).then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {})).catch(() => {});
       } catch (e) { Golf.UI.toast("Fullscreen isn't available in this browser", 1600); }
     },
 

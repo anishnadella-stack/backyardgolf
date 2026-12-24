@@ -848,3 +848,29 @@ body.touch .crTab, body.touch .psCat, body.touch .seg button, body.touch .opt, b
 body.touch .crTab { padding: 8px 12px; }
 body.touch #modal select, body.touch #modal input[type="text"], body.touch #modal input[type="email"], body.touch #modal input[type="password"] { min-height: 40px; font-size: 16px; }   /* 16px stops iOS zooming into focused inputs */
 body.touch input[type="range"] { min-height: 32px; }
+
+/* ---------- v27: landscape-first phones + Google sign-in ---------- */
+#rotateHint, body #rotateHint { position: fixed; inset: 0; top: 0; left: 0; transform: none; width: auto; z-index: 100; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 50% 35%, #1d3a2a, #07100b 70%); padding: calc(24px + var(--sat)) 24px calc(24px + var(--sab)); border: 0; border-radius: 0; box-shadow: none; }
+#rotateHint.hidden { display: none; }
+#rotateHint .rhCard { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; max-width: 300px; }
+#rotateHint b { font-size: 22px; } #rotateHint .rhCard > span { color: var(--mut); font-size: 14px; }
+#rotateHint .rhTip { font-size: 12px !important; opacity: .8; }
+#rotateHint .btn { margin-top: 8px; min-height: 46px; padding: 0 20px; }
+#rotateHint .linkbtn { margin-top: 6px; font-size: 13px; color: var(--mut); background: none; min-height: 40px; border-radius: 0; }
+#rotateHint .rhPhone { width: 46px; height: 80px; border: 3px solid #fff; border-radius: 10px; position: relative; margin-bottom: 14px; animation: rhTurn 2.6s ease-in-out infinite; }
+#rotateHint .rhPhone i { position: absolute; left: 50%; bottom: 5px; width: 12px; height: 3px; margin-left: -6px; border-radius: 2px; background: #fff; }
+@keyframes rhTurn { 0%, 25% { transform: rotate(0); } 55%, 85% { transform: rotate(-90deg); border-color: var(--acc); } 100% { transform: rotate(0); } }
+
+.signin .siCol { display: flex; flex-direction: column; gap: 9px; }
+.hbtn.gbtn { flex-direction: row; min-height: 52px; font-size: 16px; display: flex; align-items: center; justify-content: center; gap: 10px; background: #fff !important; color: #1f1f1f !important; border-color: #dadce0 !important; font-weight: 700; }
+.gbtn:active { background: #eceff1 !important; }
+.signin .err { grid-column: 1 / -1; min-height: 1em; }
+/* phone landscape: the two sign-in columns sit side by side so nothing needs scrolling */
+@media (max-height: 540px) {
+  .home .signin { max-width: 640px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 22px; margin-top: 10px; align-items: start; }
+  .home .signin .siCol { gap: 7px; }
+  .home .signin input { padding: 8px 10px; }
+  .home .signin .orline { margin: 0; }
+  #modal .home .logo { font-size: clamp(26px, 8vh, 40px); margin-top: 0; }
+}

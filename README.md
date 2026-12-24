@@ -10,7 +10,11 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Signing in (v27)
+Tap **Sign in with Google** on the first screen (or use email, guest, or offline). Your look, swing, bag, settings and round history sync to your account. On iPhone home-screen apps the sign-in opens as a full-page redirect instead of a popup.
+
 ## Playing on a phone or tablet (v26)
+**Play in landscape.** On a phone held upright the game shows a "turn your phone sideways" screen; on Android, *Play fullscreen landscape* goes fullscreen and locks the rotation.
 
 Open the same address in **Safari (iPhone/iPad)** or **Chrome (Android)**: <https://anishnadella-stack.github.io/backyardgolf/>. Nothing to install. It is the same game: same physics, courses, career, shop and saves.
 
