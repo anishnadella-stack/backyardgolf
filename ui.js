@@ -121,8 +121,8 @@
       $("swingHint").innerHTML = Golf.Swing.mode !== "stick" ? "<b>Click</b>: start · set power · hit accuracy"
         : TO ? (G.view === "target" ? "<b>Tap</b> to place the target · <b>drag</b> to move it · <b>◎</b> back to the ball"
           : G.shapeMenu ? "<b>Drag</b> on the course: ←→ draw/fade · ↑↓ top/backspin · <b>↻</b> done"
-          : putt ? "Swipe <b>down</b> for stroke length · push <b>up</b> smoothly · two fingers: camera"
-          : "Swipe <b>down</b> · push <b>up</b> · tap the course to aim · two fingers: camera")
+          : putt ? "<b>↓</b> swipe back for length · <b>↑</b> push through · <b>2 fingers</b> camera"
+          : "<b>↓</b> swipe back · <b>↑</b> push through · <b>2 fingers</b> camera")
         : (G.view === "target" ? "<b>WASD / arrows</b> move target · <b>Space</b> back to the ball" : putt ? "Drag <b>down</b> for stroke length · push <b>up</b> smoothly · <b>Space</b> read from above" : "Drag <b>down</b> · push <b>up</b> · <b>Space</b> target view · hold <b>Shift</b> shape");
     },
 
@@ -886,10 +886,11 @@
           <div><label>Touch controls</label><select id="stTouch"><option value="auto">Auto — on phones, tablets and the first touch</option><option value="on">Always on</option><option value="off">Off (mouse and keyboard only)</option></select></div>
           <div><label>Touch layout</label><select id="stHand"><option value="right">Right-handed — action buttons on the right</option><option value="left">Left-handed — action buttons on the left</option></select></div>
           <div><label>Battery saver</label><select id="stSaver"><option value="auto">Auto — 30 fps behind menus on touch devices</option><option value="on">On — 45 fps in play, 30 fps behind menus</option><option value="off">Off</option></select></div>
+          <div><label>Green read grid</label><select id="stGrid"><option value="1">Full</option><option value="0.45">Subtle</option><option value="0">Slope dots only</option></select></div>
           ${Golf.Touch && Golf.Touch.canFullscreen() ? `<div><label>Screen</label><button class="btn alt" id="stFull" type="button">Toggle fullscreen</button></div>` : ""}
         </div>
         <div class="btns"><button class="btn" id="mSave">Save</button><button class="btn alt" id="mCancel">Cancel</button></div>`, home);
-      if (Golf.Touch) { const T = Golf.Touch.prefs; $("stTouch").value = T.ui; $("stHand").value = T.hand; $("stSaver").value = T.saver; if ($("stFull")) $("stFull").onclick = () => Golf.Touch.toggleFullscreen(); }
+      if (Golf.Touch) { const T = Golf.Touch.prefs; $("stTouch").value = T.ui; $("stHand").value = T.hand; $("stSaver").value = T.saver; const gl = Golf.Scene.gridLevel == null ? 1 : Golf.Scene.gridLevel; $("stGrid").value = gl >= 1 ? "1" : gl > 0 ? "0.45" : "0"; if ($("stFull")) $("stFull").onclick = () => Golf.Touch.toggleImmersive(); }
       $("stProfile").value = Golf.Clubs.profileKey; $("stUnits").value = cfg.units; $("stSound").value = Golf.Audio.enabled ? "1" : "0"; $("stPutt").value = Golf.Putting.mode || "assisted";
       for (const [id, out, f] of [["stSpeed", "vSpeed", (v) => v + "%"], ["stCons", "vCons", (v) => v], ["stForg", "vForg", (v) => v]]) $(id).oninput = (e) => ($(out).textContent = f(e.target.value));
       $("stProfile").onchange = (e) => { const p = cfg.profiles[e.target.value]; $("stCons").value = Math.round(p.consistency * 100); $("vCons").textContent = $("stCons").value; $("stForg").value = Math.round(p.forgiveness * 100); $("vForg").textContent = $("stForg").value; };
@@ -899,7 +900,7 @@
           speedPct: +$("stSpeed").value, consistency: +$("stCons").value / 100, forgiveness: +$("stForg").value / 100,
           swing: "stick", units: $("stUnits").value, sound: $("stSound").value === "1", puttSpeed: $("stPutt").value,
         });
-        if (Golf.Touch) Golf.Touch.save({ ui: $("stTouch").value, hand: $("stHand").value, saver: $("stSaver").value });
+        if (Golf.Touch) { Golf.Scene.setGridLevel(+$("stGrid").value); Golf.Touch.save({ ui: $("stTouch").value, hand: $("stHand").value, saver: $("stSaver").value, grid: Golf.Scene.gridLevel }); }
         back ? back() : fromMenu ? this.showHome(canResume) : this.close();
       };
       $("mCancel").onclick = () => (back ? back() : fromMenu ? this.showHome(canResume) : this.close());

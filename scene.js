@@ -1743,6 +1743,17 @@
         samples.push({ x, y, z: H.heightAt(x, y), pct: sl.pct, dir: sl.dir, ph: Math.random() });
       }
       this.addGridDots(samples, 0.07);
+      this.setGridLevel(this.gridLevel);
+    },
+    /** Read-grid visibility only (1 full · ~0.45 subtle · 0 slope dots only). The slope data, dots and
+     *  putting maths are untouched — this just fades the lines and the dark wash. */
+    setGridLevel(lv) {
+      this.gridLevel = lv == null ? 1 : lv;
+      const k = this.gridLevel;
+      for (const c of this.gridGroup.children) {
+        if (c.isLineSegments) { c.material.opacity = 0.85 * k; c.visible = k > 0.01; }
+        else if (c.isMesh) { c.material.opacity = Math.min(1, 0.35 + k * 0.65); c.visible = k > 0.01; }
+      }
     },
     /** Remove (and free) everything in the read overlay. */
     clearGrid() {

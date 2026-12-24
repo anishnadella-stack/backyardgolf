@@ -10,6 +10,11 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Phone HUD & fullscreen (v28)
+Held sideways, a phone gets its own HUD layout: hole / conditions / buttons along the top, the club card bottom-left, the power or stroke meter bottom-centre, and the aim pad + shot buttons on the right. Menu, scorecard, map, settings, replay, calibrate, controls, grid intensity and fullscreen sit behind **⋯**. Tap the conditions strip for the full read-out.
+- **⛶ Fullscreen** — real fullscreen on Android and iPad (Android also locks landscape). iPhone Safari can't go fullscreen from a web page, so the button switches to *immersive mode* (a trimmed HUD inside Safari). For true full screen on iPhone: Share → **Add to Home Screen** and launch from the icon.
+- **Green read grid** — Full / Subtle / Slope dots only (⋯ sheet or Settings). Only the look changes; the read itself doesn't.
+
 ## Signing in (v27)
 Tap **Sign in with Google** on the first screen (or use email, guest, or offline). Your look, swing, bag, settings and round history sync to your account. On iPhone home-screen apps the sign-in opens as a full-page redirect instead of a popup.
 

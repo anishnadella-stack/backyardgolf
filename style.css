@@ -874,3 +874,117 @@ body.touch input[type="range"] { min-height: 32px; }
   .home .signin .orline { margin: 0; }
   #modal .home .logo { font-size: clamp(26px, 8vh, 40px); margin-top: 0; }
 }
+
+/* ===================================================================================
+ * v28 — phone landscape HUD (body.phoneL = touch layout + landscape + ≤540px tall).
+ * Four regions that never share space:
+ *   top bar ......... hole chip · conditions strip · read / fullscreen / more
+ *   left middle ..... swing result dial (tempo + path), clear of the golfer and ball
+ *   bottom left ..... club card (+ shot type)      bottom centre ... power / stroke meter + hint
+ *   right ........... aim pad + primary shot buttons (secondary ones live in the ⋯ sheet)
+ * Desktop and tablets keep their layouts; everything here sits behind body.phoneL.
+ * =================================================================================== */
+.tOnly, .pOnly { display: none !important; }
+body.touch .tOnly { display: grid !important; }
+body.phoneL .pOnly { display: grid !important; }
+#moreSheet { position: absolute; z-index: 9; top: calc(50px + var(--sat)); right: calc(8px + var(--sar)); background: rgba(8,14,11,.9); border: 1px solid rgba(255,255,255,.14);
+  border-radius: 14px; padding: 8px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+#moreSheet.hidden { display: none; }
+#moreSheet .mGrid { display: grid; grid-template-columns: repeat(5, 66px); gap: 6px; }
+.mItem { min-height: 54px; border-radius: 10px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); color: #eef3f0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; }
+.mItem span { font-size: 18px; line-height: 1; } .mItem small { font-size: 10px; font-weight: 800; color: #c9d6ce; text-align: center; line-height: 1.1; }
+.mItem.on { background: #1f8a52; border-color: #45d483; }
+
+body.phoneL { --edge: 8px; }
+/* ---- top bar ---- */
+body.phoneL #hudHole { transform: none; top: calc(6px + var(--sat)); left: calc(var(--edge) + var(--sal)); height: 38px; border-radius: 8px; box-shadow: none; }
+body.phoneL .hnum { width: 36px; } body.phoneL .hnum small { font-size: 7px; letter-spacing: .5px; } body.phoneL .hnum b { font-size: 19px; }
+body.phoneL .hmeta { padding: 3px 9px; justify-content: center; gap: 1px; background: rgba(10,16,13,.62); }
+body.phoneL .hrow1 { font-size: 12px; } body.phoneL .hrow2 { font-size: 10px; } body.phoneL .hrow3 { display: none; }
+body.phoneL #hudEnv { top: calc(6px + var(--sat)); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 316px - var(--sal) - var(--sar)); height: 38px; box-sizing: border-box;
+  padding: 2px 10px 2px 3px; gap: 0; background: rgba(10,16,13,.62); border-radius: 19px; cursor: pointer; overflow: hidden; }
+body.phoneL .windBox { gap: 3px; padding-right: 7px; } body.phoneL #windArrow { width: 30px; height: 30px; }
+body.phoneL .windBox b { font-size: 12px; white-space: nowrap; } body.phoneL .windBox small { display: none; }
+body.phoneL .envCell { padding: 0 7px; } body.phoneL .envCell small { font-size: 7.5px; letter-spacing: .4px; color: #b8c7be; } body.phoneL .envCell b { font-size: 12px; }
+body.phoneL #hudEnv .dim { display: none; }
+body.phoneL.envMore #hudEnv { height: auto; max-height: none; flex-wrap: wrap; border-radius: 12px; row-gap: 4px; padding: 4px 10px 4px 3px; }
+body.phoneL.envMore #hudEnv .dim { display: block; } body.phoneL.envMore .windBox small { display: block; font-size: 8px; }
+body.phoneL #hudMap { transform: none; top: calc(6px + var(--sat)); right: calc(var(--edge) + var(--sar)); gap: 6px; }
+body.phoneL #hudMap .iconRow { display: flex; gap: 5px; }
+body.phoneL #hudMap .icon { width: 38px; height: 38px; font-size: 16px; background: rgba(10,16,13,.62); border: 1px solid rgba(255,255,255,.12); }
+body.phoneL #hudMap .icon.on { background: #1f8a52; border-color: #45d483; }
+body.phoneL #btnMenu, body.phoneL #btnCard, body.phoneL #btnView, body.phoneL #btnReplay, body.phoneL #btnMapT, body.phoneL #btnSettings { display: none !important; }
+body.phoneL #minimap { max-height: calc(100% - 64px); max-width: 34vw; width: auto; }
+body.phoneL .ctrlBtn { display: none !important; }          /* lives in the ⋯ sheet */
+body.phoneL #toast { top: calc(50px + var(--sat)); max-width: 58vw; font-size: 12px; padding: 5px 12px; }
+body.phoneL #practiceBadge { top: calc(50px + var(--sat)); transform: translateX(-50%) scale(.85); }
+body.phoneL #careerHud { top: calc(50px + var(--sat)); left: calc(var(--edge) + var(--sal)); transform: scale(.7); transform-origin: top left; }
+body.phoneL #pressMeter { top: calc(50px + var(--sat)); transform: scale(.7); transform-origin: top right; }
+
+/* ---- left middle: result dial ---- */
+body.phoneL #dialWrap, body.phoneL.touch #dialWrap { left: calc(var(--edge) + var(--sal)); right: auto; top: 50%; bottom: auto; transform: translateY(-58%) scale(.52); transform-origin: left center; }
+body.phoneL #result { left: calc(var(--edge) + var(--sal)); top: calc(50px + var(--sat)); right: auto; bottom: auto; transform: scale(.66); transform-origin: top left; }
+body.phoneL #game.flying #dialWrap { opacity: .9; }
+
+/* ---- bottom left: club card ---- */
+body.phoneL #hudClub { transform: none; left: calc(var(--edge) + var(--sal)); bottom: calc(6px + var(--sab)); max-width: 200px; }
+body.phoneL .typeBox { padding: 3px 9px 3px; display: flex; align-items: center; justify-content: space-between; gap: 6px; background: rgba(10,16,13,.62); }
+body.phoneL .typesHead { font-size: 8px; } body.phoneL .typeCur { font-size: 12px; padding: 2px 8px; min-height: 26px; }
+body.phoneL .clubCard { background: rgba(10,16,13,.62); box-shadow: none; }
+body.phoneL .clubMain { min-width: 112px; padding: 4px 2px; }
+body.phoneL .clubTop { font-size: 9px; } body.phoneL #clubLoft { display: none; }
+body.phoneL .clubName { font-size: 16px; margin: 0; white-space: nowrap; }
+body.phoneL .clubDist { gap: 7px; font-size: 9px; } body.phoneL .clubDist b { font-size: 11px; } body.phoneL #clubTraj { display: none; }
+body.phoneL .arr { width: 34px; font-size: 22px; }
+
+/* ---- bottom centre: meter between the club card and the controls ---- */
+body.phoneL #hudSwing { transform: none; left: calc(212px + var(--sal)); right: calc(196px + var(--sar)); bottom: calc(6px + var(--sab)); gap: 2px; }
+body.phoneL .pmeter { width: min(420px, 100%); }
+body.phoneL #pNum { font-size: 12px; margin-top: 3px; }
+body.phoneL #swingGrade { font-size: 17px; height: 20px; order: -2; } body.phoneL #swingGrade .sub { font-size: 10px; }
+body.phoneL #swingHint { order: -1; font-size: 10.5px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: rgba(10,16,13,.5); padding: 2px 8px; border-radius: 8px; }
+body.phoneL.hintsDone #swingHint, body.phoneL.immersive #swingHint { display: none; }
+body.phoneL #liveDist { transform: scale(.8); }
+body.phoneL #replayBar, body.phoneL #skipHint { bottom: calc(76px + var(--sab)); }
+body.phoneL #calibHud { bottom: calc(80px + var(--sab)); transform: translateX(-50%) scale(.85); transform-origin: bottom center; }
+body.phoneL #spinPanel { top: calc(50px + var(--sat)); left: calc(var(--edge) + var(--sal)); bottom: auto; transform: scale(.72); transform-origin: top left; }
+
+/* ---- right: aim pad + one column of primary buttons ---- */
+body.phoneL #touchBar { top: auto; bottom: calc(6px + var(--sab)); right: calc(var(--edge) + var(--sar)); transform: none; align-items: flex-end; gap: 6px; }
+body.phoneL.lefty #touchBar { right: auto; left: calc(var(--edge) + var(--sal)); }
+body.phoneL .tbPad { grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px); gap: 4px; }
+body.phoneL .tbCol { grid-template-columns: 48px; gap: 4px; }
+body.phoneL .tbCol .tb { min-height: 42px; font-size: 15px; }
+body.phoneL .tb small { font-size: 8px; letter-spacing: .2px; }
+body.phoneL #touchBar [data-act="calib"] { display: none; }     /* ⋯ sheet */
+body.phoneL.lefty #hudClub { left: auto; right: calc(var(--edge) + var(--sar)); }
+body.phoneL.lefty #hudSwing { left: calc(196px + var(--sal)); right: calc(212px + var(--sar)); }
+body.phoneL.lefty #dialWrap { left: auto; right: calc(var(--edge) + var(--sar)); transform-origin: right center; }
+
+/* Safari with both bars showing (~260–300px tall): a touch tighter */
+body.tinyL #hudSwing { left: calc(196px + var(--sal)); }
+body.tinyL .tbPad { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); }
+body.tinyL .tbCol .tb { min-height: 38px; } body.tinyL .tbCol { grid-template-columns: 46px; }
+body.tinyL #dialWrap { transform: translateY(-60%) scale(.46) !important; }
+
+/* immersive (fullscreen, or iPhone's in-Safari fallback): only the essentials stay up */
+body.phoneL.immersive #hudEnv .envCell:nth-of-type(3), body.phoneL.immersive #hudEnv .dim { display: none; }
+body.phoneL.immersive #hudHole .hmeta, body.phoneL.immersive #hudEnv, body.phoneL.immersive .clubCard, body.phoneL.immersive .typeBox { background: rgba(10,16,13,.45); }
+body.immersive #btnFull { background: #1f8a52; }
+
+/* putting: the read grid, pin label and meter carry the putt — the dial waits until after the stroke */
+body.phoneL #game.ctx-putt .typeBox { display: none; }
+
+/* tablets (touch, tall screens): the conditions pill clears the icon row */
+@media (min-height: 541px) and (max-width: 1280px) { body.touch #hudEnv { top: calc(64px + var(--sat)); } }
+body.phoneL .typesHead { display: none; } body.phoneL .typeBox { justify-content: center; } body.phoneL .typeCur { width: 100%; }
+body.phoneL #toast { white-space: normal; line-height: 1.3; }
+body.phoneL #pNeedLbl { bottom: auto; top: -15px; font-size: 10px; }
+body.phoneL #swingHint { margin-bottom: 13px; }
+body.phoneL.hintsDone #pNeedLbl, body.phoneL.immersive #pNeedLbl { top: -14px; }
+/* career: live board top-right under the icons, pressure meter top-left under the hole chip (the dial keeps the left middle) */
+body.phoneL #careerHud { left: auto; right: calc(var(--edge) + var(--sar)); top: calc(50px + var(--sat)); transform: scale(.6); transform-origin: top right; }
+body.phoneL #pressMeter { right: auto; left: calc(var(--edge) + var(--sal)); top: calc(50px + var(--sat)); transform: scale(.7); transform-origin: top left; }
+body.tinyL #careerHud { transform: scale(.54); }
+body.phoneL #moreSheet { z-index: 25; }
+body.touch .icon.menuBtn { width: auto; padding: 0 12px; white-space: nowrap; }   /* tablets: "☰ Menu" keeps its label without covering the next icon */

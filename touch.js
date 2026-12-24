@@ -37,6 +37,7 @@
       this.g = game;
       try { this.prefs = { ...this.prefs, ...(JSON.parse(localStorage.getItem("backnine.touch") || "{}") || {}) }; } catch (e) { /* storage off */ }
       if (this.mobileGPU() && Golf.Scene) Golf.Scene.dynFloor = 0.5;
+      if (Golf.Scene) Golf.Scene.gridLevel = this.prefs.grid != null ? this.prefs.grid : (this.mobileGPU() ? 0.45 : 1);   // phones default to a subtler read grid
       this.build();
       this.apply();
       // auto: the first real touch switches the touch layout on (touch laptops, tablets with keyboards)
@@ -98,6 +99,32 @@
         </div>`;
       $("game").appendChild(bar);
       this.bar = bar;
+
+      // phone HUD: fullscreen / immersive button + a "more" sheet for the secondary controls
+      const row = document.querySelector("#hudMap .iconRow");
+      if (row) {
+        row.insertAdjacentHTML("beforeend", `<button class="icon tOnly" id="btnFull" title="Fullscreen" aria-label="Fullscreen">⛶</button><button class="icon pOnly" id="btnMore" title="More" aria-label="More controls">⋯</button>`);
+        $("btnFull").onclick = (e) => { e.stopPropagation(); this.toggleImmersive(); };
+        $("btnMore").onclick = (e) => { e.stopPropagation(); this.more(!this.moreOpen); };
+      }
+      const sh = document.createElement("div");
+      sh.id = "moreSheet"; sh.className = "hidden";
+      const M = (act, ico, label) => `<button class="mItem" data-m="${act}"><span>${ico}</span><small>${label}</small></button>`;
+      sh.innerHTML = `<div class="mGrid">
+          ${M("menu", "☰", "Menu")}${M("card", "▤", "Scorecard")}${M("map", "🗺", "Map")}${M("settings", "⚙", "Settings")}
+          ${M("replay", "⟲", "Replay")}${M("calib", "◷", "Calibrate")}${M("grid", "▦", "Grid: Full")}${M("help", "?", "Controls")}
+          ${M("info", "ⓘ", "More info")}${M("full", "⛶", "Fullscreen")}
+        </div>`;
+      $("game").appendChild(sh);
+      sh.addEventListener("pointerdown", (e) => e.stopPropagation());
+      sh.querySelectorAll(".mItem").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const a = b.dataset.m; if (a !== "grid") this.more(false); this.moreAct(a); }));
+      document.addEventListener("pointerdown", (e) => { if (this.moreOpen && !e.target.closest("#moreSheet, #btnMore")) this.more(false); }, true);
+      // tap the conditions strip on a phone for the full read-out
+      const env = $("hudEnv"); if (env) env.addEventListener("click", () => { if (document.body.classList.contains("phoneL")) document.body.classList.toggle("envMore"); });
+      // native fullscreen changes (incl. the browser's own exit gesture) flip immersive mode and re-fit the view
+      const fsc = () => this.fsChanged();
+      document.addEventListener("fullscreenchange", fsc); document.addEventListener("webkitfullscreenchange", fsc);
+      this.fsIcon();
       const hold = { "aim-f": "f", "aim-b": "b", "aim-l": "l", "aim-r": "r" };
       bar.querySelectorAll(".tb").forEach((b) => {
         const act = b.dataset.act;
@@ -130,6 +157,73 @@
       const rf = $("rhFull"); if (rf) rf.onclick = (e) => { e.stopPropagation(); this.toggleFullscreen(true); };
     },
 
+    more(open) {
+      this.moreOpen = !!open;
+      const sh = $("moreSheet"); if (!sh) return;
+      sh.classList.toggle("hidden", !open);
+      $("btnMore") && $("btnMore").classList.toggle("on", !!open);
+      if (open) this.moreLabels();
+    },
+    moreLabels() {
+      const q = (a) => document.querySelector(`#moreSheet [data-m="${a}"]`);
+      const lv = Golf.Scene.gridLevel == null ? 1 : Golf.Scene.gridLevel;
+      q("grid").querySelector("small").textContent = "Grid: " + (lv >= 1 ? "Full" : lv > 0 ? "Subtle" : "Dots only");
+      q("calib").querySelector("small").textContent = this.g.state.calib ? "Stop calibrating" : "Calibrate";
+      q("info").classList.toggle("on", document.body.classList.contains("envMore"));
+      const imm = document.body.classList.contains("immersive");
+      q("full").querySelector("small").textContent = imm ? "Exit fullscreen" : (this.canFullscreen() ? "Fullscreen" : "Immersive");
+    },
+    moreAct(a) {
+      const click = (id) => { const b = $(id); if (b) b.click(); };
+      if (a === "menu") click("btnMenu");
+      else if (a === "card") click("btnCard");
+      else if (a === "map") click("btnMapT");
+      else if (a === "settings") click("btnSettings");
+      else if (a === "replay") click("btnReplay");
+      else if (a === "help") click("btnControls");
+      else if (a === "calib") this.tap("calib");
+      else if (a === "info") document.body.classList.toggle("envMore");
+      else if (a === "full") this.toggleImmersive();
+      else if (a === "grid") { const lv = Golf.Scene.gridLevel == null ? 1 : Golf.Scene.gridLevel; Golf.Scene.setGridLevel(lv >= 1 ? 0.45 : lv > 0 ? 0 : 1); this.save({ grid: Golf.Scene.gridLevel }); this.moreLabels(); }
+    },
+    /** Fullscreen button: real Fullscreen API where the browser has it (Android, iPad, desktop);
+     *  iPhone Safari has none, so "immersive" trims the HUD to the essentials inside Safari's viewport. */
+    toggleImmersive() {
+      const fsNow = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      if (fsNow) { this.softImmersive = false; const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); Promise.resolve(p).then(() => this.fsChanged()).catch(() => this.fsChanged()); return; }
+      if (this.canFullscreen()) {
+        try {
+          const d = document.documentElement, p = (d.requestFullscreen || d.webkitRequestFullscreen).call(d, { navigationUI: "hide" });
+          Promise.resolve(p).then(() => { this.fsChanged(); if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(() => {}); }).catch(() => this.soft(true));
+          return;
+        } catch (e) { /* fall through to immersive */ }
+      }
+      this.soft(!this.softImmersive);
+    },
+    soft(on) {
+      this.softImmersive = on;
+      document.body.classList.toggle("immersive", on);
+      if (on && !this.standalone() && !this.toldA2HS) {
+        this.toldA2HS = true;
+        Golf.UI.toast("Immersive mode on. For true full screen on iPhone: Share → Add to Home Screen, then play from the icon.", 5200);
+      }
+      this.fsIcon(); this.onViewport();
+    },
+    fsChanged() {
+      const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      if (!fs && this._wasFs) this.softImmersive = false;
+      this._wasFs = fs;
+      document.body.classList.toggle("immersive", fs || !!this.softImmersive);
+      this.onViewport(); setTimeout(() => this.onViewport(), 350); this.fsIcon();
+    },
+    standalone() { return navigator.standalone === true || mq("(display-mode: standalone)") || mq("(display-mode: fullscreen)"); },
+    fsIcon() {
+      const b = $("btnFull"); if (!b) return;
+      const on = document.body.classList.contains("immersive");
+      b.textContent = on ? "⤡" : "⛶"; b.classList.toggle("on", on);
+      b.title = on ? "Exit fullscreen" : (this.canFullscreen() ? "Fullscreen" : "Immersive mode");
+    },
+
     addr() { const G = this.g.state; return G.state === "address" && Golf.Swing.phase === "idle" && !Golf.UI.isOpen(); },
     canAim() { return this.addr() && !this.g.state.shapeMenu; },
 
@@ -149,6 +243,13 @@
       const G = this.g && this.g.state; if (!G || !this.bar) return;
       const inRound = this.on && !!G.hole && !G.atHome && G.mode !== "attract" && !document.body.classList.contains("atHome");
       const show = inRound && ["address", "rest", "flight"].includes(G.state) && !Golf.UI.isOpen();
+      const W = window.innerWidth, H = window.innerHeight;
+      document.body.classList.toggle("phoneL", this.on && H <= 540 && W > H);
+      document.body.classList.toggle("tinyL", this.on && H <= 300 && W > H);      // Safari with both bars showing
+      document.body.classList.toggle("puttMode", !!(G.hole && this.g.club && this.g.club().putter));
+      if (G.lastShot && G.lastShot !== this._lastShot) { this._lastShot = G.lastShot; this.shots = (this.shots || 0) + 1; }
+      document.body.classList.toggle("hintsDone", (this.shots || 0) >= 3);   // the gesture hint steps aside once the player has the hang of it
+      if (this.moreOpen && (!inRound || Golf.UI.isOpen())) this.more(false);
       this.bar.classList.toggle("hidden", !show);
       this.bar.classList.toggle("idle", G.state !== "address");
       if (show) {
