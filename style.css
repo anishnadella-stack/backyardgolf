@@ -988,3 +988,39 @@ body.phoneL #pressMeter { right: auto; left: calc(var(--edge) + var(--sal)); top
 body.tinyL #careerHud { transform: scale(.54); }
 body.phoneL #moreSheet { z-index: 25; }
 body.touch .icon.menuBtn { width: auto; padding: 0 12px; white-space: nowrap; }   /* tablets: "☰ Menu" keeps its label without covering the next icon */
+
+/* ---------- v29: interactive tutorial coach card ---------- */
+#coach { position: absolute; z-index: 12; left: calc(16px + var(--sal)); top: calc(170px + var(--sat)); width: min(340px, 40vw); box-sizing: border-box;
+  background: rgba(8,14,11,.9); border: 1px solid var(--acc); border-radius: 12px; padding: 10px 12px; box-shadow: 0 8px 26px rgba(0,0,0,.4);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); overflow: auto; }
+#coach.hidden { display: none; }
+#coach .cTop { display: flex; justify-content: space-between; align-items: center; }
+#coach .cStep { color: var(--acc); font-size: 10px; font-weight: 800; letter-spacing: 1px; }
+#coach .cX { background: none; border: 0; color: #b8c7be; font-size: 11px; font-weight: 700; min-height: 30px; padding: 0 4px; cursor: pointer; }
+#coach h3 { margin: 2px 0 4px; font-size: 16px; } #coach p { margin: 0 0 6px; font-size: 13px; line-height: 1.4; color: #dfe9e3; }
+#coach .cOk { background: rgba(31,138,82,.35); border: 1px solid #45d483; border-radius: 8px; padding: 5px 8px; font-size: 12.5px; margin-bottom: 6px; }
+#coach .cOk.hidden { display: none; }
+#coach .cBtns { display: flex; gap: 10px; align-items: center; }
+#coach .cBtns .hidden { display: none; }
+#coach .btn.small { min-height: 34px; padding: 0 16px; }
+#coach .linkbtn { background: none; border: 0; color: #b8c7be; font-size: 12px; min-height: 34px; cursor: pointer; text-decoration: underline; }
+.coachHi { position: relative; animation: coachPulse 1.2s ease-in-out infinite; z-index: 3; }
+@keyframes coachPulse { 0%, 100% { box-shadow: 0 0 0 2px #ffd54a, 0 0 0 0 rgba(255,213,74,.6); } 50% { box-shadow: 0 0 0 3px #ffd54a, 0 0 0 9px rgba(255,213,74,0); } }
+body.inTutorial #tutorial { display: none !important; }
+/* phone landscape: the card sits in the left column between the hole chip and the club card */
+body.phoneL #coach { left: calc(var(--edge) + var(--sal)); top: calc(50px + var(--sat)); width: min(300px, 36vw); max-height: calc(100% - 152px - var(--sat) - var(--sab)); padding: 7px 10px; border-radius: 10px; }
+body.phoneL #coach h3 { font-size: 13.5px; margin: 0 0 2px; } body.phoneL #coach p { font-size: 11.5px; line-height: 1.35; margin-bottom: 4px; }
+body.phoneL #coach .cOk { font-size: 11px; padding: 3px 7px; margin-bottom: 4px; }
+body.phoneL #coach .btn.small, body.phoneL #coach .linkbtn, body.phoneL #coach .cX { min-height: 30px; }
+body.phoneL.inTutorial #dialWrap { left: 50%; top: calc(64px + var(--sat)); transform: translateX(-50%) scale(.42); transform-origin: top center; }
+body.phoneL.inTutorial #result { left: auto; right: calc(var(--edge) + var(--sar)); top: calc(50px + var(--sat)); transform: scale(.6); transform-origin: top right; }
+body.phoneL.inTutorial #careerHud { display: none; }
+body.phoneL.lefty #coach { left: auto; right: calc(var(--edge) + var(--sar)); }
+body.inTutorial #toast { top: auto; bottom: calc(96px + var(--sab)); }
+body.phoneL.inTutorial #toast { bottom: calc(86px + var(--sab)); }
+/* read-only overlays never swallow a swipe that starts on them */
+#practiceBadge, #toast, #dialWrap, #holeOut:not(.clickable), #liveDist, #pNeedLbl { pointer-events: none; }
+/* the card's buttons stay visible even when its text needs scrolling */
+#coach .cBtns { position: sticky; bottom: -10px; background: rgba(8,14,11,.96); margin: 0 -12px -10px; padding: 4px 12px 6px; }
+body.phoneL #coach .cBtns { bottom: -7px; margin: 0 -10px -7px; padding: 2px 10px 4px; }
+body.phoneL.puttMode #coach { max-height: calc(100% - 118px - var(--sat) - var(--sab)); }

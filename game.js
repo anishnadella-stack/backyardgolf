@@ -86,7 +86,7 @@
       Golf.UI.close();
       if (opts.mp) return;                 // multiplayer: the room tells us which hole to load
       this.loadHole(G.order[0]);
-      if (!this.prefs.tutorialDone) setTimeout(() => Golf.UI.tutorial(), 600);
+
     },
     /** Weather for the hole about to be played: rounds can change part-way (setup.wxChange = { at: holes played, to }). */
     weatherNow() {
@@ -201,12 +201,16 @@
       this.loadHole(G.order ? G.order[G.roundPos] : G.hi + 1);
     },
 
+    /** Tutorial: the putt dropped — put the ball back near the cup so the scene stays live under the last card. */
+    toAddressAfterTutorialHole() { setTimeout(() => { if (G.tutorial && G.hole) Golf.Tutorial.toGreen(); }, 900); },
+
     roundOver() {
       if (G.career && G.career.match && Golf.Career.matchDecided()) return true;
       return G.order ? G.roundPos >= G.order.length - 1 : G.hi >= 8;
     },
 
     finishHole(strokes, pickedUp) {
+      if (G.tutorial) { Golf.Tutorial.holed(strokes); this.toAddressAfterTutorialHole(); return; }   // nothing is scored in the tutorial
       if (G.mode === "attract") { setTimeout(() => this.attractNext(), 1500); return; }
       G.scores[G.hi] = strokes;
       if (G.mode === "mp") {
@@ -847,6 +851,7 @@
       if (G.hole && !G.atHome) Golf.UI.showPause(); else Golf.UI.showHome();
     },
     quitToHome(fromCareer) {
+      if (Golf.Tutorial && Golf.Tutorial.active) return Golf.Tutorial.exit(false);   // tidies the coach card, then comes back here
       if (G.career && !fromCareer && Golf.Career.abandon()) return;   // career: sim the rest / end practice
       Golf.Env.weather = "clear"; Golf.Scene.setWeather("clear");
       if (Golf.Multi && Golf.Multi.code) { Golf.Multi.leave(true); }

@@ -512,6 +512,7 @@
       $("hPractice").onclick = () => this.showPractice();
       $("hSettings").onclick = () => this.showSettingsHub(false);
       const ar = $("hArcade"); if (ar) ar.onclick = () => Golf.Career.arcadeHub("free");
+      if (Golf.Tutorial && Golf.Tutorial.shouldOffer()) setTimeout(() => { if (document.querySelector("#modal .home")) Golf.Tutorial.offer(); }, 700);
       let cap = $("attractCap"); if (!cap) { cap = document.createElement("div"); cap.id = "attractCap"; $("overlay").appendChild(cap); }
     },
     /** Small "signed in as" line on the home screen. */
@@ -558,11 +559,13 @@
           <button class="hbtn" id="pTop"><b>Topgolf</b><small>Hitting bays, glowing target rings, points</small></button>
           <button class="hbtn" id="pTpi"><b>Titleist Performance Institute</b><small>Pristine turf, full launch-monitor read-out</small></button>
           <button class="hbtn" id="pGreen"><b>Putting Green</b><small>Six cups, read the slopes</small></button>
+          <button class="hbtn" id="pTut"><b>Interactive tutorial</b><small>Try every control on a practice hole</small></button>
         </div><div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, true);
       $("pRange").onclick = () => this.g.startPractice("range", "course");
       $("pTop").onclick = () => this.g.startPractice("range", "topgolf");
       $("pTpi").onclick = () => this.g.startPractice("range", "tpi");
       $("pGreen").onclick = () => this.g.startPractice("putting");
+      $("pTut").onclick = () => Golf.Tutorial.start();
       $("mBackHome").onclick = () => this.showHome();
     },
     /** inRound: opened from the pause menu (course behind) vs from the home screen. */
@@ -597,7 +600,7 @@
           <button class="hbtn" id="sCustom">Customize</button>
           <button class="hbtn" id="sGame">Gameplay</button>
           <button class="hbtn" id="sAcct">Account &amp; stats</button>
-          <button class="hbtn" id="sTut">Replay tutorial</button>
+          <button class="hbtn" id="sTut">Interactive tutorial</button>
         </div>
         <div class="homeBtns"><button class="hbtn" id="sGfx">Graphics</button><button class="hbtn" id="sHow">How to play</button><button class="hbtn" id="sAnn">Announcer: ${this.g.prefs.announcer === false ? "Off" : "On"}</button></div>
         <div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, !inRound);
@@ -609,7 +612,7 @@
       $("sCustom").onclick = () => this.showCustomize(inRound);
       $("sGame").onclick = () => this.showSettings(true, false, () => this.showSettingsHub(inRound), !inRound);
       $("sAcct").onclick = () => Golf.Online.showAccount(inRound);
-      $("sTut").onclick = () => { this.g.savePrefs({ tutorialDone: false }); this.toast("The tutorial will run when you next tee off", 2200); };
+      $("sTut").onclick = () => Golf.Tutorial.start();
       $("mBackHome").onclick = back;
     },
 
