@@ -37,7 +37,14 @@
       };
       switch (this.mode) {
         case "intro": {
-          const k = U.smooth(0, 1, this.t / 4.2);
+          // v30: opening hole of a fantasy round: a wide, high orbit over the landscape first, then the usual flyover
+          const GR = this.opts && this.opts.grand ? 5 : 0;
+          if (GR && this.t < GR) {
+            const mid0 = H.at(H.total * 0.5), u = this.t / GR, a = Math.atan2(dir.y, dir.x) + Math.PI * (0.35 + u * 0.8);
+            const R0 = Math.max(160, H.total * 0.55) * (1.15 - u * 0.25), hz = hAt(mid0.x, mid0.y);
+            return { pos: V(mid0.x + Math.cos(a) * R0, mid0.y + Math.sin(a) * R0, hz + 110 - u * 40), look: V(mid0.x, mid0.y, hz + 4), snap: true };
+          }
+          const k = U.smooth(0, 1, (this.t - GR) / 4.2);
           const g = H.green, mid = H.at(H.total * 0.5);
           const p0 = V(g.x - dir.x * 20, g.y - dir.y * 20, hAt(g.x, g.y) + 45);
           const p1 = V(mid.x, mid.y, hAt(mid.x, mid.y) + 90);

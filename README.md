@@ -10,6 +10,16 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Courses, lighting & turf (v30)
+- **9-hole courses removed.** Pine Hollow and Saltmarsh Links are gone from the game; all 45 standard courses are full 18-hole layouts. Career mode is unchanged (it only ever used 18-hole courses).
+- **Three fantasy courses — Quick Play only** (never in Career mode, the career schedule or online games). They have their own section in the course list, with emblems, location, description, named holes and a wide opening flyover:
+  - **Obsidian Archipelago** (Kaʻelo Islands, par 72, 7,512 yd): volcanic islands, black-sand bunkers, turquoise ocean, steam vents. Signature holes: 4 The Split, 9 Ocean Crown, 16 The Caldera, 18 Last Light.
+  - **Skyfall Peaks** (Aurelian Alps, par 71, 7,310 yd, played at 7,600 ft): huge elevation drops, glacial rivers, snow peaks. Signature holes: 3 Cliffhanger, 7 The Waterfall, 13 Thin Air, 18 Summit.
+  - **Mirage 9X** (Arabian Desert, par 72, 7,604 yd): red sandstone, dunes, glass towers, oasis island greens. Signature holes: 2 The Mirage, 6 Oasis, 12 The Maze, 18 Infinity.
+  Every hole passes `node tools/route-check.js` (a dry route to the green in regulation, with no forced carry beyond 240 yd from the tips, 215 from the standards or 185 from the reds) as well as `tools/validate-courses.js`.
+- **Time of day** is picked on the round setup screen: Early morning (dew, long golden shadows), Midday, Afternoon, Golden hour or Evening. The sun moves a little each hole, so shadows swing and lengthen through the round. The sky has drifting clouds and a sun glow, water picks up the sky colour, and shadows are snapped to the shadow-map grid so they don't shimmer when the camera moves.
+- **Divots** are displaced turf now: an irregular sod (mown grass on top, soil underneath) thrown forward from a scar of exposed soil, plus a few small crumbs. They vary with club, shot, lie and wet weather, and the last 14 scars stay on the hole. The ball also leaves a pitch mark on greens, a scuff on turf and a small crater in sand where it lands.
+
 ## Interactive tutorial (v29)
 A practice hole where every step waits for you to try the control: look around, aim, target view, clubs, shot types, shaping, a practice swing, a real shot, then holing a putt. Nothing is scored. Desktop and touch run the same lessons with their own controls. It's offered on first visit — and again the first time you play on a phone or tablet, even if your account finished it on a computer. Replay it from **Settings → Interactive tutorial** or **Practice → Interactive tutorial**.
 
@@ -101,9 +111,7 @@ Each hole opens with a flyover; click or press Space to skip it. The **⌨ Contr
 
 | Course | Turf | Wind | Effect |
 |---|---|---|---|
-| Saltmarsh Links | Firm | 12–24 mph | Big bounce and release |
 | Coquina Stadium | Medium | 6–16 mph | Neutral |
-| Pine Hollow | Soft | 0–7 mph | Balls check and spin back more |
 | Magnolia Ridge | Soft | 1–8 mph | Balls check and spin back more |
 
 **Risk and reward.** Every course has a driveable par 4 with trouble around the green. Several par 5s have water to carry if you go for the green in two. Dogleg corners are guarded: water at Coquina, pot bunkers on the links, trees on the parkland courses. Cutting the corner is a gamble.

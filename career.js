@@ -21,7 +21,7 @@
   const tp = (n) => (n === 0 ? "E" : n > 0 ? "+" + n : String(n));
   const ord = (n) => n + (["th", "st", "nd", "rd"][(n % 100 - 20) % 10] || ["th", "st", "nd", "rd"][n % 100] || "th");
   const START_YEAR = 2027;
-  const POOL = () => COURSES.filter((c) => c.holes.length >= 18).map((c) => c.id);
+  const POOL = () => COURSES.filter((c) => c.holes.length >= 18 && !c.fantasy).map((c) => c.id);   // fantasy courses are Quick Play only
   const ci = (id) => COURSES.findIndex((c) => c.id === id);
   const TEAMS = { US: "United States", EU: "Europe", INT: "International" };
   const NATIONS = [["USA", "US"], ["England", "EU"], ["Scotland", "EU"], ["Ireland", "EU"], ["Northern Ireland", "EU"], ["Spain", "EU"], ["Sweden", "EU"], ["Norway", "EU"], ["Denmark", "EU"],

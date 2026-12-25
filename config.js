@@ -1,4 +1,4 @@
-window.Golf = window.Golf || {}; Golf.VERSION = 29;   // bump on every push — shown on the home screen
+window.Golf = window.Golf || {}; Golf.VERSION = 30;   // bump on every push — shown on the home screen
 /* ============================================================================
  * CONFIG — every tunable number lives here. Nothing in the physics, shot or
  * course code hard-codes distances; change values here and reload.

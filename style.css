@@ -1024,3 +1024,19 @@ body.phoneL.inTutorial #toast { bottom: calc(86px + var(--sab)); }
 #coach .cBtns { position: sticky; bottom: -10px; background: rgba(8,14,11,.96); margin: 0 -12px -10px; padding: 4px 12px 6px; }
 body.phoneL #coach .cBtns { bottom: -7px; margin: 0 -10px -7px; padding: 2px 10px 4px; }
 body.phoneL.puttMode #coach { max-height: calc(100% - 118px - var(--sat) - var(--sab)); }
+
+/* ---------- v30: course select sections + fantasy cards ---------- */
+.cSec { margin: 6px 0 14px; } .cSec > h3 { font-size: 15px; letter-spacing: .5px; margin: 4px 0 8px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.cSec > h3 small { font-size: 11px; font-weight: 600; color: var(--mut); letter-spacing: 0; }
+.fanSec > h3 { color: #ffcf7a; }
+.fcourses { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.fcard { display: flex; gap: 12px; align-items: center; min-height: 110px; border: 1px solid rgba(255,207,122,.35); box-shadow: inset 0 0 40px rgba(0,0,0,.35); }
+.fcard .flogo { flex: none; filter: drop-shadow(0 4px 10px rgba(0,0,0,.5)); }
+.fcard .ftxt { min-width: 0; } .fcard h3 { margin: 4px 0 1px; } .fcard .floc { font-size: 11px; opacity: .85; }
+.fcard .ftag { font-size: 11px; font-weight: 700; color: #ffcf7a; margin-top: 3px; }
+.feat.fan { position: static; display: inline-block; background: linear-gradient(90deg,#ff9b3d,#ffcf7a); color: #2a1406; }
+.setupInfo { display: flex; gap: 14px; align-items: center; margin: -4px 0 10px; }
+.setupInfo p { margin: 0; font-size: 13px; line-height: 1.4; color: #dfe9e3; }
+.setupInfo .sLoc { font-size: 11px; color: #ffcf7a; font-weight: 800; letter-spacing: .5px; }
+.holeNote { min-height: 2.6em; margin: 4px 0 0; font-size: 12px; color: #dfe9e3; }
+.holeNote b { color: #ffcf7a; }

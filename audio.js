@@ -91,8 +91,28 @@
       const n = this.noise(2.2), f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 900; f.Q.value = 0.6;
       n.connect(f); this.env(f, t, 0.25, 0.25, 1.8); n.start(t);
     },
+    /**
+     * v30 course ambience on top of the base bed: "surf" (rolling ocean swells), "alpine" (mountain wind and a
+     * distant river), "desert" (dry wind and a faint low hum). null = just the birds.
+     */
+    setAmbience(kind) {
+      if (!this.ctx || this._ambKind === kind) { this._ambWant = kind; return; }
+      this._ambKind = kind;
+      if (this._amb) { const old = this._amb; old.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.6); setTimeout(() => { try { old.stop(); } catch (e) { /* gone */ } }, 3000); this._amb = null; }
+      if (!kind) return;
+      const c = this.ctx, t = c.currentTime, out = c.createGain(); out.gain.value = 0; out.connect(this.master);
+      const nodes = [];
+      const bed = (freq, q, gain, type = "bandpass") => { const n = this.noise(4); n.loop = true; const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q; const g = c.createGain(); g.gain.value = gain; n.connect(f); f.connect(g); g.connect(out); n.start(t); nodes.push(n); return { f, g }; };
+      const lfo = (target, rate, depth) => { const o = c.createOscillator(); o.frequency.value = rate; const g = c.createGain(); g.gain.value = depth; o.connect(g); g.connect(target); o.start(t); nodes.push(o); };
+      if (kind === "surf") { const w = bed(500, 0.6, 0.06, "lowpass"); lfo(w.g.gain, 0.09, 0.05); lfo(w.f.frequency, 0.09, 260); bed(2400, 0.8, 0.008); }
+      else if (kind === "alpine") { const w = bed(700, 1.6, 0.03); lfo(w.f.frequency, 0.05, 350); lfo(w.g.gain, 0.07, 0.02); bed(1800, 0.5, 0.012); }
+      else if (kind === "desert") { const w = bed(1100, 2.2, 0.022); lfo(w.f.frequency, 0.04, 600); const o = c.createOscillator(); o.type = "sine"; o.frequency.value = 55; const g = c.createGain(); g.gain.value = 0.006; o.connect(g); g.connect(out); o.start(t); nodes.push(o); }
+      out.gain.setTargetAtTime(1, t, 1.2);
+      this._amb = { g: out, stop: () => nodes.forEach((n) => n.stop()) };
+    },
     _ambient() {
       const c = this.ctx, t = c.currentTime;
+      if (this._ambWant) setTimeout(() => this.setAmbience(this._ambWant), 100);
       const n = this.noise(4); n.loop = true; const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = 400;
       const g = c.createGain(); g.gain.value = 0.035; n.connect(f); f.connect(g); g.connect(this.master); n.start(t);
       const bird = () => {

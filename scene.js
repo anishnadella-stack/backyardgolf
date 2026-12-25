@@ -44,11 +44,33 @@
 
       // sky dome
       const skyGeo = new T.SphereGeometry(3000, 32, 16);
+      // v30: sky dome with drifting procedural clouds and a sun glow, both coloured by the time of day
       const skyMat = new T.ShaderMaterial({
         side: T.BackSide, depthWrite: false, fog: false,
-        uniforms: { top: { value: new T.Color(0x4f8fd6) }, horizon: { value: new T.Color(0xcfe3f2) }, ground: { value: new T.Color(0x9fb4a6) } },
+        uniforms: { top: { value: new T.Color(0x4f8fd6) }, horizon: { value: new T.Color(0xcfe3f2) }, ground: { value: new T.Color(0x9fb4a6) },
+          sunDir: { value: new T.Vector3(0.4, 0.6, 0.3).normalize() }, sunCol: { value: new T.Color(0xfff0d8) }, cloudCol: { value: new T.Color(0xffffff) },
+          cover: { value: 0.35 }, uTime: { value: 0 } },
         vertexShader: "varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
-        fragmentShader: "uniform vec3 top; uniform vec3 horizon; uniform vec3 ground; varying vec3 vP; void main(){ float h=vP.y; vec3 c = h>0.0 ? mix(horizon, top, pow(min(1.0,h*1.6),0.7)) : mix(horizon, ground, min(1.0,-h*6.0)); gl_FragColor=vec4(c,1.0);} ",
+        fragmentShader: `uniform vec3 top; uniform vec3 horizon; uniform vec3 ground; uniform vec3 sunDir; uniform vec3 sunCol; uniform vec3 cloudCol; uniform float cover; uniform float uTime; varying vec3 vP;
+          float hs(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+          float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hs(i), hs(i+vec2(1.0,0.0)), f.x), mix(hs(i+vec2(0.0,1.0)), hs(i+vec2(1.0,1.0)), f.x), f.y); }
+          float fbm(vec2 p){ float v = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { v += a * ns(p); p = p * 2.03 + 7.1; a *= 0.5; } return v; }
+          void main(){
+            vec3 d = normalize(vP); float h = d.y;
+            vec3 c = h > 0.0 ? mix(horizon, top, pow(min(1.0, h * 1.6), 0.7)) : mix(horizon, ground, min(1.0, -h * 6.0));
+            float sd = max(dot(d, normalize(sunDir)), 0.0);
+            float cl = 0.0;
+            if (h > 0.0) {
+              vec2 uv = d.xz / (h + 0.18) * 1.6 + vec2(uTime * 0.006, uTime * 0.002);
+              float n = fbm(uv);
+              cl = smoothstep(1.0 - cover, 1.08 - cover * 0.55, n) * smoothstep(0.0, 0.14, h);
+              vec3 cc = mix(cloudCol, cloudCol * 0.68, smoothstep(0.55, 1.05, n));
+              cc += sunCol * pow(sd, 8.0) * 0.35;                     // silver lining towards the sun
+              c = mix(c, cc, cl * 0.92);
+            }
+            c += sunCol * (pow(sd, 900.0) * 3.0 + pow(sd, 14.0) * 0.22) * (1.0 - cl * 0.85);
+            gl_FragColor = vec4(c, 1.0);
+          }`,
       });
       this.sky = new T.Mesh(skyGeo, skyMat);
       this.scene.add(this.sky);
@@ -331,6 +353,7 @@
 
     buildHole(H) {
       this.holeHeight = (x, y) => H.heightAt(x, y);
+      this.steam = []; this.fallTex = null;
       if (this.holeGroup) { this.scene.remove(this.holeGroup); dispose(this.holeGroup); }
       const grp = new T.Group(); this.holeGroup = grp;
       const th = H.course.theme, g = H.grid;
@@ -390,22 +413,44 @@
       this.buildBunkers(H, grp, th);
 
       // skirt / outer ground
-      const outer = new T.Mesh(new T.PlaneGeometry(9000, 9000), new T.MeshLambertMaterial({ color: th.oob }));
-      outer.rotation.x = -Math.PI / 2;
       let minH = Infinity; for (let k = 0; k < H.hGrid.length; k += 7) minH = Math.min(minH, H.hGrid[k]);
-      outer.position.set((g.minX + g.maxX) / 2, minH - 0.6, (g.minY + g.maxY) / 2);
+      const FK = th.fantasy;
+      const outerMat = FK === "volcanic" ? new T.MeshStandardMaterial({ color: th.water, roughness: 0.12, metalness: 0.05 }) : new T.MeshLambertMaterial({ color: th.oob });
+      const outer = new T.Mesh(new T.PlaneGeometry(9000, 9000), outerMat);
+      outer.rotation.x = -Math.PI / 2;
+      outer.position.set((g.minX + g.maxX) / 2, minH - (FK === "volcanic" ? 3 : 0.6), (g.minY + g.maxY) / 2);
+      outer.receiveShadow = !FK;
       grp.add(outer);
-      // distant hills ring
-      const hillMat = new T.MeshLambertMaterial({ color: shade(th.oob, 0.9) });
+      // v30: a skirt round the terrain's edge down to the outer ground, so the land never shows a paper-thin edge
+      // (on the fantasy courses it reads as sea cliffs, mountain rock or sandstone)
+      {
+        const lv = outer.position.y - 0.5, ps = [], id = [];
+        const edge = [];
+        for (let i = 0; i < nx; i++) edge.push(i);
+        for (let j = 1; j < ny; j++) edge.push(j * nx + nx - 1);
+        for (let i = nx - 2; i >= 0; i--) edge.push((ny - 1) * nx + i);
+        for (let j = ny - 2; j > 0; j--) edge.push(j * nx);
+        edge.forEach((k) => { const x = pos[k * 3], z = pos[k * 3 + 2]; ps.push(x, pos[k * 3 + 1] - 0.05, z, x, lv, z); });
+        for (let q = 0; q < edge.length; q++) { const a = q * 2, b = ((q + 1) % edge.length) * 2; id.push(a, a + 1, b, b, a + 1, b + 1); }
+        const sk = new T.BufferGeometry(); sk.setAttribute("position", new T.Float32BufferAttribute(ps, 3)); sk.setIndex(id); sk.computeVertexNormals();
+        const col = { volcanic: 0x2a2522, alpine: 0x5b6066, futuredesert: 0xa4532f }[FK] || new T.Color(th.oob).multiplyScalar(0.7).getHex();
+        grp.add(new T.Mesh(sk, new T.MeshLambertMaterial({ color: col, side: T.DoubleSide })));
+      }
       const cx = (g.minX + g.maxX) / 2, cz = (g.minY + g.maxY) / 2, R = Math.max(g.maxX - g.minX, g.maxY - g.minY) * 0.75 + 250;
-      const hr = U.mulberry32(H.index + 99);
-      for (let k = 0; k < 26; k++) {
-        const a = (k / 26) * Math.PI * 2 + hr() * 0.2;
-        const hill = new T.Mesh(new T.SphereGeometry(1, 16, 8), hillMat);
-        const sx = 120 + hr() * 160, sy = 25 + hr() * 45;
-        hill.scale.set(sx, sy, sx * 0.7);
-        hill.position.set(cx + Math.cos(a) * (R + hr() * 200), minH - 8, cz + Math.sin(a) * (R + hr() * 200));
-        grp.add(hill);
+      this._bunkerCol = th.bunker;
+      if (FK) { try { this.fantasyScenery(grp, H, cx, cz, R, minH); } catch (e) { console.warn("fantasy scenery", e); } }
+      else {
+        // distant hills ring
+        const hillMat = new T.MeshLambertMaterial({ color: shade(th.oob, 0.9) });
+        const hr = U.mulberry32(H.index + 99), hillGeo = new T.SphereGeometry(1, 16, 8);
+        for (let k = 0; k < 26; k++) {
+          const a = (k / 26) * Math.PI * 2 + hr() * 0.2;
+          const hill = new T.Mesh(hillGeo, hillMat);
+          const sx = 120 + hr() * 160, sy = 25 + hr() * 45;
+          hill.scale.set(sx, sy, sx * 0.7);
+          hill.position.set(cx + Math.cos(a) * (R + hr() * 200), minH - 8, cz + Math.sin(a) * (R + hr() * 200));
+          grp.add(hill);
+        }
       }
 
       // --- water
@@ -750,25 +795,54 @@
       else if (this._ft < 0.0135 && old < 1) this.dynRes = Math.min(1, old + 0.05);
       if (this.dynRes !== old) this.renderer.setPixelRatio((this.baseRes || 1) * this.dynRes);
     },
-    /** Sun, sky and haze for the time of day. */
+    /**
+     * v30 lighting: the time of day is a clock. Keyframes describe the sun (elevation/azimuth, colour, strength),
+     * sky, haze distance, fill light and a dew factor; any hour between them is interpolated, so the sun can move
+     * during a round (Game.loadHole advances it a little each hole) and shadows swing and lengthen with it.
+     */
+    TOD_LIST: [
+      ["morning", { name: "Early morning", desc: "Golden light, long shadows, dew", h: 7.2 }],
+      ["midday", { name: "Midday", desc: "High sun, crisp and bright", h: 12.8 }],
+      ["afternoon", { name: "Afternoon", desc: "Warm, deeper shadows", h: 15.6 }],
+      ["golden", { name: "Golden hour", desc: "Low orange sun", h: 18.35 }],
+      ["evening", { name: "Evening", desc: "Fading light, cool shadows", h: 19.55 }],
+    ],
+    TOD_LEGACY: { midmorning: 9.6, late: 17.4, sunset: 18.35 },
+    todKey(k) { return ({ midmorning: "morning", late: "afternoon", sunset: "golden" })[k] || (this.TOD_LIST.some(([x]) => x === k) ? k : "afternoon"); },
+    hourFor(k) { const e = this.TOD_LIST.find(([x]) => x === k); return e ? e[1].h : this.TOD_LEGACY[k] ?? 15.6; },
+    TOD_KEYS: [
+      //   hour  elev  azim   sun       str    sky top   horizon   haze      fill sky  fill gnd  fill  exp   fogN  fogF  dew  cloud
+      [6.6,  3,   92,  0xff9a55, 0.5,  0x4a5f8a, 0xf0b48a, 0xd9b9a6, 0xb9c4dc, 0x3a4636, 0.46, 1.16, 110, 1050, 1.0, 0xffc8a8],
+      [7.2,  9,   102, 0xffb46e, 0.86, 0x6694cf, 0xf5cfa4, 0xead2b8, 0xc6d2e6, 0x475a3b, 0.48, 1.07, 170, 1250, 0.85, 0xffe6cc],
+      [9.6,  33,  126, 0xffecd0, 0.9,  0x5592d8, 0xd5e5f1, 0xd3e3ef, 0xdfeaf5, 0x4a5f40, 0.6,  0.97, 260, 1550, 0.3, 0xffffff],
+      [12.8, 64,  178, 0xfff7ec, 1.0,  0x3d85dc, 0xc4ddf2, 0xc8ddf0, 0xe4eef8, 0x4b6142, 0.62, 0.94, 340, 1750, 0.0, 0xffffff],
+      [15.6, 38,  228, 0xffe9c8, 0.94, 0x4b8ad4, 0xd5e1ec, 0xd5e0ea, 0xe1e6ee, 0x4d5c3c, 0.58, 0.98, 300, 1600, 0.0, 0xfffaf0],
+      [17.4, 18,  250, 0xffcf96, 0.88, 0x5585c8, 0xeed8bc, 0xe6d8c2, 0xe0dcd6, 0x4e583a, 0.55, 1.04, 260, 1450, 0.0, 0xfff0dc],
+      [18.35, 7,  261, 0xff9a4e, 0.9,  0x46679f, 0xf4a468, 0xe8b08a, 0xdac0ae, 0x4a4834, 0.54, 1.16, 220, 1300, 0.0, 0xffd2a6],
+      [19.55, 1.5, 273, 0xff7a58, 0.34, 0x283a63, 0xc8806e, 0x907f92, 0x8e9fc6, 0x2f3732, 0.6,  1.3,  160, 1000, 0.15, 0xc79aa0],
+      [20.3, -2,  282, 0xff6a5a, 0.08, 0x18223f, 0x6c5a6e, 0x4c4a5e, 0x6e7ca6, 0x232a28, 0.62, 1.45, 120, 800,  0.2, 0x7a6a80],
+    ],
     setTimeOfDay(key) {
-      const P = {
-        morning:     { el: 11, az: 110, sun: 0xffcf9c, si: 0.78, top: 0x6f9fd6, hor: 0xf1d9bd, fog: 0xe9dccc, hs: 0xd6e1ee, hg: 0x485c3c, hi: 0.5, exp: 1.02 },
-        midmorning:  { el: 32, az: 125, sun: 0xffeccc, si: 0.9,  top: 0x5a94d8, hor: 0xd6e6f2, fog: 0xd3e3ef, hs: 0xdfeaf5, hg: 0x4a5f40, hi: 0.6, exp: 0.97 },
-        afternoon:   { el: 55, az: 150, sun: 0xfff0d8, si: 0.92, top: 0x4f8fd6, hor: 0xcfe3f2, fog: 0xcfe3f2, hs: 0xdfeaf5, hg: 0x4a5f40, hi: 0.64, exp: 0.97 },
-        late:        { el: 22, az: 235, sun: 0xffd6a2, si: 0.86, top: 0x5c8fcf, hor: 0xeedcc4, fog: 0xe6dcc8, hs: 0xe2e3e6, hg: 0x4e5a3a, hi: 0.55, exp: 1.03 },
-        sunset:      { el: 7,  az: 250, sun: 0xffa060, si: 0.9,  top: 0x46679f, hor: 0xf3a56e, fog: 0xe8b28e, hs: 0xe0c2ae, hg: 0x4a4e34, hi: 0.6, exp: 1.18 },
-      }[key] || null;
-      if (!P) return;
+      if (!key) return;
       this.gfx.tod = key;
-      const el = (P.el * Math.PI) / 180, az = (P.az * Math.PI) / 180;
+      this.setHour(this.hourFor(key));
+    },
+    setHour(hour) {
+      const K = this.TOD_KEYS, h = U.clamp(hour, K[0][0], K[K.length - 1][0]);
+      let i = 0; while (i < K.length - 2 && h > K[i + 1][0]) i++;
+      const a = K[i], b = K[i + 1], t = U.clamp((h - a[0]) / (b[0] - a[0]), 0, 1);
+      const L = (k) => a[k] + (b[k] - a[k]) * t, C = (k) => new T.Color(a[k]).lerp(new T.Color(b[k]), t).getHex();
+      const P = { el: L(1), az: L(2), sun: C(3), si: L(4), top: C(5), hor: C(6), fog: C(7), hs: C(8), hg: C(9), hi: L(10), exp: L(11), near: L(12), far: L(13), dew: L(14), cloud: C(15) };
+      this.hour = h;
+      const el = (Math.max(P.el, 0.5) * Math.PI) / 180, az = (P.az * Math.PI) / 180;
       this.sunOffset = new T.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).multiplyScalar(150);
       this.sun.color.set(P.sun); this.sun.intensity = P.si;
       this.hemi.color.set(P.hs); this.hemi.groundColor.set(P.hg); this.hemi.intensity = P.hi;
       const u = this.sky.material.uniforms; u.top.value.set(P.top); u.horizon.value.set(P.hor);
+      u.sunDir.value.copy(this.sunOffset).normalize(); u.sunCol.value.set(P.sun); u.cloudCol.value.set(P.cloud);
       this.scene.fog.color.set(P.fog); this.fogBase = P.fog;
       this.renderer.toneMappingExposure = P.exp;
-      if (this.waterMats) for (const m of this.waterMats) if (m.userData.sky) m.userData.sky.copy(new T.Color(P.top).lerp(new T.Color(P.hor), 0.4));
+      if (this.turfU) this.turfU.uDew.value = P.dew;
       this.todP = P;
       this.applyWeatherLook();
     },
@@ -781,8 +855,11 @@
         rain:     { sun: 0.28, hemi: 1.15, top: 0x6f7982, hor: 0x9fa7ae, k: 0.8, near: 110, far: 650, exp: 0.86, rain: 1 },
         holy:     { sun: 0.1, hemi: 0.9, top: 0x434a51, hor: 0x666e75, k: 0.92, near: 12, far: 190, exp: 0.78, rain: 2 } }[this.weatherKey || "clear"];
       const u = this.sky.material.uniforms, top = new T.Color(P.top), hor = new T.Color(P.hor), fog = new T.Color(P.fog);
-      let si = P.si, hi = P.hi, near = 300, far = 1500, exp = P.exp;
-      if (W) { top.lerp(new T.Color(W.top), W.k); hor.lerp(new T.Color(W.hor), W.k); fog.lerp(new T.Color(W.hor), W.k); si *= W.sun; hi *= W.hemi; near = W.near; far = W.far; exp *= W.exp; }
+      let si = P.si, hi = P.hi, near = P.near || 300, far = P.far || 1500, exp = P.exp;
+      if (W) { top.lerp(new T.Color(W.top), W.k); hor.lerp(new T.Color(W.hor), W.k); fog.lerp(new T.Color(W.hor), W.k); si *= W.sun; hi *= W.hemi; near = Math.min(near, W.near); far = Math.min(far, W.far); exp *= W.exp; }
+      u.cover.value = W ? (W.rain >= 2 ? 0.95 : W.rain ? 0.85 : 0.75) : 0.32;
+      u.cloudCol.value.set(P.cloud || 0xffffff); if (W) u.cloudCol.value.lerp(new T.Color(W.hor), 0.7);
+      if (this.waterMats) for (const m of this.waterMats) if (m.userData.sky) m.userData.sky.copy(top.clone().lerp(hor, 0.45)).lerp(new T.Color(P.sun), 0.12);
       u.top.value.copy(top); u.horizon.value.copy(hor);
       this.sun.intensity = si; this.hemi.intensity = hi;
       this.scene.fog.color.copy(fog); this.scene.fog.near = near; this.scene.fog.far = far; this.fogNow = fog.getHex();
@@ -1136,10 +1213,12 @@
         const t2 = new T.CanvasTexture(c2); t2.wrapS = t2.wrapT = T.RepeatWrapping; this.patchTex = t2;
       }
       const D = this.detailTex, P = this.patchTex;
+      this.turfU = this.turfU || { uDew: { value: 0 } };
+      const TU = this.turfU;
       mat.onBeforeCompile = (sh) => {
-        sh.uniforms.uDetail = { value: D }; sh.uniforms.uPatch = { value: P };
+        sh.uniforms.uDetail = { value: D }; sh.uniforms.uPatch = { value: P }; sh.uniforms.uDew = TU.uDew;
         sh.vertexShader = "varying vec3 vWP;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-        sh.fragmentShader = "uniform sampler2D uDetail; uniform sampler2D uPatch; varying vec3 vWP;\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
+        sh.fragmentShader = "uniform sampler2D uDetail; uniform sampler2D uPatch; uniform float uDew; varying vec3 vWP;\n" + sh.fragmentShader.replace("#include <map_fragment>", `#include <map_fragment>
           float dd = length(vWP - cameraPosition);
           float near = 1.0 - smoothstep(30.0, 220.0, dd);
           vec3 d1 = texture2D(uDetail, vWP.xz * 0.38).rgb * 2.0;
@@ -1153,7 +1232,13 @@
           diffuseColor.rgb *= mix(vec3(1.0), det * mix(1.0, pt, 0.45), isGrass);
           // broadcast grade: richer, more saturated turf (ACES flattens greens), a touch warmer in the light
           float l2 = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(l2), diffuseColor.rgb, 1.28) * vec3(1.02, 1.05, 0.96), isGrass);`);
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(l2), diffuseColor.rgb, 1.28) * vec3(1.02, 1.05, 0.96), isGrass);
+          // early-morning dew: a cool silvery sheen and fine glints on the grass close to the camera
+          if (uDew > 0.01) {
+            vec2 gq = floor(vWP.xz * 26.0); float gl = fract(sin(dot(gq, vec2(12.9898, 78.233))) * 43758.5453);
+            float glint = step(0.986, gl) * (1.0 - smoothstep(6.0, 28.0, dd));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.94, 1.0, 1.07) + 0.015, uDew * 0.45 * isGrass) + vec3(0.55, 0.58, 0.6) * glint * uDew * isGrass;
+          }`);
       };
       return mat;
     },
@@ -1211,21 +1296,131 @@
     },
 
     /** Divot: a chunk of turf flies out ahead of the ball and a scar is left behind (full irons & wedges). */
-    spawnDivot(ball, aim, size, turfColor, depth = 0.6) {
-      const ux = Math.sin(aim), uy = -Math.cos(aim);
-      const z = this.holeHeight(ball.x + ux * 0.25, ball.y + uy * 0.25);
-      const scar = new T.Mesh(new T.CircleGeometry(1, 14), new T.MeshLambertMaterial({ color: new T.Color(0x5b4428).multiplyScalar(1.15 - depth * 0.35), transparent: true, opacity: 0.6 + depth * 0.35, depthWrite: false }));
-      scar.rotation.x = -Math.PI / 2; scar.rotation.z = -aim;
-      scar.scale.set(0.07 * size * (0.8 + depth * 0.5), 0.24 * size, 1);
-      scar.position.set(ball.x + ux * 0.28 * size, z + 0.015, ball.y + uy * 0.28 * size);
-      this.dynGroup = this.dynGroup || (() => { const g = new T.Group(); this.scene.add(g); return g; })();
-      this.dynGroup.add(scar);
-      const chunk = new T.Mesh(new T.BoxGeometry(0.15 * size * (0.8 + depth * 0.5), 0.02 + 0.045 * depth, 0.4 * size), [0, 1, 2, 3, 4, 5].map((i) => new T.MeshLambertMaterial({ color: i === 2 ? turfColor : 0x6a4f30 })));
-      chunk.castShadow = true;
-      chunk.position.set(ball.x + ux * 0.3, z + 0.05, ball.y + uy * 0.3);
-      this.dynGroup.add(chunk);
-      const sp = (5 + Math.random() * 3) * (0.7 + size * 0.3), side = (Math.random() - 0.5) * 1.5;
-      (this.divots = this.divots || []).push({ m: chunk, v: new T.Vector3(ux * sp + uy * side, 4.2 + Math.random() * 1.5, uy * sp - ux * side), w: new T.Vector3(8 + Math.random() * 6, Math.random() * 4, Math.random() * 3), done: false, rest: 0 });
+    /**
+     * v30 divots: a real piece of turf. An irregular sod (cut grass on top, soil and root sides) is torn out and
+     * thrown forward; it leaves a scar shaped like the sod, with exposed dark soil, a pale cut edge and a slight lip,
+     * and a few small soil/grass crumbs. No strands, no paint. Shape and size vary with the club, shot and lie.
+     *   opts: { lie, wet }
+     */
+    divotTex() {
+      if (this._divT) return this._divT;
+      const mk = (paint) => { const c = document.createElement("canvas"); c.width = c.height = 64; paint(c.getContext("2d")); const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; return t; };
+      const r = U.mulberry32(41);
+      const grass = mk((g) => {   // closely mown turf: fine dense speckle, slight mowing grain (no blades)
+        g.fillStyle = "#e6e6e6"; g.fillRect(0, 0, 64, 64);
+        for (let k = 0; k < 2200; k++) { const v = 150 + r() * 105; g.fillStyle = `rgba(${v},${v},${v},${0.35 + r() * 0.4})`; g.fillRect(r() * 64, r() * 64, 1 + r() * 1.2, 1 + r() * 0.8); }
+      });
+      const soil = mk((g) => {
+        g.fillStyle = "#6b4f33"; g.fillRect(0, 0, 64, 64);
+        for (let k = 0; k < 900; k++) { const v = r(); g.fillStyle = v < 0.5 ? `rgba(40,28,18,${0.3 + r() * 0.4})` : v < 0.85 ? `rgba(140,108,72,${0.25 + r() * 0.3})` : `rgba(90,110,60,${0.3 + r() * 0.3})`; g.fillRect(r() * 64, r() * 64, 1 + r() * 2, 1 + r() * 2); }
+      });
+      return (this._divT = { grass, soil });
+    },
+    divotOutline(rng, len, wid, jag) {
+      const pts = [], n = 14;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2, rr = 1 + (rng() - 0.5) * jag + (i % 3 === 0 ? (rng() - 0.5) * jag : 0);
+        // squared-off leading end (where the club exits), rounded trailing end
+        const sq = Math.cos(a) > 0 ? 1 : 0.86;
+        pts.push(new T.Vector2(Math.sin(a) * wid * rr, Math.cos(a) * len * rr * sq));
+      }
+      return pts;
+    },
+    spawnDivot(ball, aim, size, turfColor, depth = 0.6, opts = {}) {
+      const lie = opts.lie || "fairway", wet = !!opts.wet;
+      const rng = U.mulberry32(Math.floor((ball.x * 131 + ball.y * 71) * 1000) | 0);
+      const ux = Math.sin(aim), uy = -Math.cos(aim), rot = -aim;
+      const rough = lie === "rough" || lie === "deep", tee = lie === "tee";
+      // a 7-iron divot is ~4-5 in long and an inch wide; wedges dig longer and deeper, rough tears ragged and thin
+      const len = U.clamp(0.07 * size * (0.8 + depth * 0.5), 0.035, 0.16) * (tee ? 0.75 : 1);
+      const wid = U.clamp(len * (0.32 + rng() * 0.08), 0.018, 0.05);
+      const thick = (0.012 + 0.016 * depth) * (rough ? 0.8 : 1) * (wet ? 1.2 : 1);
+      const jag = rough ? 0.42 : 0.22;
+      const outline = this.divotOutline(rng, len, wid, jag);
+      const TX = this.divotTex();
+      const grp = this.dynGroup || (this.dynGroup = (() => { const g = new T.Group(); this.scene.add(g); return g; })());
+      const cx = ball.x + ux * len * 0.95, cy = ball.y + uy * len * 0.95;     // the scar starts at the ball and runs forward
+      // --- scar: follows the ground exactly (vertex heights from the terrain), dark soil centre, pale cut edge
+      const soilCol = new T.Color(wet ? 0x3e2c1c : 0x5a4129).multiplyScalar(1 - depth * 0.12);
+      const sg = new T.ShapeGeometry(new T.Shape(outline));
+      const pos = sg.attributes.position, colA = [];
+      for (let i = 0; i < pos.count; i++) {
+        const lx = pos.getX(i), ly = pos.getY(i);
+        const wx = cx + ly * ux - lx * uy, wy = cy + ly * uy + lx * ux;   // local x across the line, y along it
+        pos.setXYZ(i, wx, this.holeHeight(wx, wy) + 0.004, wy);
+        const e = Math.min(1, Math.hypot(lx / wid, ly / len));
+        const col = soilCol.clone().lerp(new T.Color(0x8d7a52), Math.pow(e, 5) * 0.55); colA.push(col.r, col.g, col.b);
+      }
+      sg.setAttribute("color", new T.Float32BufferAttribute(colA, 3)); sg.computeVertexNormals();
+      const scarMat = this._scarMat || (this._scarMat = new T.MeshLambertMaterial({ map: TX.soil, vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      const scar = new T.Mesh(sg, scarMat); scar.receiveShadow = true; scar.userData.scar = true; grp.add(scar);
+      // --- the sod: cut turf on top, soil/root sides and base
+      const sod = new T.ExtrudeGeometry(new T.Shape(outline.map((p) => p.clone().multiplyScalar(0.9))), { depth: thick, bevelEnabled: false, steps: 1 });
+      sod.rotateX(-Math.PI / 2); sod.translate(0, -thick, 0);
+      const top = new T.MeshLambertMaterial({ map: TX.grass, color: new T.Color(rough ? opts.roughColor || turfColor : turfColor) });
+      const side = this._sodSide || (this._sodSide = new T.MeshLambertMaterial({ map: TX.soil, color: 0xb59a78 }));
+      const chunk = new T.Mesh(sod, [top, side]); chunk.castShadow = true; chunk.receiveShadow = true;
+      const z = this.holeHeight(cx, cy);
+      chunk.position.set(ball.x + ux * 0.05, z + thick, ball.y + uy * 0.05); chunk.rotation.y = rot;
+      grp.add(chunk);
+      const sp = (4.2 + rng() * 2.6) * (0.75 + size * 0.25) * (tee ? 0.7 : 1), sideV = (rng() - 0.5) * 1.2;
+      (this.divots = this.divots || []).push({ m: chunk, thick, v: new T.Vector3(ux * sp + uy * sideV, 2.4 + rng() * 1.6 + depth, uy * sp - ux * sideV), w: new T.Vector3(5 + rng() * 6, (rng() - 0.5) * 3, (rng() - 0.5) * 3), done: false });
+      // --- a few crumbs of soil and grass (small, short-lived)
+      this.spawnCrumbs(ball.x + ux * 0.05, ball.y + uy * 0.05, z, ux, uy, Math.round(10 + depth * 14 * (wet ? 1.3 : 1)), turfColor, 0.6 + size * 0.3);
+      // keep at most 14 scars on a hole (oldest go first)
+      const scars = grp.children.filter((o) => o.userData.scar && o.isMesh);
+      while (scars.length > 28) { const o = scars.shift(); grp.remove(o); o.geometry.dispose(); }
+    },
+    /** Tiny soil and grass crumbs: one instanced mesh per burst, removed after a couple of seconds. */
+    spawnCrumbs(x, y, z, ux, uy, n, turfColor, power = 1, sand = null) {
+      const geo = this._crumbGeo || (this._crumbGeo = new T.BoxGeometry(1, 0.6, 1));
+      const mat = new T.MeshLambertMaterial({ color: 0xffffff });
+      const im = new T.InstancedMesh(geo, mat, n);
+      const soil = new T.Color(0x5a4129), grass = new T.Color(turfColor || 0x5aa83a), sc = sand ? new T.Color(sand) : null;
+      const P = [];
+      for (let i = 0; i < n; i++) {
+        const sp = (0.5 + Math.random() * 1.4) * power, side = (Math.random() - 0.5) * 0.8;
+        P.push({ p: new T.Vector3(x + (Math.random() - 0.5) * 0.04, z + 0.02, y + (Math.random() - 0.5) * 0.04), v: new T.Vector3(ux * sp + uy * side, 0.8 + Math.random() * 1.6 * power, uy * sp - ux * side), s: 0.004 + Math.random() * 0.008, r: Math.random() * 6 });
+        im.setColorAt(i, sc ? sc.clone().multiplyScalar(0.85 + Math.random() * 0.2) : Math.random() < 0.75 ? soil.clone().multiplyScalar(0.7 + Math.random() * 0.4) : grass.clone().multiplyScalar(0.75));
+      }
+      im.instanceColor.needsUpdate = true;
+      const grp = this.dynGroup || (this.dynGroup = (() => { const g = new T.Group(); this.scene.add(g); return g; })());
+      grp.add(im);
+      (this.crumbs = this.crumbs || []).push({ im, P, t: 0 });
+    },
+    updateCrumbs(dt) {
+      if (!this.crumbs || !this.crumbs.length) return;
+      const M = this._cm || (this._cm = new T.Matrix4()), Q = this._cq || (this._cq = new T.Quaternion()), E = this._ce || (this._ce = new T.Euler()), Sv = this._cs || (this._cs = new T.Vector3());
+      for (const c of this.crumbs) {
+        c.t += dt;
+        c.P.forEach((q, i) => {
+          if (!q.rest) {
+            q.v.y -= 9.8 * dt; q.p.addScaledVector(q.v, dt / 0.9144);
+            const g = this.holeHeight(q.p.x, q.p.z) + 0.004;
+            if (q.p.y < g) { q.p.y = g; q.rest = true; }
+          }
+          const k = c.t > 1.6 ? Math.max(0, 1 - (c.t - 1.6) / 0.8) : 1;
+          E.set(q.r, q.r * 0.7, 0); Q.setFromEuler(E); Sv.setScalar(q.s * k);
+          M.compose(q.p, Q, Sv); c.im.setMatrixAt(i, M);
+        });
+        c.im.instanceMatrix.needsUpdate = true;
+        if (c.t > 2.4) c.dead = true;
+      }
+      for (const c of this.crumbs.filter((c) => c.dead)) { this.dynGroup.remove(c.im); c.im.material.dispose(); c.im.dispose(); }
+      this.crumbs = this.crumbs.filter((c) => !c.dead);
+    },
+    /** Where the ball lands: a pitch mark on the green, a small scuff on turf, a little crater in sand. */
+    pitchMark(x, y, surface, vn) {
+      if (!this.holeHeight || vn < 3) return;
+      const grp = this.dynGroup || (this.dynGroup = (() => { const g = new T.Group(); this.scene.add(g); return g; })());
+      const z = this.holeHeight(x, y);
+      if (surface === "water" || surface === "oob") return;
+      const sand = surface === "bunker";
+      const r = U.clamp(0.018 + vn * 0.0025, 0.02, 0.05) * (sand ? 1.6 : 1);
+      const ring = new T.Mesh(new T.RingGeometry(r * 0.35, r, 12), this._pmMat || (this._pmMat = new T.MeshLambertMaterial({ color: 0x3f5a2a, transparent: true, opacity: 0.8, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
+      if (sand) { ring.material = this._pmSand || (this._pmSand = new T.MeshLambertMaterial({ color: 0xb8a77f, transparent: true, opacity: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })); }
+      ring.rotation.x = -Math.PI / 2; ring.position.set(x, z + 0.004, y); ring.userData.scar = true; grp.add(ring);
+      if (surface !== "green" && surface !== "fringe") this.spawnCrumbs(x, y, z, 0, 0, sand ? 8 : 5, sand ? null : "#4a7a32", 0.35, sand ? (this._bunkerCol || "#efe4cb") : null);
     },
     /** A spray of sand out of the bunker (explosion shots). */
     spawnSand(ball, aim, color, power = 1) {
@@ -1261,7 +1456,7 @@
         if (s.t > 2.6) { s.done = true; this.dynGroup.remove(s.pts); s.pts.geometry.dispose(); }
       }
     },
-    clearDivots() { if (this.dynGroup) { for (const c of [...this.dynGroup.children]) { this.dynGroup.remove(c); c.geometry && c.geometry.dispose(); } } this.divots = []; this.sands = []; },
+    clearDivots() { if (this.dynGroup) { for (const c of [...this.dynGroup.children]) { this.dynGroup.remove(c); c.geometry && c.geometry.dispose(); if (c.isInstancedMesh) c.material.dispose(); } } this.divots = []; this.sands = []; this.crumbs = []; },
     updateDivots(dt) {
       for (const d of this.divots || []) {
         if (d.done) continue;
@@ -1269,9 +1464,14 @@
         m.position.addScaledVector(d.v, dt / 0.9144);
         m.rotation.x += d.w.x * dt; m.rotation.y += d.w.y * dt; m.rotation.z += d.w.z * dt;
         const g = this.holeHeight(m.position.x, m.position.z);
-        if (m.position.y < g + 0.03 && d.v.y < 0) {
-          if (Math.abs(d.v.y) > 1.5) { d.v.y *= -0.25; d.v.x *= 0.45; d.v.z *= 0.45; d.w.multiplyScalar(0.4); }
-          else { m.position.y = g + 0.03; m.rotation.set(Math.random() < 0.5 ? 0 : Math.PI, m.rotation.y, 0); d.done = true; }
+        if (m.position.y < g + d.thick && d.v.y < 0) {
+          if (Math.abs(d.v.y) > 1.6) { d.v.y *= -0.22; d.v.x *= 0.4; d.v.z *= 0.4; d.w.multiplyScalar(0.35); }
+          else {   // settles flat on the turf: usually grass up, sometimes flipped soil-side up
+            const flip = Math.random() < 0.3;
+            m.rotation.set(flip ? Math.PI : 0, m.rotation.y, 0);
+            m.position.y = g + (flip ? d.thick + 0.002 : 0.002);
+            d.done = true;
+          }
         }
       }
     },
@@ -1379,12 +1579,135 @@
     },
 
     /**
+     * v30 fantasy worlds. Everything here is low-poly, shares geometry/materials and sits outside the playing
+     * corridor (out of bounds / deep areas or beyond the terrain), so it never blocks a legitimate shot.
+     *   volcanic     : open ocean, volcanic islands and a smoking volcano, black rock formations, steam vents, waterfalls
+     *   alpine       : snow-capped peaks, forested ridges, drifting valley cloud, chalets, waterfalls
+     *   futuredesert : red sandstone mesas and dunes, glass towers, glowing rings and monoliths, solar mirrors
+     */
+    fantasyScenery(grp, H, cx, cz, R, minH) {
+      const FK = H.course.theme.fantasy, rng = U.mulberry32((H.course.seed || 1) * 97 + H.index * 13);
+      const C = this._fanCache || (this._fanCache = {});
+      const L = (c) => C["l" + c] || (C["l" + c] = new T.MeshLambertMaterial({ color: c, flatShading: true }));
+      const geo = (k, f) => C[k] || (C[k] = f());
+      const hAt = (x, y) => this.holeHeight(x, y);
+      // spots for props: outside the playing corridor, never on fairway/green/tee/bunker/water
+      const outside = (x, y, pad = 6) => {
+        const sf = H.surfaceAt(x, y);
+        if (sf !== "oob" && sf !== "deep") return false;
+        if (H.waterAt && H.waterAt(x, y)) return false;
+        if (Math.hypot(x - H.green.x, y - H.green.y) < H.green.r + 28 || Math.hypot(x - H.tee.x, y - H.tee.y) < 45) return false;
+        const s0 = Math.max(0, Math.min(H.total, ((x - H.tee.x) * (H.green.x - H.tee.x) + (y - H.tee.y) * (H.green.y - H.tee.y)) / Math.max(1, H.total * H.total) * H.total));
+        const c0 = H.at(s0); return Math.hypot(x - c0.x, y - c0.y) > H.w / 2 + (H.roughW || 8) + pad;
+      };
+      const sideSpot = (minOff, maxOff) => {
+        const s0 = 20 + rng() * (H.total - 30), c0 = H.at(s0), n0 = H.nrm(s0), side = rng() < 0.5 ? -1 : 1, off = side * (minOff + rng() * (maxOff - minOff));
+        return { x: c0.x + n0.x * off, y: c0.y + n0.y * off, rot: Math.atan2(n0.y, n0.x) };
+      };
+      const ring = (k, n, r0, r1, make) => { for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + rng() * 0.25, rr = r0 + rng() * (r1 - r0); make(cx + Math.cos(a) * rr, cz + Math.sin(a) * rr, a, i); } };
+      const place = (m, x, y, z) => { m.position.set(x, z, y); grp.add(m); return m; };
+      this.steam = []; this.falls = this.falls || [];
+
+      // --- reusable pieces -----------------------------------------------------------
+      const cone = geo("cone", () => new T.ConeGeometry(1, 1, 9, 3, false));
+      const rockG = geo("rock", () => new T.DodecahedronGeometry(1, 0));
+      const steamTex = C.steam || (C.steam = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"); const gr = g.createRadialGradient(32, 32, 2, 32, 32, 30); gr.addColorStop(0, "rgba(255,255,255,.75)"); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new T.CanvasTexture(c); })());
+      const puff = (x, y, z, scale, warm) => {
+        const sp = new T.Sprite(new T.SpriteMaterial({ map: steamTex, color: warm ? 0xe8d8cf : 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, fog: true }));
+        sp.scale.set(scale, scale, 1); place(sp, x, y, z); this.steam.push({ sp, x, y, z0: z, ph: rng() * 6, s: scale, rise: scale * 0.9 });
+      };
+      const fallTex = C.fall || (C.fall = (() => { const c = document.createElement("canvas"); c.width = 32; c.height = 128; const g = c.getContext("2d"); g.fillStyle = "#cfe9f5"; g.fillRect(0, 0, 32, 128);
+        for (let k = 0; k < 160; k++) { g.fillStyle = `rgba(255,255,255,${0.3 + Math.random() * 0.6})`; g.fillRect(Math.random() * 32, Math.random() * 128, 1 + Math.random() * 2, 6 + Math.random() * 18); }
+        const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; return t; })());
+      this.fallTex = fallTex;
+      const waterfall = (x, y, h, w, rot, rockCol) => {
+        const z = hAt(x, y);
+        const cliff = new T.Mesh(new T.BoxGeometry(w * 3.2, h * 1.15, w * 1.6), L(rockCol)); cliff.rotation.y = -rot; place(cliff, x, y, z + h * 0.5); cliff.castShadow = true;
+        const fall = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: fallTex, transparent: true, opacity: 0.92, fog: true }));
+        fall.rotation.y = -rot + Math.PI / 2; const fx = x + Math.cos(rot) * (w * 0.82), fy = y + Math.sin(rot) * (w * 0.82); place(fall, fx, fy, z + h * 0.5);
+        const pool = new T.Mesh(new T.CircleGeometry(w * 1.3, 16), new T.MeshLambertMaterial({ color: 0xe8f6fb, transparent: true, opacity: 0.55, depthWrite: false })); pool.rotation.x = -Math.PI / 2;
+        const px = x + Math.cos(rot) * (w * 1.7), py = y + Math.sin(rot) * (w * 1.7); place(pool, px, py, hAt(px, py) + 0.15);
+        puff(px, py, hAt(px, py) + 2, w * 1.4, false);
+      };
+
+      if (FK === "volcanic") {
+        // islands on the horizon, one big smoking volcano
+        const islandMat = L(0x2b2724), greenMat = L(0x2f5a2a);
+        ring("isl", 7, R * 0.9, R * 1.8, (x, y, a, i) => {
+          const r0 = 120 + rng() * 220, h0 = 90 + rng() * 180, big = i === 2;
+          const c1 = new T.Mesh(cone, islandMat); c1.scale.set(r0 * (big ? 1.6 : 1), h0 * (big ? 2.4 : 1), r0 * (big ? 1.4 : 0.9)); place(c1, x, y, minH - 3 + h0 * (big ? 1.2 : 0.5));
+          const c2 = new T.Mesh(cone, greenMat); c2.scale.set(r0 * 1.12 * (big ? 1.6 : 1), h0 * 0.35, r0 * 1.0 * (big ? 1.4 : 0.9)); place(c2, x, y, minH - 3 + h0 * 0.17);
+          if (big) { const top = minH - 3 + h0 * 2.4; for (let k = 0; k < 5; k++) puff(x + (rng() - 0.5) * 30, y + (rng() - 0.5) * 30, top + 20 + k * 45, 90 + k * 30, true);
+            const glow = new T.Mesh(new T.SphereGeometry(r0 * 0.18, 10, 6), new T.MeshBasicMaterial({ color: 0xff5a1a, fog: true })); place(glow, x, y, top - 4); }
+        });
+        // black rock formations and lava fields beside the holes
+        for (let k = 0; k < 46; k++) {
+          const p = sideSpot(H.w / 2 + (H.roughW || 8) + 8, H.w / 2 + (H.roughW || 8) + (H.deepW || 30) + 40);
+          if (!outside(p.x, p.y)) continue;
+          const r0 = 1.2 + rng() * (k % 6 === 0 ? 7 : 3), rk = new T.Mesh(rockG, L(rng() < 0.5 ? 0x1d1a18 : 0x332d29));
+          rk.scale.set(r0, r0 * (0.5 + rng() * 0.9), r0 * (0.7 + rng() * 0.5)); rk.rotation.set(rng() * 3, rng() * 3, rng() * 3); rk.castShadow = r0 > 2.5; rk.receiveShadow = true;
+          place(rk, p.x, p.y, hAt(p.x, p.y) + r0 * 0.15);
+        }
+        // steam vents from the ravines / craters on this hole (dips)
+        for (const b of H.bumps || []) if (b.h < 0) for (let k = 0; k < 3; k++) puff(b.x + (rng() - 0.5) * b.rx, b.y + (rng() - 0.5) * b.ry, hAt(b.x, b.y) + 2 + k * 5, 10 + rng() * 8, true);
+        if (H.index % 3 === 1) { const p = sideSpot(H.w / 2 + 40, H.w / 2 + 70); if (outside(p.x, p.y)) waterfall(p.x, p.y, 16 + rng() * 10, 4, p.rot + (rng() < 0.5 ? 0 : Math.PI), 0x26221f); }
+      } else if (FK === "alpine") {
+        // snow-capped peaks all round, forested ridges in front
+        const rockM = L(0x6b7178), snowM = L(0xf4f7fb), forestM = L(0x1c3524);
+        ring("peak", 14, R * 1.05, R * 1.9, (x, y) => {
+          const r0 = 260 + rng() * 300, h0 = 420 + rng() * 520;
+          const p1 = new T.Mesh(cone, rockM); p1.scale.set(r0, h0, r0 * (0.7 + rng() * 0.5)); p1.rotation.y = rng() * 3; place(p1, x, y, minH - 10 + h0 * 0.5);
+          const p2 = new T.Mesh(cone, snowM); p2.scale.set(r0 * 0.47, h0 * 0.44, r0 * 0.47 * (p1.scale.z / r0) * 1.02); p2.rotation.y = p1.rotation.y; place(p2, x, y, minH - 10 + h0 * 0.78 + 2);
+        });
+        ring("ridge", 16, R * 0.7, R * 1.05, (x, y) => { const r0 = 140 + rng() * 140, h0 = 90 + rng() * 120; const f = new T.Mesh(cone, forestM); f.scale.set(r0, h0, r0 * 0.8); place(f, x, y, minH - 10 + h0 * 0.45); });
+        // valley cloud drifting below the elevated tees
+        const fogTex = C.fogT || (C.fogT = steamTex);
+        for (let k = 0; k < 7; k++) { const a = rng() * 6.28, rr = R * (0.45 + rng() * 0.4); const sp = new T.Sprite(new T.SpriteMaterial({ map: fogTex, color: 0xffffff, transparent: true, opacity: 0.38, depthWrite: false })); sp.scale.set(260, 60, 1); place(sp, cx + Math.cos(a) * rr, cz + Math.sin(a) * rr, minH + 6 + rng() * 20); this.steam.push({ sp, x: sp.position.x, y: sp.position.z, z0: sp.position.y, ph: rng() * 6, s: 260, drift: true }); }
+        // chalets near the tee or green
+        for (let k = 0; k < 2; k++) {
+          const near = k ? H.green : H.tee, a = rng() * 6.28, x = near.x + Math.cos(a) * 55, y = near.y + Math.sin(a) * 55; if (!outside(x, y, 14)) continue;
+          const gC = new T.Group(), w = 10 + rng() * 6, d = 9, hh = 4;
+          const body = new T.Mesh(new T.BoxGeometry(w, hh, d), L(0x7a5236)); body.position.y = hh / 2; gC.add(body);
+          const rf = new T.Mesh(new T.ConeGeometry(Math.max(w, d) * 0.78, 6, 4), L(0x3b3f46)); rf.rotation.y = Math.PI / 4; rf.scale.set(1, 1, d / w); rf.position.y = hh + 3; gC.add(rf);
+          gC.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); gC.rotation.y = rng() * 3; place(gC, x, y, hAt(x, y) - 0.2);
+        }
+        if (H.index === 6) { const g0 = H.green, b0 = H.tan(H.total); waterfall(g0.x + b0.x * (g0.r + 30), g0.y + b0.y * (g0.r + 30), 26, 6, Math.atan2(-b0.y, -b0.x), 0x5b6066); }
+        else if (H.index % 4 === 1) { const p = sideSpot(H.w / 2 + 45, H.w / 2 + 80); if (outside(p.x, p.y)) waterfall(p.x, p.y, 20 + rng() * 14, 4.5, p.rot + (rng() < 0.5 ? 0 : Math.PI), 0x5b6066); }
+        for (let k = 0; k < 24; k++) { const p = sideSpot(H.w / 2 + (H.roughW || 8) + 10, H.w / 2 + 70); if (!outside(p.x, p.y)) continue; const r0 = 1 + rng() * 3.5, rk = new T.Mesh(rockG, L(0x7b8087)); rk.scale.set(r0, r0 * 0.7, r0); rk.rotation.set(rng(), rng() * 3, rng()); rk.castShadow = r0 > 2.5; place(rk, p.x, p.y, hAt(p.x, p.y)); }
+      } else if (FK === "futuredesert") {
+        // sandstone mesas and buttes, layered red bands
+        const bandTex = C.band || (C.band = (() => { const c = document.createElement("canvas"); c.width = 8; c.height = 64; const g = c.getContext("2d"); for (let y = 0; y < 64; y++) { const v = 0.75 + 0.25 * Math.sin(y * 0.9) + (Math.random() - 0.5) * 0.12; g.fillStyle = `rgb(${Math.round(185 * v)},${Math.round(92 * v)},${Math.round(56 * v)})`; g.fillRect(0, y, 8, 1); } return new T.CanvasTexture(c); })());
+        const mesaM = C.mesaM || (C.mesaM = new T.MeshLambertMaterial({ map: bandTex, flatShading: true }));
+        const mesaG = geo("mesa", () => new T.CylinderGeometry(0.82, 1, 1, 7, 1));
+        ring("mesa", 12, R * 0.85, R * 1.7, (x, y) => { const r0 = 60 + rng() * 160, h0 = 60 + rng() * 140; const m = new T.Mesh(mesaG, mesaM); m.scale.set(r0, h0, r0 * (0.6 + rng() * 0.5)); m.rotation.y = rng() * 3; place(m, x, y, minH - 4 + h0 / 2); });
+        const duneM = L(0xd9a35f), sph = geo("sph", () => new T.SphereGeometry(1, 14, 7));
+        ring("dune", 18, R * 0.6, R * 1.1, (x, y) => { const r0 = 80 + rng() * 120; const d0 = new T.Mesh(sph, duneM); d0.scale.set(r0, 14 + rng() * 22, r0 * 0.5); d0.rotation.y = rng() * 3; place(d0, x, y, minH - 6); });
+        // glass towers + light strips, a floating glowing ring, monolith and solar mirrors
+        const glass = C.glass || (C.glass = new T.MeshStandardMaterial({ color: 0x7fc4f0, roughness: 0.12, metalness: 0.45, emissive: 0x0c2a44 }));
+        const neon = C.neon || (C.neon = new T.MeshBasicMaterial({ color: 0xffa64d }));
+        const cyan = C.cyan || (C.cyan = new T.MeshBasicMaterial({ color: 0x4fe0ff }));
+        const box = geo("box", () => new T.BoxGeometry(1, 1, 1));
+        for (let k = 0; k < 4; k++) {
+          const near = k % 2 ? H.green : H.tee, a = rng() * 6.28, rr = 90 + rng() * 90, x = near.x + Math.cos(a) * rr, y = near.y + Math.sin(a) * rr; if (!outside(x, y, 30)) continue;
+          const w = 16 + rng() * 14, hh = 40 + rng() * 90, z = hAt(x, y);
+          const tw = new T.Mesh(box, glass); tw.scale.set(w, hh, w * 0.8); tw.rotation.y = rng() * 3; tw.castShadow = true; place(tw, x, y, z + hh / 2);
+          for (let q = 1; q < 4; q++) { const st = new T.Mesh(box, q % 2 ? neon : cyan); st.scale.set(w * 1.02, 0.5, w * 0.82); st.rotation.y = tw.rotation.y; place(st, x, y, z + hh * (q / 4)); }
+        }
+        if (H.index % 2 === 0) { const p = sideSpot(H.w / 2 + 50, H.w / 2 + 90); if (outside(p.x, p.y, 20)) { const rg = new T.Mesh(new T.TorusGeometry(18, 0.9, 6, 40), neon); rg.rotation.x = Math.PI / 2 - 0.25; place(rg, p.x, p.y, hAt(p.x, p.y) + 30); this.steam.push({ sp: rg, x: p.x, y: p.y, z0: rg.position.y, ph: rng() * 6, s: 1, spin: true }); } }
+        if (H.index % 3 === 0) { const p = sideSpot(H.w / 2 + 40, H.w / 2 + 70); if (outside(p.x, p.y, 16)) { const mo = new T.Mesh(box, L(0x1a1a22)); mo.scale.set(3, 24, 1.2); mo.castShadow = true; place(mo, p.x, p.y, hAt(p.x, p.y) + 12); const e1 = new T.Mesh(box, cyan); e1.scale.set(3.1, 0.3, 1.3); place(e1, p.x, p.y, hAt(p.x, p.y) + 23.5); } }
+        for (let k = 0; k < 18; k++) { const p = sideSpot(H.w / 2 + (H.roughW || 6) + 10, H.w / 2 + 80); if (!outside(p.x, p.y)) continue; const r0 = 2 + rng() * 6, rk = new T.Mesh(rockG, L(rng() < 0.5 ? 0xa24f2c : 0xc06a3a)); rk.scale.set(r0, r0 * (0.8 + rng() * 1.4), r0 * 0.8); rk.rotation.set(rng() * 0.4, rng() * 3, rng() * 0.4); rk.castShadow = true; place(rk, p.x, p.y, hAt(p.x, p.y) + r0 * 0.3); }
+        // solar mirror field on some holes
+        if (H.index % 4 === 1) { const p = sideSpot(H.w / 2 + 60, H.w / 2 + 90); if (outside(p.x, p.y, 25)) for (let a2 = 0; a2 < 4; a2++) for (let b2 = 0; b2 < 4; b2++) { const x = p.x + a2 * 6, y = p.y + b2 * 6; const mm = new T.Mesh(box, glass); mm.scale.set(4.5, 0.2, 3); mm.rotation.set(-0.6, p.rot, 0); place(mm, x, y, hAt(x, y) + 2); } }
+      }
+    },
+
+    /**
      * Fill the land past the tree lines: homes / condos / resort blocks in the course's architectural style,
      * and white hospitality chalets on the tour stops' feature holes (par 3s and the closing stretch).
      */
     addSurroundings(grp, H) {
       const C0 = H.course, th = C0.theme, id = C0.id;
-      if (!C0.holes || C0.id === "range" || C0.id === "pgreen") return;
+      if (!C0.holes || C0.id === "range" || C0.id === "pgreen" || th.fantasy) return;   // fantasy courses build their own world
       const key = th.key || ({ stadium: "southern", cliffs: "coastal", oldlinks: "links", oaks: "parkland", pine: "parkland", links: "coastal", magnolia: "none" })[id] || "parkland";
       const DENS = { parkland: 0.55, southern: 0.8, coastal: 0.45, desert: 0.7, tropical: 0.45, links: 0.18, sandhills: 0.3, none: 0 }[key] ?? 0.4;
       const STY = {
@@ -1814,9 +2137,16 @@
       this.time += dt;
       if (this.waterMats) for (const m of this.waterMats) if (m.userData.shader) m.userData.shader.uniforms.uTime.value = this.time;
       if (focus) {
-        this.sun.position.copy(focus).add(this.sunOffset);
-        this.sun.target.position.copy(focus);
+        // v30: snap the shadow frustum to whole shadow-map texels (in light space) so shadows don't shimmer as the camera moves
+        const sc = this.sun.shadow.camera, texel = (sc.right - sc.left) / this.sun.shadow.mapSize.x;
+        const Ld = this._ld || (this._ld = new T.Vector3()), Rt = this._rt || (this._rt = new T.Vector3()), Up = this._up || (this._up = new T.Vector3());
+        Ld.copy(this.sunOffset).normalize(); Rt.set(0, 1, 0).cross(Ld).normalize(); Up.copy(Ld).cross(Rt);
+        const fr = Math.round(focus.dot(Rt) / texel) * texel - focus.dot(Rt), fu = Math.round(focus.dot(Up) / texel) * texel - focus.dot(Up);
+        const f2 = this._f2 || (this._f2 = new T.Vector3()); f2.copy(focus).addScaledVector(Rt, fr).addScaledVector(Up, fu);
+        this.sun.position.copy(f2).add(this.sunOffset);
+        this.sun.target.position.copy(f2);
       }
+      this.sky.material.uniforms.uTime.value = this.time;
       const W = Golf.Env.wind || { mph: 0, dir: 0 }, mph = W.mph || 0;
       if (this.flagCloth) {
         // the flag streams downwind; flutter grows with the wind
@@ -1828,7 +2158,13 @@
       }
       if (this.rippleTex) { const rs = 1 + (this.rainLevel || 0) * 1.5; this.rippleTex.offset.x = this.time * 0.006 * rs; this.rippleTex.offset.y = this.time * 0.004 * rs; }
       this.updateRain(dt); this.updateSplashes(dt);
-      this.updateDivots(dt); this.updateSand(dt);
+      this.updateDivots(dt); this.updateSand(dt); this.updateCrumbs(dt);
+      if (this.fallTex) this.fallTex.offset.y = (this.fallTex.offset.y + dt * 0.9) % 1;
+      if (this.steam && this.steam.length) for (const q of this.steam) {
+        if (q.spin) { q.sp.rotation.z += dt * 0.25; q.sp.position.y = q.z0 + Math.sin(this.time * 0.6 + q.ph) * 1.2; continue; }
+        if (q.drift) { q.sp.position.x = q.x + Math.sin(this.time * 0.03 + q.ph) * 40; continue; }
+        const k = ((this.time * 0.12 + q.ph) % 1); q.sp.position.y = q.z0 + k * q.rise; q.sp.material.opacity = 0.5 * Math.sin(k * Math.PI); const sc = q.s * (0.7 + k * 0.6); q.sp.scale.set(sc, sc, 1);
+      }
       if (this.swayU) {
         this.swayU.uTime.value = this.time;
         this.swayU.uSway.value = Math.max(0, mph - 5) * (this.hiQ() ? 0.022 : 0.012);

@@ -7,6 +7,13 @@
  * Also: replay (re-plays the last shot with a side camera).
  * ==========================================================================*/
 (function () {
+  const PRACTICE_THEME = {
+    oob: "#24391f", deep: "#355c2b", rough: "#3f7f2e", fairway: "#5aa83a", fairway2: "#73b752",
+    fringe: "#79c057", green: "#8ad066", bunker: "#f3efe4", bunkerEdge: "#d8cfb8",
+    water: "#1f4f86", waterEdge: "#5b9bd5", tee: "#78bd57", tree: "#1d4a28", treeHi: "#2f6a38",
+    trees: ["pine", "pine", "oak", "maple", "birch", "pine"], treeEvery: 10, deepLabel: "Heavy Rough",
+    shrub: "#2f5a2c", shrubEvery: 9, key: "parkland",
+  };
   const U = Golf.util, F = Golf.fmt;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]);
@@ -103,7 +110,7 @@
     },
     attractNext() {
       if (!document.body.classList.contains("attractOn")) { G.attractPending = true; return; }
-      const list = this.ATTRACT.filter(([id]) => COURSES.some((c) => c.id === id));
+      const list = this.ATTRACT.filter(([id]) => COURSES.some((c) => c.id === id && !c.fantasy));
       const [id, h] = list[(G.attractK = ((G.attractK ?? Math.floor(Math.random() * list.length)) + 1) % list.length)];
       const ci = COURSES.findIndex((c) => c.id === id), C = COURSES[ci];
       G.courseIdx = ci; G.course = C; G.holes = []; G.scores = Array(C.holes.length).fill(null); G.career = null;
@@ -113,7 +120,7 @@
       const P = this.prefs, Gf = Golf.Golfer, pros = Golf.CareerData ? Object.entries(Golf.CareerData.LOOKS) : [];
       if (pros.length && Math.random() < 0.6) { const [pid, look] = pros[Math.floor(Math.random() * pros.length)]; Gf.setStyle(look.lefty ? "phil" : ["scott", "tiger", "rory", "scheffler"][[...String(pid)].reduce((h, c) => h + c.charCodeAt(0), 0) % 4], look); G.attractWho = (Golf.CareerData.PROS.find((p) => p.id === pid) || { name: "" }).name; }
       else { Gf.setStyle(P.style || "scott", (P.looks || {})[P.style || "scott"]); G.attractWho = P.name || ""; }
-      Golf.Scene._attractTod = true; Golf.Scene.setTimeOfDay(["late", "sunset", "late", "morning"][Math.floor(Math.random() * 4)]);   // golden-hour TV look
+      Golf.Scene._attractTod = true; Golf.Scene.setHour([17.4, 18.35, 16.8, 7.4, 12.8][Math.floor(Math.random() * 5)]);   // broadcast looks, mostly golden hour
       this.loadHole(G.order[0]);
       this.endIntro();
       G.attractT = -2.5;
@@ -121,7 +128,7 @@
     },
     /** Called every frame on the home screen: the pro plays the hole by themselves. */
     attractTick(dt) {
-      if (G.state === "intro" && Golf.Camera.t > 4.4) this.endIntro();
+      if (G.state === "intro" && Golf.Camera.t > (G.introLen || 4.4)) this.endIntro();
       if (G.state === "address" && G.predDirty) { G.predDirty = 0; this.computePrediction(); G.attractT = Math.min(G.attractT || 0, -1.2); }
       if (G.state === "address" && G.pred) {
         G.attractT = (G.attractT || 0) + dt;
@@ -145,6 +152,11 @@
 
     loadHole(i) {
       if (G.mode !== "attract" && Golf.Scene._attractTod) { Golf.Scene._attractTod = false; Golf.Scene.setTimeOfDay(Golf.Scene.gfx.tod); }
+      // v30: the round's time of day, with the sun moving on ~8 minutes of clock per hole (shadows swing and lengthen)
+      if ((G.mode === "round" || G.mode === "mp") && G.setup) {
+        const h0 = Golf.Scene.hourFor(G.setup.tod || Golf.Scene.gfx.tod);
+        Golf.Scene.setHour(Math.min(h0 + 0.13 * (G.roundPos || 0), Math.max(h0, 20.0)));
+      } else if (G.mode === "range" || G.mode === "putting") Golf.Scene.setTimeOfDay(Golf.Scene.gfx.tod);
       const def = G.course.holes[i];
       const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? ((q) => (q === "ultra" ? "high" : q))(this.prefs.quality || "standard") : null });
       // pins vary by the day: Thursday generous -> Sunday tucked (career), a random mix otherwise
@@ -153,6 +165,7 @@
       H.pinTuck = pinTuck;
       G.holes[i] = H; G.hole = H; G.hi = i;
       Golf.Scene.clearDivots && Golf.Scene.clearDivots();
+      Golf.Scene.clearTracer(); Golf.Scene.showAim({ visible: false }); Golf.Scene.showPutt(null, null);   // nothing left over from the previous hole (or the home-screen attract loop)
       if (G.flagIn == null) G.flagIn = true;
       H.flagIn = G.flagIn; Golf.Scene.setFlagIn(G.flagIn);
       const prevWx = Golf.Env.weather;
@@ -167,6 +180,7 @@
       if (G.career && Golf.Career) Golf.Career.beforeHole(i, H);     // sims skipped holes, pressure, major setup
       Golf.Scene.buildHole(H);
       Golf.Scene.setPin(H.pin);
+      if (Golf.Audio && Golf.Audio.setAmbience) Golf.Audio.setAmbience(G.mode === "attract" ? null : G.course.sound || null);
       Golf.Scene.showPuttPreview && Golf.Scene.showPuttPreview(null); G.previewOn = false; G.previewUsed = null;
       Object.assign(G, { plugged: false, ball: { ...H.tee }, lie: "tee", strokes: 0, lastShot: null, lastSwing: null, lastTrail: null, view: "auto", greenRead: false, pred: null, shapeMenu: false, reliefOpts: null });
       if (G.career && Golf.Career) Golf.Career.placeBall(i, H);     // spotlight shots start mid-hole
@@ -175,17 +189,22 @@
       this.autoPlan();
       Golf.Golfer.resetAddress();
       Golf.Camera.user = { yaw: 0, pitch: 0, zoom: 1 };
-      Golf.Camera.setMode("intro", { snap: true });
+      const grand = !!(G.course.fantasy && G.mode === "round" && (G.roundPos || 0) === 0);
+      Golf.Camera.setMode("intro", { snap: true, grand });
+      G.introLen = grand ? 9.4 : 4.4;
       G.state = "intro";
+      if (grand) Golf.UI.lowerThird(`<small>${esc(G.course.location)}</small><b>${esc(G.course.name)}</b><span>${esc(G.course.tag)} · Par ${G.course.holes.reduce((a, h) => a + h.par, 0)} · ${F.dist(Golf.Course.teePlan(G.course, (G.setup && G.setup.tees) || "tips").total)}</span>`);
+      if (grand) setTimeout(() => { if (G.hi === i && G.hole === H) Golf.UI.toast(`Hole ${i + 1}${def.name ? " · " + def.name : ""} · Par ${H.par} · ${F.dist(H.total)}`, 3500); }, 5200);
       $("skipHint").classList.remove("hidden");
       Golf.UI.refresh();
-      if (G.mode !== "attract") Golf.UI.toast(`Hole ${i + 1} · Par ${H.par} · ${F.dist(H.total)}`, 3500);
+      if (G.mode !== "attract" && !grand) Golf.UI.toast(`Hole ${i + 1}${def.name ? " · " + def.name : ""} · Par ${H.par} · ${F.dist(H.total)}`, 3500);
     },
 
     endIntro() {
       if (G.state !== "intro") return;
       if (!this.prefs.swingCal && !this.prefs.calHint && G.mode === "round") { this.savePrefs({ calHint: 1 }); setTimeout(() => Golf.UI.toast(Golf.Touch && Golf.Touch.on ? "Tip: ◷ Calibrate tunes the timing to your swipe" : "Tip: K calibrates your swing", 5000), 1500); }
       $("skipHint").classList.add("hidden");
+      if (G.introLen > 5) { Golf.UI.lowerThird(null); G.introLen = 4.4; }
       if (G.pendingCut) { const cut = G.pendingCut; G.pendingCut = null; if (this.cutaway(cut)) return; }
       G.state = "address";
       this.addressCamera(false);
@@ -419,7 +438,7 @@
       if ((club.type === "iron" || club.type === "wedge" || club.type === "hybrid") && (sim.carry || 0) > 25 && G.type !== "chip" && ["fairway", "firstCut", "rough", "tee", "deep"].includes(G.lie)) {
         const byDist = U.clamp(1.75 - (sim.carry || 0) / 150, 0.45, 1.6), byType = { pitch: 0.75, flop: 0.6, punch: 1.15, stinger: 0.8, knock: 0.9 }[G.type] || 1;
         const sz = byDist * byType * (club.type === "hybrid" ? 0.55 : 1) * (G.lie === "tee" ? 0.6 : G.lie === "rough" || G.lie === "deep" ? 0.8 : 1) * (Golf.Env.wx().plug ? 1.25 : 1);
-        Golf.Scene.spawnDivot(G.ball, G.aim, sz, G.course.theme.fairway, U.clamp((club.loft - 18) / 40, 0.2, 1));
+        Golf.Scene.spawnDivot(G.ball, G.aim, sz, G.lie === "rough" || G.lie === "deep" ? G.course.theme.rough : G.lie === "tee" ? G.course.theme.tee : G.course.theme.fairway, U.clamp((club.loft - 18) / 40, 0.2, 1), { lie: G.lie, wet: !!Golf.Env.wx().plug });
       }
       Golf.Scene.clearTracer(); Golf.Scene.showAim({ visible: false }); Golf.Scene.showPutt(null, null);
       Golf.UI.result(null);
@@ -457,7 +476,7 @@
           const e = sim.events[i];
           if (e.t <= G.playT && !shot.fired.has(i)) {
             shot.fired.add(i);
-            if (e.type === "bounce") { Golf.Audio.thud(e.vn); if (Golf.Env.wx().roll > 1 && e.vn > 2 && !["water", "bunker"].includes(e.surface)) Golf.Scene.wetSplash(e.x, e.y, G.hole.heightAt(e.x, e.y)); }
+            if (e.type === "bounce") { Golf.Audio.thud(e.vn); if (!shot.putt && !shot.marked) { shot.marked = true; Golf.Scene.pitchMark(e.x, e.y, e.surface, e.vn); } if (Golf.Env.wx().roll > 1 && e.vn > 2 && !["water", "bunker"].includes(e.surface)) Golf.Scene.wetSplash(e.x, e.y, G.hole.heightAt(e.x, e.y)); }
             if (e.type === "water") { Golf.Audio.splash(); Golf.UI.toast("Splash!"); }
             if (e.type === "holed") { Golf.Audio.cup(); Golf.Audio.cheer(); }
             if (e.type === "lip") Golf.UI.toast("Lipped out!");
@@ -852,6 +871,7 @@
     },
     quitToHome(fromCareer) {
       if (Golf.Tutorial && Golf.Tutorial.active) return Golf.Tutorial.exit(false);   // tidies the coach card, then comes back here
+      if (Golf.Audio && Golf.Audio.setAmbience) Golf.Audio.setAmbience(null);
       if (G.career && !fromCareer && Golf.Career.abandon()) return;   // career: sim the rest / end practice
       Golf.Env.weather = "clear"; Golf.Scene.setWeather("clear");
       if (Golf.Multi && Golf.Multi.code) { Golf.Multi.leave(true); }
@@ -864,8 +884,8 @@
 
     // ------------------------------------------------------------------ practice: driving range & putting green
     startPractice(kind, venue = "course") {
-      const base = COURSES[0];
-      const theme = { ...base.theme, treeEvery: venue === "topgolf" ? 0 : venue === "tpi" ? 30 : 16, ...(venue === "topgolf" ? { rough: "#3f9a3a", deep: "#3a8a35", oob: "#2a5a2a", fairway: "#4fb043", fairway2: "#5cbf4e", trees: "none" } : venue === "tpi" ? { rough: "#4c9a38", fairway: "#62b84a", fairway2: "#74c95a" } : {}) };
+      // practice venues keep the classic parkland look (it used to borrow the old 9-hole Pine Hollow's palette)
+      const theme = { ...PRACTICE_THEME, treeEvery: venue === "topgolf" ? 0 : venue === "tpi" ? 30 : 16, ...(venue === "topgolf" ? { rough: "#3f9a3a", deep: "#3a8a35", oob: "#2a5a2a", fairway: "#4fb043", fairway2: "#5cbf4e", trees: "none" } : venue === "tpi" ? { rough: "#4c9a38", fairway: "#62b84a", fairway2: "#74c95a" } : {}) };
       G.venue = kind === "range" ? venue : null; G.tgScore = 0; G.tgShots = 0;
       const common = { autoDogleg: false, cornerHazard: null, firmness: 1, wind: [0, 6], theme, roughW: 10, deepW: 30 };
       const course = kind === "range"
@@ -1328,7 +1348,7 @@
       const S = Golf.Swing;
       S.update(dt);
 
-      if (G.state === "intro") { if (Golf.Camera.t > 4.4) this.endIntro(); }
+      if (G.state === "intro") { if (Golf.Camera.t > (G.introLen || 4.4)) this.endIntro(); }
       if (G.state === "address") {
         if (S.phase === "back" || S.phase === "meterPower") Golf.Golfer.drive(S.back, 0, "back");
         else if (S.phase === "forward" || S.phase === "meterAcc") Golf.Golfer.drive(S.power || S.back, S.fwd, "forward");

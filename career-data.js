@@ -197,7 +197,7 @@
     harbour: "RBC Heritage", muirfield: "the Memorial Tournament", quail: "Truist Championship", cliffs: "AT&T Pebble Beach Pro-Am", bethpage: "Northeast Classic",
     pinehurst: "Sandhills Invitational", kiawah: "Lowcountry Classic", straits: "Lakeshore Championship", shinnecock: "Long Island Invitational",
     carnoustie: "Links Championship", oldlinks: "Old Course Classic", oaks: "Allegheny Open", eastlake: "Atlanta Classic", magnolia: "Augusta Invitational",
-    pine: "Pine Hollow Open", links: "Saltmarsh Classic", kapalua: "The Sentry", waialae: "Sony Open in Hawaii", pgawest: "The American Express",
+    kapalua: "The Sentry", waialae: "Sony Open in Hawaii", pgawest: "The American Express",
   };
 
   // prize-money split (share of the purse by finishing position, PGA Tour style, top 65)

@@ -143,7 +143,8 @@
       Golf.UI.close();
       this.active = true; this.holedIt = false; this.i = 0;
       const g = Golf.Game;
-      g.startRound(0, { tees: "tips", wind: "calm", weather: "clear", holes: "all", start: 0 });
+      const ci = Math.max(0, COURSES.findIndex((c) => !c.fantasy));
+      g.startRound(ci, { tees: "tips", wind: "calm", weather: "clear", holes: "all", start: 0 });
       G().tutorial = true;
       this.card();
       this.waitAddress(() => this.go(0));

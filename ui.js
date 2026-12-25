@@ -480,17 +480,41 @@
     isOpen() { return !$("overlay").classList.contains("hidden"); },
 
     showCourses(canResume) {
-      const cards = COURSES.map((c, i) => {
-        const par = c.holes.reduce((a, h) => a + h.par, 0);
+      const card = (c) => {
+        const i = COURSES.indexOf(c), par = c.holes.reduce((a, h) => a + h.par, 0);
         const yds = Golf.Course.teePlan(c, "tips").total;
+        if (c.fantasy) return `<div class="ccard fcard" data-i="${i}" style="background:${this.fantasyBg(c)}">
+          <div class="flogo">${this.courseLogo(c, 64)}</div>
+          <div class="ftxt"><span class="feat fan">FANTASY</span><h3>${c.name}</h3><div class="floc">${c.location}</div>
+          <div class="meta">${c.holes.length} holes · Par ${par} · ${F.dist(yds)}</div><div class="ftag">${c.tag}</div></div></div>`;
         return `<div class="ccard" data-i="${i}" style="background:linear-gradient(135deg, ${c.theme.fairway}, ${c.theme.oob})">
           ${c.featured ? '<span class="feat">FEATURED</span>' : ""}
           <h3>${c.name}</h3><div class="meta">${c.holes.length} holes · Par ${par} · ${F.dist(yds)}</div></div>`;
-      }).join("");
-      this.modal(`<h2>Choose a course</h2><div class="courses">${cards}</div>
+      };
+      const std = COURSES.filter((c) => !c.fantasy && c.holes.length === 18), fan = COURSES.filter((c) => c.fantasy);
+      // fantasy courses are Quick Play only: never offered when setting up an online game
+      const fanHtml = this._mpSetup || !fan.length ? "" : `<div class="cSec fanSec"><h3>Fantasy Courses <small>Quick Play only · original, extreme layouts</small></h3><div class="courses fcourses">${fan.map(card).join("")}</div></div>`;
+      this.modal(`<h2>Choose a course</h2>${fanHtml}
+        <div class="cSec"><h3>Standard Courses <small>${std.length} championship 18-hole layouts</small></h3><div class="courses">${std.map(card).join("")}</div></div>
         <div class="btns"><button class="btn alt" id="mBackHome">Back</button></div>`, true);
       document.querySelectorAll(".ccard").forEach((el) => (el.onclick = () => this.showSetup(+el.dataset.i, canResume)));
       $("mBackHome").onclick = () => (this._mpSetup ? Golf.Multi.showMenu() : this.showHome());
+    },
+    fantasyBg(c) {
+      return { volcanic: "linear-gradient(135deg,#0f2a2e 0%,#1b1714 55%,#3a1d10 100%)", alpine: "linear-gradient(160deg,#cfe6ff 0%,#3a5a7a 45%,#13233a 100%)",
+        futuredesert: "linear-gradient(150deg,#2a0f3a 0%,#b0502a 55%,#f2a650 100%)" }[c.theme.fantasy] || "#222";
+    },
+    /** Course emblem (SVG) for the fantasy courses: a ring with the course's motif and initials. */
+    courseLogo(c, size = 64) {
+      const L = c.logo || { bg: "#111", ring: "#fff", fg: "#fff", mark: "flag" };
+      const mark = {
+        volcano: `<path d="M14 46 L27 24 L31 27 L35 22 L50 46 Z" fill="${L.fg}"/><path d="M27 24 L31 27 L35 22 L33 20 L29 21 Z" fill="#ff6a2a"/><circle cx="36" cy="14" r="3" fill="${L.fg}" opacity=".5"/><circle cx="40" cy="9" r="2.2" fill="${L.fg}" opacity=".35"/><path d="M10 50 Q32 44 54 50" stroke="${L.ring}" stroke-width="2.5" fill="none"/>`,
+        peak: `<path d="M10 46 L24 22 L30 30 L38 16 L54 46 Z" fill="${L.fg}"/><path d="M38 16 L33 25 L37 23 L40 26 L43 22 Z" fill="${L.ring}"/><path d="M24 22 L21 28 L25 27 L27 29 Z" fill="${L.ring}"/>`,
+        ring: `<ellipse cx="32" cy="24" rx="15" ry="5" stroke="${L.ring}" stroke-width="2.5" fill="none"/><path d="M14 47 Q20 36 26 40 Q32 30 40 38 Q46 33 52 47 Z" fill="${L.fg}"/><rect x="30" y="26" width="4" height="15" fill="${L.ring}"/>`,
+        flag: `<path d="M30 14 V46" stroke="${L.fg}" stroke-width="2"/><path d="M31 14 L44 19 L31 24 Z" fill="${L.ring}"/>`,
+      }[L.mark];
+      const ini = c.name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+      return `<svg viewBox="0 0 64 64" width="${size}" height="${size}" aria-label="${c.name} logo"><circle cx="32" cy="32" r="30" fill="${L.bg}" stroke="${L.ring}" stroke-width="2.5"/>${mark}<text x="32" y="58" text-anchor="middle" font-size="7" font-weight="800" letter-spacing="1.5" fill="${L.fg}">${ini}</text></svg>`;
     },
 
     // ---------------------------------------------------------------- main menu
@@ -574,7 +598,7 @@
       const row = (label, key, opts) => `<div class="setupRow"><div class="lbl">${label}</div><div class="opts">${opts.map(([v, t]) => `<button class="opt" data-gk="${key}" data-gv="${v}">${t}</button>`).join("")}</div></div>`;
       this.modal(`<h2>Graphics</h2>
         ${row("QUALITY", "quality", [["low", "Low"], ["standard", "Medium"], ["high", "High"], ["ultra", "Ultra"]])}
-        ${row("TIME OF DAY", "tod", [["morning", "Early morning"], ["midmorning", "Mid-morning"], ["afternoon", "Afternoon"], ["late", "Late afternoon"], ["sunset", "Sunset"]])}
+        ${row("TIME OF DAY", "tod", Golf.Scene.TOD_LIST.map(([k, t]) => [k, t.name]))}
         ${row("SHADOWS", "shadows", [["auto", "Auto"], ["off", "Off"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"]])}
         ${row("RESOLUTION", "res", [["auto", "Auto"], ["0.75", "75%"], ["1", "100%"], ["1.5", "150%"]])}
         ${row("ANTI-ALIASING", "aa", [["on", "On"], ["off", "Off"]])}
@@ -765,17 +789,20 @@
       const c = COURSES[ci], G = this.g.state;
       const prev = G.courseIdx === ci && G.setup ? G.setup : {};
       const n = c.holes.length;
-      const st = { tees: prev.tees || "tips", wind: prev.wind || "course", weather: prev.weather || "clear", start: prev.start || 0, holes: prev.holes || "18" };
+      const st = { tees: prev.tees || "tips", wind: prev.wind || "course", weather: prev.weather || "clear", start: prev.start || 0, holes: prev.holes || "18", tod: prev.tod || Golf.Scene.todKey(Golf.Scene.gfx.tod) };
+      const TODS = Golf.Scene.TOD_LIST;
       const TE = Golf.Course.TEES, WP = this.g.WIND_PRESETS;
       const teeBtns = Object.entries(TE).map(([k, t]) => `<button class="opt" data-tee="${k}"><i class="teeDot" style="background:${t.color}"></i>${t.name}<small id="teeY_${k}"></small></button>`).join("");
       const windBtns = Object.entries(WP).map(([k, w]) => `<button class="opt" data-wind="${k}">${w.name}<small>${k === "course" ? `${c.wind[0]}–${c.wind[1]} mph` : w.desc}</small></button>`).join("");
       const holeCards = c.holes.map((h, i) => `<button class="holePick" data-h="${i}"><canvas width="96" height="150"></canvas><b>${i + 1}</b><small>Par ${h.par} · <span class="hy"></span></small></button>`).join("");
-      this.modal(`<h2>${c.name}</h2>
+      const info = c.fantasy ? `<div class="setupInfo">${this.courseLogo(c, 72)}<div><div class="sLoc">${c.location.toUpperCase()} · ${c.tag.toUpperCase()}</div><p>${c.desc}</p></div></div>` : "";
+      this.modal(`<h2>${c.name}</h2>${info}
+        <div class="setupRow"><div class="lbl">TIME OF DAY</div><div class="opts">${TODS.map(([k, t]) => `<button class="opt" data-tod="${k}">${t.name}<small>${t.desc}</small></button>`).join("")}</div></div>
         <div class="setupRow"><div class="lbl">TEES</div><div class="opts">${teeBtns}</div></div>
         <div class="setupRow"><div class="lbl">WIND</div><div class="opts">${windBtns}</div></div>
         <div class="setupRow"><div class="lbl">WEATHER</div><div class="opts">${Object.entries(Golf.Env.WEATHER).map(([k, w]) => `<button class="opt" data-wx="${k}">${w.name}<small>${w.desc}</small></button>`).join("")}<button class="opt" data-wx="changing">Changing<small>Wind builds mid-round</small></button></div></div>
         ${n > 9 ? `<div class="setupRow"><div class="lbl">HOLES</div><div class="opts"><button class="opt" data-set="18">18 holes</button><button class="opt" data-set="front">Front 9</button><button class="opt" data-set="back">Back 9</button></div></div>` : ""}
-        <div class="lbl">STARTING HOLE</div><div class="holePicks">${holeCards}</div>
+        <div class="lbl">STARTING HOLE</div><div class="holePicks">${holeCards}</div><p class="holeNote" id="holeNote"></p>
         <div class="btns"><button class="btn" id="mTeeOff">${this._mpSetup ? "Create game" : "Tee off"}</button><button class="btn alt" id="mBack">Back</button></div>`, true);
       const base = Golf.Course.baseHoles(c);
       document.querySelectorAll(".holePick canvas").forEach((cv, i) => this.drawHoleThumb(cv, base[i], c));
@@ -790,7 +817,11 @@
         document.querySelectorAll("[data-wind]").forEach((b) => b.classList.toggle("on", b.dataset.wind === st.wind));
         document.querySelectorAll("[data-wx]").forEach((b) => b.classList.toggle("on", b.dataset.wx === st.weather));
         document.querySelectorAll(".holePick").forEach((b, i) => { b.classList.toggle("on", i === st.start); b.querySelector(".hy").textContent = F.dist(plan.yards[i]); });
+        document.querySelectorAll("[data-tod]").forEach((b) => b.classList.toggle("on", b.dataset.tod === st.tod));
+        const hd = c.holes[st.start];   // hole-by-hole information (fantasy holes are named)
+        $("holeNote").innerHTML = `<b>Hole ${st.start + 1}${hd.name ? " · " + hd.name : ""}</b> — Par ${hd.par} · ${F.dist(plan.yards[st.start])}${hd.note ? ". " + hd.note : ""}`;
       };
+      document.querySelectorAll("[data-tod]").forEach((b) => (b.onclick = () => { st.tod = b.dataset.tod; paint(); }));
       document.querySelectorAll("[data-tee]").forEach((b) => (b.onclick = () => { st.tees = b.dataset.tee; paint(); }));
       document.querySelectorAll("[data-wind]").forEach((b) => (b.onclick = () => { st.wind = b.dataset.wind; paint(); }));
       document.querySelectorAll("[data-wx]").forEach((b) => (b.onclick = () => { st.weather = b.dataset.wx; paint(); }));
