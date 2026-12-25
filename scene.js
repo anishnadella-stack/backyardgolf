@@ -145,6 +145,108 @@
       this.time = 0;
     },
 
+    /**
+     * v31 performance: split every big InstancedMesh (trees, shrubs, fescue, crowd...) into ~48-yard spatial chunks with
+     * real bounding spheres. three r149 culls an InstancedMesh by its *base* geometry at the mesh origin, so before this
+     * every instance of every tree was drawn (and rendered again into the shadow map) every frame — ~2M triangles —
+     * and big sets could even pop out when the tee left the screen. Each frame `cull()` shows only chunks in the view
+     * frustum (or close enough to throw a shadow into it), lets only chunks inside the shadow box cast shadows, and
+     * drops tiny detail (fescue tufts, flowers, distant crowd) past its draw distance. Nothing near the player changes.
+     */
+    /**
+     * Distant-LOD geometry by vertex clustering: vertices are snapped to a coarse grid over the model's bounds, and
+     * triangles that collapse are dropped. A 1,000-triangle pine becomes ~150-250 triangles, which is invisible at
+     * 150+ yards (the silhouette and colours survive). Cached per geometry.
+     */
+    lodGeometry(geo, div = 7) {
+      const cache = this._lod || (this._lod = new WeakMap());
+      if (cache.has(geo)) return cache.get(geo);
+      const src = geo.index ? geo.toNonIndexed() : geo, pos = src.attributes.position, n = pos.count;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox, sx = (bb.max.x - bb.min.x) / div || 1, sy = (bb.max.y - bb.min.y) / div || 1, sz = (bb.max.z - bb.min.z) / div || 1;
+      const names = Object.keys(src.attributes), cellOf = new Int32Array(n), rep = new Map(), sum = new Map();
+      for (let i = 0; i < n; i++) {
+        const cx = Math.floor((pos.getX(i) - bb.min.x) / sx), cy = Math.floor((pos.getY(i) - bb.min.y) / sy), cz = Math.floor((pos.getZ(i) - bb.min.z) / sz);
+        const id = (cx * 64 + cy) * 64 + cz; cellOf[i] = id;
+        if (!rep.has(id)) { rep.set(id, i); sum.set(id, [0, 0, 0, 0]); }
+        const a = sum.get(id); a[0] += pos.getX(i); a[1] += pos.getY(i); a[2] += pos.getZ(i); a[3]++;
+      }
+      const keep = [];
+      for (let t = 0; t < n; t += 3) { const a = cellOf[t], b = cellOf[t + 1], c = cellOf[t + 2]; if (a !== b && b !== c && a !== c) keep.push(a, b, c); }
+      if (keep.length < 12 || keep.length > n * 0.7) { cache.set(geo, null); return null; }   // nothing to gain
+      const out = new T.BufferGeometry();
+      for (const nm of names) {
+        const A = src.attributes[nm], sz2 = A.itemSize, arr = new Float32Array(keep.length * sz2);
+        keep.forEach((id, k) => { const r = rep.get(id); for (let q = 0; q < sz2; q++) arr[k * sz2 + q] = A.array[r * sz2 + q]; if (nm === "position") { const s2 = sum.get(id); arr[k * 3] = s2[0] / s2[3]; arr[k * 3 + 1] = s2[1] / s2[3]; arr[k * 3 + 2] = s2[2] / s2[3]; } });
+        out.setAttribute(nm, new T.BufferAttribute(arr, sz2, A.normalized));
+      }
+      out.computeBoundingSphere(); out.userData.shared = true;
+      cache.set(geo, out);
+      return out;
+    },
+
+    chunkify(root, append) {
+      this.cullList = append ? (this.cullList || []).filter((u) => u.m.parent) : [];
+      const big = []; root.traverse((o) => { if (o.isInstancedMesh && o.count >= 12 && !o.userData.noChunk && !o.userData.chunk && o.parent) big.push(o); });
+      const M = new T.Matrix4(), P = new T.Vector3(), Q = new T.Quaternion(), Sc = new T.Vector3(), col = new T.Color();
+      const CELL = 110;   // big enough to keep draw calls low, small enough to cull most of a hole when looking along it
+      for (const im of big) {
+        const geo = im.geometry; if (!geo.boundingSphere) geo.computeBoundingSphere();
+        const gr = geo.boundingSphere.radius + geo.boundingSphere.center.length();
+        const cells = new Map();
+        for (let i = 0; i < im.count; i++) {
+          im.getMatrixAt(i, M); M.decompose(P, Q, Sc);
+          const key = Math.floor(P.x / CELL) * 4096 + Math.floor(P.z / CELL);
+          let c = cells.get(key); if (!c) cells.set(key, (c = { idx: [], sx: 0, sy: 0, sz: 0, maxS: 0, pts: [] }));
+          c.idx.push(i); c.sx += P.x; c.sy += P.y; c.sz += P.z; c.pts.push(P.x, P.y, P.z); c.maxS = Math.max(c.maxS, Sc.x, Sc.y, Sc.z);
+        }
+        const crowd = im.userData.crowdPart, maxD = im.userData.maxD || Infinity, margin = crowd ? 12 : 1;
+        const tri = (geo.index ? geo.index.count : geo.attributes.position.count) / 3, lod = tri > 180 ? this.lodGeometry(geo) : null;
+        const map = crowd ? new Array(im.count) : null, chunks = [];
+        for (const c of cells.values()) {
+          const n = c.idx.length, cm = new T.InstancedMesh(geo, im.material, n);
+          for (let a = n - 1; a > 0; a--) { const b = (a * 7919 + 13) % (a + 1), t = c.idx[a]; c.idx[a] = c.idx[b]; c.idx[b] = t; }   // stable shuffle
+          cm.castShadow = im.castShadow; cm.receiveShadow = im.receiveShadow; cm.renderOrder = im.renderOrder; cm.name = im.name; cm.userData = { ...im.userData, chunk: true };
+          for (let j = 0; j < n; j++) { im.getMatrixAt(c.idx[j], M); cm.setMatrixAt(j, M); if (im.instanceColor) { im.getColorAt(c.idx[j], col); cm.setColorAt(j, col); } if (map) map[c.idx[j]] = [cm, j]; }
+          if (cm.instanceColor) cm.instanceColor.needsUpdate = true;
+          const cen = new T.Vector3(c.sx / n, c.sy / n, c.sz / n); let r = 0;
+          for (let k = 0; k < c.pts.length; k += 3) r = Math.max(r, Math.hypot(c.pts[k] - cen.x, c.pts[k + 1] - cen.y, c.pts[k + 2] - cen.z));
+          cm.frustumCulled = false;
+          im.parent.add(cm); chunks.push(cm);
+          this.cullList.push({ m: cm, c: cen, r: r + c.maxS * gr + margin, cast: im.castShadow, maxD, n, thin: im.userData.noThin ? 0 : 1, geo, lod });
+        }
+        im.parent.remove(im); im.dispose();    // instance buffers only: geometry and material are shared with the chunks
+        if (crowd && this.crowdParts) {         // the crowd code moves spectators by index: route those writes to the right chunk
+          const dirty = new Set();
+          this.crowdParts[crowd] = { isProxy: true, setMatrixAt: (i, m) => { const e = map[i]; if (e) { e[0].setMatrixAt(e[1], m); dirty.add(e[0]); } },
+            instanceMatrix: { set needsUpdate(v) { for (const ch of dirty) ch.instanceMatrix.needsUpdate = true; dirty.clear(); } } };
+          if (crowd === "torso") this.crowdMesh = this.crowdParts.torso;
+        }
+      }
+      this.cullFrame = 0;
+    },
+    cull() {
+      const L = this.cullList; if (!L || !L.length) return;
+      const cam = this.camera, F = this._fr || (this._fr = new T.Frustum()), PM = this._pm || (this._pm = new T.Matrix4()), SP = this._sp || (this._sp = new T.Sphere());
+      cam.updateMatrixWorld(); PM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); F.setFromProjectionMatrix(PM);
+      const f = this.sun.target.position, ext = this.sun.shadow.camera.right * 1.45, cp = cam.position, shadows = this.renderer.shadowMap.enabled;
+      let vis = 0; const qf = { low: 0.6, standard: 0.85, high: 1, ultra: 1.35 }[this.quality] || 1;   // graphics preset scales the detail distances
+      for (const u of L) {
+        const dx = u.c.x - cp.x, dz = u.c.z - cp.z, dCam = Math.sqrt(dx * dx + dz * dz) - u.r;
+        if (dCam > u.maxD * qf) { u.m.visible = false; continue; }
+        SP.center.copy(u.c); SP.radius = u.r + 4;
+        const inView = F.intersectsSphere(SP);
+        const near = shadows && u.cast && Math.hypot(u.c.x - f.x, u.c.z - f.z) < ext + u.r;
+        u.m.visible = inView || near; u.m.castShadow = near;
+        // distance thinning: far-off groves and galleries keep their shape with fewer instances (shuffled, so it's even)
+        const dC = dCam + u.r;   // distance to the chunk's centre
+        if (u.thin) { const e = dC / qf, k = e < 200 ? 1 : e < 320 ? 0.75 : e < 460 ? 0.55 : 0.4; u.m.count = Math.max(1, Math.ceil(u.n * k)); }
+        if (u.lod) { const g2 = dCam > 85 * qf && !near ? u.lod : u.geo; if (u.m.geometry !== g2) u.m.geometry = g2; }
+        if (u.m.visible) vis++;
+      }
+      this.cullVisible = vis;
+    },
+
     resize(w, h) { this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); },
 
     // ---------------------------------------------------------------------
@@ -154,7 +256,11 @@
       const GRASS = new Set(["fairway", "fairway2", "rough", "fringe", "green", "tee", "deep"]);
       const th = {}; for (const k in th0) th[k] = typeof th0[k] === "string" && th0[k][0] === "#" ? (GRASS.has(k) ? grass(th0[k], k) : tone(th0[k])) : th0[k];
       const tw = g.maxX - g.minX, thh = g.maxY - g.minY;
-      const ppy = Math.min(6, 8192 / Math.max(tw, thh), this.renderer.capabilities.maxTextureSize / Math.max(tw, thh));
+      // v31: texture density by quality with a total-pixel cap. It used to be 6 px/yd for everyone, often a ~9-megapixel
+      // canvas per hole (slow to paint, slow to upload, ~40 MB of GPU memory with mipmaps). The tiled detail shader
+      // supplies the close-up grass texture, so the painted map only needs to carry the course's shapes and stripes.
+      const Q = this.quality || "standard", qp = { low: 3, standard: 4, high: 5, ultra: 6 }[Q] || 4, cap = { low: 3e6, standard: 5e6, high: 7.5e6, ultra: 12e6 }[Q] || 5e6;
+      const ppy = Math.min(qp, Math.sqrt(cap / (tw * thh)), 8192 / Math.max(tw, thh), this.renderer.capabilities.maxTextureSize / Math.max(tw, thh));
       const cv = document.createElement("canvas");
       cv.width = Math.ceil(tw * ppy); cv.height = Math.ceil(thh * ppy);
       const c = cv.getContext("2d");
@@ -193,9 +299,11 @@
           mx.closePath(); mx.fill();
         }
       };
+      const maskCv = document.createElement("canvas"); maskCv.width = cv.width; maskCv.height = cv.height;
+      const maskCx = maskCv.getContext("2d");
       const striped = (drawMask, base, light, width, ang, alpha, follow) => {
-        const m = document.createElement("canvas"); m.width = cv.width; m.height = cv.height;
-        const mx = m.getContext("2d");
+        const m = maskCv, mx = maskCx;
+        mx.setTransform(1, 0, 0, 1, 0, 0); mx.globalCompositeOperation = "source-over"; mx.globalAlpha = 1; mx.clearRect(0, 0, m.width, m.height);
         mx.setTransform(ppy, 0, 0, ppy, -g.minX * ppy, -g.minY * ppy); mx.lineCap = "round"; mx.lineJoin = "round";
         drawMask(mx, base);
         mx.globalCompositeOperation = "source-atop";
@@ -330,31 +438,28 @@
       c.fillStyle = "rgba(0,0,0,0.05)"; for (let k = -4; k < 4; k += 2) c.fillRect(-5, k, 10, 1);
       c.restore();
 
-      // grain noise
+      // grain + turf mottling (v31): composited with small noise canvases instead of a per-pixel JS pass over the whole
+      // texture (which also forced a GPU readback of the 2D canvas). Same look: soft ±8% patches a couple of yards
+      // across, plus fine per-pixel grain.
       c.setTransform(1, 0, 0, 1, 0, 0);
-      const img = c.getImageData(0, 0, cv.width, cv.height), d = img.data;
-      let seed = 1;
-      // turf mottling: soft patches a couple of yards across (real grass is never one flat colour)
+      let seed = 1; const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return ((seed >> 16) & 255) / 255; };
       const S = Math.max(4, Math.round(2.6 * ppy)), gw = Math.ceil(cv.width / S) + 2, gh = Math.ceil(cv.height / S) + 2;
-      const mg = new Float32Array(gw * gh); for (let k = 0; k < mg.length; k++) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; mg[k] = ((seed >> 16) & 255) / 255 - 0.5; }
-      const W = cv.width;
-      for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-        const n = ((seed >> 16) & 255) / 255 - 0.5;
-        const px = p % W, py = (p / W) | 0, gx = px / S, gy = py / S, ix = gx | 0, iy = gy | 0, fx = gx - ix, fy = gy - iy;
-        const m0 = mg[iy * gw + ix] * (1 - fx) + mg[iy * gw + ix + 1] * fx, m1 = mg[(iy + 1) * gw + ix] * (1 - fx) + mg[(iy + 1) * gw + ix + 1] * fx;
-        const mot = 1 + (m0 * (1 - fy) + m1 * fy) * 0.16;
-        const k = n * 9;
-        d[i] = d[i] * mot + k; d[i + 1] = d[i + 1] * mot + k * 1.1; d[i + 2] = d[i + 2] * mot + k * 0.7;
-      }
-      c.putImageData(img, 0, 0);
+      const mc = document.createElement("canvas"); mc.width = gw; mc.height = gh; const mcx = mc.getContext("2d"), mi = mcx.createImageData(gw, gh);
+      for (let k = 0; k < gw * gh; k++) { const v = Math.round(128 + (rnd() - 0.5) * 255 * 0.32); mi.data[k * 4] = mi.data[k * 4 + 1] = mi.data[k * 4 + 2] = v; mi.data[k * 4 + 3] = 255; }
+      mcx.putImageData(mi, 0, 0);
+      c.save(); c.globalCompositeOperation = "overlay"; c.globalAlpha = 0.5; c.imageSmoothingEnabled = true; c.drawImage(mc, 0, 0, gw * S, gh * S); c.restore();
+      const gc = document.createElement("canvas"); gc.width = gc.height = 128; const gcx = gc.getContext("2d"), gi = gcx.createImageData(128, 128);
+      for (let k = 0; k < 128 * 128; k++) { const v = Math.round(128 + (rnd() - 0.5) * 60); gi.data[k * 4] = gi.data[k * 4 + 1] = gi.data[k * 4 + 2] = v; gi.data[k * 4 + 3] = 255; }
+      gcx.putImageData(gi, 0, 0);
+      c.save(); c.globalCompositeOperation = "soft-light"; c.globalAlpha = 0.55; c.fillStyle = c.createPattern(gc, "repeat"); c.fillRect(0, 0, cv.width, cv.height); c.restore();
       return { canvas: cv, ppy };
     },
 
     buildHole(H) {
       this.holeHeight = (x, y) => H.heightAt(x, y);
       this.steam = []; this.fallTex = null;
-      if (this.holeGroup) { this.scene.remove(this.holeGroup); dispose(this.holeGroup); }
+      const oldGrp = this.holeGroup;
+      if (oldGrp) { for (const u of this.cullList || []) if (u.lod && u.m.geometry === u.lod) u.m.geometry = u.geo; this.scene.remove(oldGrp); }
       const grp = new T.Group(); this.holeGroup = grp;
       const th = H.course.theme, g = H.grid;
       const sky = this.sky.material.uniforms;
@@ -362,7 +467,7 @@
       this.scene.fog.color.set(this.fogNow || 0xcfe3f2);
 
       // --- terrain mesh
-      const tex = this.paintTexture(H);
+      const tex = H._tex || this.paintTexture(H); H._tex = null;
       H.texture = tex;
       const map = new T.CanvasTexture(tex.canvas);
       map.anisotropy = this.maxAniso;
@@ -558,7 +663,10 @@
         const m = new T.Mesh(new T.SphereGeometry(0.11, 12, 8), new T.MeshLambertMaterial({ color: 0x1d4fa0 }));
         m.position.copy(V(tx, -2.6, H.heightAt(tx, -2.6) + 0.08)); grp.add(m);
       }
+      try { this.chunkify(grp); } catch (e) { console.warn("chunkify", e); this.cullList = []; }
       this.scene.add(grp);
+      // the old hole is freed only after the new one has drawn once, so shared shader programs stay cached (no recompiles)
+      if (oldGrp) requestAnimationFrame(() => requestAnimationFrame(() => dispose(oldGrp)));
       this.clearTracer();
       this.showGreenGrid(null);
     },
@@ -594,6 +702,7 @@
       this.addTrees(this.vegGrp, this.vegHole.trees, this.vegTh, this.vegHole.decor);
       this.addShrubs(this.vegGrp, this.vegHole.shrubs || []);
       if (this.standGrp && !this.standModels && this.standHole) { this.standGrp.clear(); this.standModels = true; this.addStands(this.standGrp, this.standHole); }
+      try { this.chunkify(this.holeGroup || this.vegGrp, true); } catch (e) { console.warn("chunkify", e); }
     },
 
     /** Real 3D models (models.js) for one kind of tree: trunk + foliage (+ blossoms), instanced. */
@@ -917,6 +1026,11 @@
     },
     /** Image-based reflections (water, clubs, ball) from a sky + treeline panorama matching the time of day. */
     buildEnv(P) {
+      // v31: the reflection environment is regenerated only when the sky colours really change (it used to be rebuilt
+      // two or three times on every hole load)
+      const key = [P.top, P.hor].map((v) => new T.Color(v).getHexString().replace(/(.)./g, "$1")).join("");
+      if (this._envKey === key && this.envRT) return;
+      this._envKey = key;
       const c = document.createElement("canvas"); c.width = 256; c.height = 128;
       const g = c.getContext("2d"), gr = g.createLinearGradient(0, 0, 0, 128);
       const hex = (n) => "#" + new T.Color(n).getHexString();
@@ -965,7 +1079,7 @@
         this.setSpectator(i);
       });
       parts.torso.castShadow = true; parts.legs.castShadow = true;
-      for (const m of Object.values(parts)) grp.add(m);
+      for (const [k, m] of Object.entries(parts)) { m.userData.crowdPart = k; m.userData.maxD = { hair: 140, cap: 140, arms: 190, head: 280, legs: 340, torso: 360 }[k]; grp.add(m); }   // small parts fade out first
       this.crowdMesh = parts.torso; this.crowdHeads = parts.head;
       // ropes in front of the first row
       const ropePts = [];
@@ -1105,13 +1219,13 @@
           d.rotation.set(0, p.v * 6.28, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix);
           im.setColorAt(i, wh.clone().lerp(c1.clone().lerp(c2, p.v), 0.35));
         });
-        im.receiveShadow = true; grp.add(im);
+        im.receiveShadow = true; im.userData.maxD = 260; grp.add(im);
       }
       if (brush.length) {
         const g = new T.IcosahedronGeometry(1, 1);
         const im = new T.InstancedMesh(g, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff })), brush.length);
         const d = new T.Object3D(), c1 = new T.Color(th.shrub || "#3c5a2c"), c2 = new T.Color("#6b6a3a");
-        brush.forEach((b, i) => { const z = this.holeHeight(b.x, b.y); d.position.set(b.x, z + b.s * 0.35, b.y); d.scale.set(b.s, b.s * 0.6, b.s * 0.9); d.rotation.set(0, b.v * 6, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, b.v * 0.6)); });
+        im.userData.maxD = 320; brush.forEach((b, i) => { const z = this.holeHeight(b.x, b.y); d.position.set(b.x, z + b.s * 0.35, b.y); d.scale.set(b.s, b.s * 0.6, b.s * 0.9); d.rotation.set(0, b.v * 6, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, b.v * 0.6)); });
         im.castShadow = true; grp.add(im);
       }
     },
@@ -1291,6 +1405,7 @@
       const geo = new T.ConeGeometry(0.16, 1, 4, 1, true); geo.translate(0, 0.5, 0);
       const im = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide })), pts.length);
       const d = new T.Object3D(), c1 = new T.Color(tf.color), c2 = new T.Color(tf.color2 || tf.color);
+      im.userData.maxD = 200;
       pts.forEach((p, i) => { d.position.set(p.x, p.z - 0.02, p.y); d.scale.set(1, p.h, 1); d.rotation.set((p.v - 0.5) * 0.4, p.v * 6, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, p.v)); });
       grp.add(im);
     },
@@ -1374,7 +1489,7 @@
     /** Tiny soil and grass crumbs: one instanced mesh per burst, removed after a couple of seconds. */
     spawnCrumbs(x, y, z, ux, uy, n, turfColor, power = 1, sand = null) {
       const geo = this._crumbGeo || (this._crumbGeo = new T.BoxGeometry(1, 0.6, 1));
-      const mat = new T.MeshLambertMaterial({ color: 0xffffff });
+      const mat = this._crumbMat || (this._crumbMat = new T.MeshLambertMaterial({ color: 0xffffff })); mat.userData.shared = true;   // one shared material for every burst
       const im = new T.InstancedMesh(geo, mat, n);
       const soil = new T.Color(0x5a4129), grass = new T.Color(turfColor || 0x5aa83a), sc = sand ? new T.Color(sand) : null;
       const P = [];
@@ -1406,7 +1521,7 @@
         c.im.instanceMatrix.needsUpdate = true;
         if (c.t > 2.4) c.dead = true;
       }
-      for (const c of this.crumbs.filter((c) => c.dead)) { this.dynGroup.remove(c.im); c.im.material.dispose(); c.im.dispose(); }
+      for (const c of this.crumbs.filter((c) => c.dead)) { this.dynGroup.remove(c.im); c.im.dispose(); }
       this.crumbs = this.crumbs.filter((c) => !c.dead);
     },
     /** Where the ball lands: a pitch mark on the green, a small scuff on turf, a little crater in sand. */
@@ -1456,7 +1571,7 @@
         if (s.t > 2.6) { s.done = true; this.dynGroup.remove(s.pts); s.pts.geometry.dispose(); }
       }
     },
-    clearDivots() { if (this.dynGroup) { for (const c of [...this.dynGroup.children]) { this.dynGroup.remove(c); c.geometry && c.geometry.dispose(); if (c.isInstancedMesh) c.material.dispose(); } } this.divots = []; this.sands = []; this.crumbs = []; },
+    clearDivots() { if (this.dynGroup) { for (const c of [...this.dynGroup.children]) { this.dynGroup.remove(c); if (c.geometry && c.geometry !== this._crumbGeo) c.geometry.dispose(); if (c.isInstancedMesh) c.dispose(); for (const m of [].concat(c.material || [])) if (m && !m.userData.shared && m !== this._scarMat && m !== this._sodSide && m !== this._pmMat && m !== this._pmSand && m !== this._crumbMat) m.dispose(); } } this.divots = []; this.sands = []; this.crumbs = []; },
     updateDivots(dt) {
       for (const d of this.divots || []) {
         if (d.done) continue;
@@ -1588,8 +1703,9 @@
     fantasyScenery(grp, H, cx, cz, R, minH) {
       const FK = H.course.theme.fantasy, rng = U.mulberry32((H.course.seed || 1) * 97 + H.index * 13);
       const C = this._fanCache || (this._fanCache = {});
-      const L = (c) => C["l" + c] || (C["l" + c] = new T.MeshLambertMaterial({ color: c, flatShading: true }));
-      const geo = (k, f) => C[k] || (C[k] = f());
+      const share = (x) => { x.userData.shared = true; return x; };
+      const L = (c) => C["l" + c] || (C["l" + c] = share(new T.MeshLambertMaterial({ color: c, flatShading: true })));
+      const geo = (k, f) => C[k] || (C[k] = share(f()));
       const hAt = (x, y) => this.holeHeight(x, y);
       // spots for props: outside the playing corridor, never on fairway/green/tee/bunker/water
       const outside = (x, y, pad = 6) => {
@@ -1677,15 +1793,15 @@
       } else if (FK === "futuredesert") {
         // sandstone mesas and buttes, layered red bands
         const bandTex = C.band || (C.band = (() => { const c = document.createElement("canvas"); c.width = 8; c.height = 64; const g = c.getContext("2d"); for (let y = 0; y < 64; y++) { const v = 0.75 + 0.25 * Math.sin(y * 0.9) + (Math.random() - 0.5) * 0.12; g.fillStyle = `rgb(${Math.round(185 * v)},${Math.round(92 * v)},${Math.round(56 * v)})`; g.fillRect(0, y, 8, 1); } return new T.CanvasTexture(c); })());
-        const mesaM = C.mesaM || (C.mesaM = new T.MeshLambertMaterial({ map: bandTex, flatShading: true }));
+        const mesaM = C.mesaM || (C.mesaM = share(new T.MeshLambertMaterial({ map: bandTex, flatShading: true })));
         const mesaG = geo("mesa", () => new T.CylinderGeometry(0.82, 1, 1, 7, 1));
         ring("mesa", 12, R * 0.85, R * 1.7, (x, y) => { const r0 = 60 + rng() * 160, h0 = 60 + rng() * 140; const m = new T.Mesh(mesaG, mesaM); m.scale.set(r0, h0, r0 * (0.6 + rng() * 0.5)); m.rotation.y = rng() * 3; place(m, x, y, minH - 4 + h0 / 2); });
         const duneM = L(0xd9a35f), sph = geo("sph", () => new T.SphereGeometry(1, 14, 7));
         ring("dune", 18, R * 0.6, R * 1.1, (x, y) => { const r0 = 80 + rng() * 120; const d0 = new T.Mesh(sph, duneM); d0.scale.set(r0, 14 + rng() * 22, r0 * 0.5); d0.rotation.y = rng() * 3; place(d0, x, y, minH - 6); });
         // glass towers + light strips, a floating glowing ring, monolith and solar mirrors
-        const glass = C.glass || (C.glass = new T.MeshStandardMaterial({ color: 0x7fc4f0, roughness: 0.12, metalness: 0.45, emissive: 0x0c2a44 }));
-        const neon = C.neon || (C.neon = new T.MeshBasicMaterial({ color: 0xffa64d }));
-        const cyan = C.cyan || (C.cyan = new T.MeshBasicMaterial({ color: 0x4fe0ff }));
+        const glass = C.glass || (C.glass = share(new T.MeshStandardMaterial({ color: 0x7fc4f0, roughness: 0.12, metalness: 0.45, emissive: 0x0c2a44 })));
+        const neon = C.neon || (C.neon = share(new T.MeshBasicMaterial({ color: 0xffa64d })));
+        const cyan = C.cyan || (C.cyan = share(new T.MeshBasicMaterial({ color: 0x4fe0ff })));
         const box = geo("box", () => new T.BoxGeometry(1, 1, 1));
         for (let k = 0; k < 4; k++) {
           const near = k % 2 ? H.green : H.tee, a = rng() * 6.28, rr = 90 + rng() * 90, x = near.x + Math.cos(a) * rr, y = near.y + Math.sin(a) * rr; if (!outside(x, y, 30)) continue;
@@ -1876,7 +1992,7 @@
           dummy.updateMatrix(); fm.setMatrixAt(i, dummy.matrix);
           fm.setColorAt(i, new T.Color(s.flower));
         });
-        grp.add(fm);
+        fm.userData.maxD = 240; grp.add(fm);
       }
     },
 
@@ -1896,11 +2012,17 @@
     setPin(pin) { this.flag.position.copy(V(pin.x, pin.y, pin.z)); },
     setFlagIn(on) { if (this.flagPole) { this.flagPole.visible = on; this.flagCloth.visible = on; } },
 
-    clearTracer() { if (this.tracer) { this.scene.remove(this.tracer); this.tracer.geometry.dispose(); this.tracer = null; } this.tracerPts = []; },
+    clearTracer() { if (this.tracer) { this.scene.remove(this.tracer); this.tracer.geometry.dispose(); this.tracer = null; } this.tracerPts = []; this._trN = 0; },
     updateTracer(frames, uptoT) {
       const pts = [];
-      for (const f of frames) { if (f.t > uptoT) break; if (f.m === 0 || pts.length === 0) pts.push(V(f.x, f.y, f.z)); }
+      // v31: skip repeated / broken points: three's centripetal Catmull-Rom divides by zero on duplicates, which threw
+      // inside playback every frame (the shot never finished and the hole ran up to a 10)
+      for (const f of frames) { if (f.t > uptoT) break; if ((f.m === 0 || pts.length === 0) && Number.isFinite(f.x + f.y + f.z)) { const v = V(f.x, f.y, f.z); if (!pts.length || v.distanceToSquared(pts[pts.length - 1]) > 1e-6) pts.push(v); } }
       if (pts.length < 2) return;
+      // v31: only rebuild the tube when the ball has added flight points (it used to be regenerated every other frame)
+      if (this.tracer && pts.length === this._trN) return;
+      if (pts[pts.length - 1].distanceTo(pts[0]) < 0.05) return;
+      this._trN = pts.length;
       if (this.tracer) { this.scene.remove(this.tracer); this.tracer.geometry.dispose(); }
       const curve = new T.CatmullRomCurve3(pts);
       this.tracer = new T.Mesh(new T.TubeGeometry(curve, Math.min(200, pts.length * 2), 0.09, 6, false), this.tracerMat);
@@ -1944,7 +2066,11 @@
       [this.shotLine, this.shotLineHalo].forEach((m) => { if (m) { this.scene.remove(m); m.geometry.dispose(); } });
       this.shotLine = this.shotLineHalo = null;
       if (!frames || frames.length < 3) return;
-      const pts = frames.map((f) => V(f.x, f.y, f.z + 0.03));
+      const pts = [];
+      for (const f of frames) if (f && Number.isFinite(f.x + f.y + f.z)) { const v = V(f.x, f.y, f.z + 0.03); if (!pts.length || v.distanceToSquared(pts[pts.length - 1]) > 1e-6) pts.push(v); }
+      // v31: a zero-length (or broken) predicted path made three's tube code divide by zero and throw every frame
+      let len = 0; for (let i = 1; i < pts.length; i++) len += pts[i].distanceTo(pts[i - 1]);
+      if (pts.length < 3 || !(len > 0.5)) return;
       const curve = new T.CatmullRomCurve3(pts);
       this.shotLine = new T.Mesh(new T.TubeGeometry(curve, 90, 0.06, 6, false), this.shotLineMat);
       this.shotLineHalo = new T.Mesh(new T.TubeGeometry(curve, 90, 0.2, 8, false), this.shotLineGlow);
@@ -2188,7 +2314,7 @@
       const st = Golf.Game && Golf.Game.state && Golf.Game.state.state;
       this.ballMark.visible = this.ball.visible && dcam > 9 && st !== "flight" && st !== "replay" && st !== "holed";   // no outline while following the ball
       this.ballMark.material.opacity = U.clamp((dcam - 9) / 15, 0, 1);
-      if (!this.contextLost) this.renderer.render(this.scene, this.camera);
+      if (!this.contextLost) { this.cull(); this.renderer.render(this.scene, this.camera); }
     },
 
     project(p) { // game coords -> screen px
@@ -2226,8 +2352,15 @@
     const c = new T.Color(hex); c.r = Math.min(1, c.r * f); c.g = Math.min(1, c.g * f); c.b = Math.min(1, c.b * f);
     return "#" + c.getHexString();
   }
+  // v31: shared resources (tree models, LOD geometry, fantasy-scenery geometry/materials) survive hole changes, so
+  // they aren't re-uploaded and their shader programs aren't thrown away and recompiled on every hole
   function dispose(obj) {
-    obj.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); } });
+    const seen = new Set();
+    obj.traverse((o) => {
+      if (o.geometry && !o.geometry.userData.shared && !seen.has(o.geometry)) { seen.add(o.geometry); o.geometry.dispose(); }
+      if (o.isInstancedMesh && o.userData.chunk) o.dispose();
+      if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => { if (m.userData.shared || seen.has(m)) return; seen.add(m); if (m.map && !m.map.userData.shared) m.map.dispose(); m.dispose(); }); }
+    });
   }
 
   Golf.Scene = Scene;

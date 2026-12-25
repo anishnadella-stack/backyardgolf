@@ -158,7 +158,12 @@
         Golf.Scene.setHour(Math.min(h0 + 0.13 * (G.roundPos || 0), Math.max(h0, 20.0)));
       } else if (G.mode === "range" || G.mode === "putting") Golf.Scene.setTimeOfDay(Golf.Scene.gfx.tod);
       const def = G.course.holes[i];
-      const H = Golf.Course.buildHole(G.course, def, i, { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? ((q) => (q === "ultra" ? "high" : q))(this.prefs.quality || "standard") : null });
+      const bo = this.holeBuildOpts(), pk = this.preKey(i, bo);
+      // v31: use the copy built ahead of time (while the player read the hole-complete card) when it matches
+      const pre = this._pre && this._pre.key === pk ? this._pre.H : null; this._pre = null;
+      const H = pre || Golf.Course.buildHole(G.course, def, i, bo);
+      // only the current hole keeps its heavy data; earlier holes keep what the scorecard needs
+      G.holes.forEach((h, k) => { if (h && k !== i && h.grid) G.holes[k] = { total: h.total, par: h.par }; });
       // pins vary by the day: Thursday generous -> Sunday tucked (career), a random mix otherwise
       const pinTuck = G.career && Golf.Career && Golf.Career.pinTuck ? Golf.Career.pinTuck() : G.mode === "round" && G.course.tipsYds ? Math.random() * 0.8 : null;
       Golf.Course.setPin(H, Math.random, pinTuck);
@@ -198,6 +203,26 @@
       $("skipHint").classList.remove("hidden");
       Golf.UI.refresh();
       if (G.mode !== "attract" && !grand) Golf.UI.toast(`Hole ${i + 1}${def.name ? " · " + def.name : ""} · Par ${H.par} · ${F.dist(H.total)}`, 3500);
+    },
+
+    holeBuildOpts() {
+      return { scale: G.tee ? G.tee.scale : G.mode === "range" || G.mode === "putting" ? 1 : undefined, crowd: (G.mode === "round" || G.mode === "mp") && G.course.tipsYds ? ((q) => (q === "ultra" ? "high" : q))(this.prefs.quality || "standard") : null };
+    },
+    preKey(i, bo) { return `${G.course && G.course.id}|${i}|${bo.scale}|${bo.crowd}|${Golf.Scene.quality}`; },
+    /**
+     * v31: build a hole's geometry and paint its terrain texture ahead of time (one idle moment while a card is up),
+     * so moving to the next hole doesn't freeze on a 1-1.5 s rebuild. Purely a cache: same inputs, same hole.
+     */
+    prefetchHole(i) {
+      if (!G.course || i == null || i < 0 || i >= G.course.holes.length || G.mode === "attract") return;
+      const bo = this.holeBuildOpts(), key = this.preKey(i, bo);
+      if (this._pre && this._pre.key === key) return;
+      clearTimeout(this._preT);
+      this._preT = setTimeout(() => {
+        if (G.hi === i && G.hole && G.state !== "menu") return;
+        try { const H = Golf.Course.buildHole(G.course, G.course.holes[i], i, bo); H._tex = Golf.Scene.paintTexture(H); this._pre = { key, H }; }
+        catch (e) { console.warn("prefetch", e); this._pre = null; }
+      }, 350);
     },
 
     endIntro() {
@@ -247,6 +272,7 @@
       const names = { "-3": "Albatross", "-2": "Eagle", "-1": "Birdie", 0: "Par", 1: "Bogey", 2: "Double Bogey", 3: "Triple Bogey" };
       const title = pickedUp ? "Picked up" : strokes === 1 ? "HOLE IN ONE!" : names[d] || (d > 0 ? `+${d}` : `${d}`);
       const last = this.roundOver();
+      if (!last && G.order) this.prefetchHole(G.order[(G.roundPos || 0) + 1]);
       Golf.UI.holeComplete(strokes, last ? `Round complete — ${G.scores.reduce((a, b) => a + b, 0)} (${this.toPar() === 0 ? "E" : this.toPar() > 0 ? "+" + this.toPar() : this.toPar()})` : title, last);
       Golf.UI.refresh();
     },
@@ -544,7 +570,7 @@
         }
         G.state = "holed";
         Golf.Scene.ball.visible = false;
-        setTimeout(() => this.finishHole(G.strokes, false), 1600);
+        { const Hh = G.hole, n = G.strokes; setTimeout(() => { if (G.hole === Hh && G.state === "holed" && G.scores[G.hi] == null) this.finishHole(n, false); }, 1600); }   // v31: never score a hole twice
         return;
       }
       if ((sim.result === "water" || sim.result === "oob") && G.mode === "attract") { G.ball = { ...shot.start }; G.lie = shot.start.lie || "fairway"; G.state = "rest"; G.restT = 0; return; }
@@ -555,7 +581,7 @@
       if (G.plugged) setTimeout(() => Golf.UI.toast("Plugged in the bunker — a buried lie", 2400), 300);
       // finished out among the gallery: the fans crowd round to have a look
       Golf.Scene.poolCrowd(G.ball, H.pin, G.lie === "deep");   // fans only gather round the ball in the deep rough; elsewhere they just step out of the way
-      if (G.strokes >= 10) { G.state = "holed"; setTimeout(() => this.finishHole(10, true), 1200); return; }
+      if (G.strokes >= 10) { G.state = "holed"; const Hh = G.hole; setTimeout(() => { if (G.hole === Hh && G.scores[G.hi] == null) this.finishHole(10, true); }, 1200); return; }
       G.state = "rest"; G.restT = 0;
       if (G.debug) this.showDebug();
     },
@@ -669,7 +695,7 @@
       G.ball = { x: o.pos.x, y: o.pos.y, z: G.hole.heightAt(o.pos.x, o.pos.y) };
       G.reliefOpts = null;
       Golf.UI.toast(`${o.label} · +${o.strokes} penalty stroke${o.strokes > 1 ? "s" : ""}`, 2600);
-      if (G.strokes >= 10) { G.state = "holed"; setTimeout(() => this.finishHole(10, true), 900); return; }
+      if (G.strokes >= 10) { G.state = "holed"; const Hh = G.hole; setTimeout(() => { if (G.hole === Hh && G.scores[G.hi] == null) this.finishHole(10, true); }, 900); return; }
       G.state = "rest"; G.restT = 1.6;
     },
 
@@ -856,6 +882,7 @@
     },
 
     exitHoleReplay() {
+      if (G.state !== "holeReplay") return;
       this.stopRecording();
       Golf.UI.replayBar(false);
       Golf.UI.holeOutBanner(null);
@@ -989,6 +1016,10 @@
     },
 
     applySettings(o, loading) {
+      // v31: older or partial saved settings get sensible defaults instead of NaN club distances
+      const PR = (Golf.CONFIG && Golf.CONFIG.profiles) || {}, prof = PR[o && o.profile] ? o.profile : "tour", pf = PR[prof] || {};
+      o = { player: "Player", units: "imperial", sound: true, puttSpeed: "assisted", swing: "stick", ...(o || {}), profile: prof };
+      for (const [k, d] of [["speedPct", 100], ["consistency", pf.consistency ?? 0.85], ["forgiveness", pf.forgiveness ?? 0.6]]) if (!Number.isFinite(o[k])) o[k] = d;
       if (!loading) this.savePrefs({ settings: o });
       G.player = o.player;
       Golf.CONFIG.units = o.units;

@@ -1040,3 +1040,9 @@ body.phoneL.puttMode #coach { max-height: calc(100% - 118px - var(--sat) - var(-
 .setupInfo .sLoc { font-size: 11px; color: #ffcf7a; font-weight: 800; letter-spacing: .5px; }
 .holeNote { min-height: 2.6em; margin: 4px 0 0; font-size: 12px; color: #dfe9e3; }
 .holeNote b { color: #ffcf7a; }
+
+/* v31 loading veil */
+#loadVeil { position: fixed; inset: 0; z-index: 200; display: none; align-items: center; justify-content: center; gap: 12px; flex-direction: column; background: rgba(6,10,8,.55); color: #e8f0ea; font-size: 14px; }
+#loadVeil.on { display: flex; }
+#loadVeil .lvSpin { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255,255,255,.2); border-top-color: var(--acc); animation: lvS .8s linear infinite; }
+@keyframes lvS { to { transform: rotate(360deg); } }

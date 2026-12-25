@@ -278,8 +278,9 @@
     /** Battery saver: while a menu covers the game (or at home), draw at most 30 frames per second. */
     skipFrame(now) {
       const P = this.prefs, saver = P.saver === "on" || (P.saver === "auto" && this.on);
-      if (!saver) return false;
       const G = this.g.state, covered = Golf.UI.isOpen() || document.body.classList.contains("atHome") || document.hidden;
+      // v31: on every device, a round paused behind a menu (or the home screen's background) draws at 30 fps, not 60+
+      if (!saver) { if (!covered || P.saver === "off") return false; if (this._lastDraw && now - this._lastDraw < 1000 / 30 - 1) return true; this._lastDraw = now; return false; }
       const cap = P.saver === "on" && !covered ? 1000 / 45 : covered ? 1000 / 30 : 0;
       if (!cap) return false;
       if (this._lastDraw && now - this._lastDraw < cap - 1) return true;

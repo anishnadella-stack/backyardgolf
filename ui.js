@@ -500,6 +500,12 @@
       document.querySelectorAll(".ccard").forEach((el) => (el.onclick = () => this.showSetup(+el.dataset.i, canResume)));
       $("mBackHome").onclick = () => (this._mpSetup ? Golf.Multi.showMenu() : this.showHome());
     },
+    /** v31: a light loading veil for the one heavy moment (building the first hole), so the page never looks frozen. */
+    withLoading(text, fn) {
+      let v = $("loadVeil"); if (!v) { v = document.createElement("div"); v.id = "loadVeil"; v.innerHTML = '<div class="lvSpin"></div><b></b>'; document.body.appendChild(v); }
+      v.querySelector("b").textContent = text; v.classList.add("on");
+      requestAnimationFrame(() => setTimeout(() => { try { fn(); } finally { setTimeout(() => v.classList.remove("on"), 120); } }, 30));
+    },
     fantasyBg(c) {
       return { volcanic: "linear-gradient(135deg,#0f2a2e 0%,#1b1714 55%,#3a1d10 100%)", alpine: "linear-gradient(160deg,#cfe6ff 0%,#3a5a7a 45%,#13233a 100%)",
         futuredesert: "linear-gradient(150deg,#2a0f3a 0%,#b0502a 55%,#f2a650 100%)" }[c.theme.fantasy] || "#222";
@@ -828,7 +834,7 @@
       document.querySelectorAll(".holePick").forEach((b) => (b.onclick = () => { if (!b.classList.contains("na")) { st.start = +b.dataset.h; paint(); } }));
       document.querySelectorAll("[data-set]").forEach((b) => (b.onclick = () => { st.holes = b.dataset.set; paint(); }));
       $("mTeeOff").onclick = () => (this._mpSetup ? Golf.Multi.create({ ci, ...st }).catch((e) => this.toast(String(e.message || e), 2500))
-        : this.chooseLoadout(`${COURSES[ci].name} · ${(Golf.Env.WEATHER[st.weather] || { name: st.weather === "changing" ? "Changing weather" : "Clear" }).name} · wind ${st.wind || "course"}`, () => this.g.startRound(ci, st)));
+        : this.chooseLoadout(`${COURSES[ci].name} · ${(Golf.Env.WEATHER[st.weather] || { name: st.weather === "changing" ? "Changing weather" : "Clear" }).name} · wind ${st.wind || "course"}`, () => this.withLoading(`Loading ${COURSES[ci].name}…`, () => this.g.startRound(ci, st))));
       $("mBack").onclick = () => this.showCourses();
       paint();
     },

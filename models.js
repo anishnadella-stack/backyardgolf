@@ -28,7 +28,7 @@
           .then((g) => {
             const parts = {};
             g.scene.updateMatrixWorld(true);
-            g.scene.traverse((o) => { if (o.isMesh) { const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld); parts[o.name] = geo; if (o.material && o.material.map) parts[o.name + "Map"] = o.material.map; } });
+            g.scene.traverse((o) => { if (o.isMesh) { const geo = o.geometry.clone(); geo.applyMatrix4(o.matrixWorld); geo.userData.shared = true; parts[o.name] = geo; if (o.material && o.material.map) { o.material.map.userData.shared = true; parts[o.name + "Map"] = o.material.map; } } });
             this.lib[n] = parts;
           })
           .catch(() => { /* fall back to generated meshes for this one */ })

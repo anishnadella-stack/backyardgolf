@@ -185,12 +185,19 @@
   // round the deepest interior point (so the outline is star-shaped and can be
   // used for fast "radius in direction" lookups).
   // ---------------------------------------------------------------------------
+  // v31: each lobe's rotation (cos/sin) and min axis are computed once and cached on the lobe, instead of on every
+  // call (this function runs millions of times while greens and bunkers are built). Same numbers as before.
+  function prepLobe(L) {
+    if (L._c === undefined || L._rot !== L.rot) { L._rot = L.rot; L._c = Math.cos(L.rot || 0); L._s = Math.sin(L.rot || 0); L._m = Math.min(L.a, L.b); }
+    return L;
+  }
   function lobeSD(lobes, x, y, k) {
     let d = Infinity;
-    for (const L of lobes) {
-      const c = Math.cos(L.rot || 0), s = Math.sin(L.rot || 0), dx = x - L.x, dy = y - L.y;
+    for (let i = 0; i < lobes.length; i++) {
+      const L = lobes[i]; if (L._c === undefined || L._rot !== L.rot) prepLobe(L);
+      const c = L._c, s = L._s, dx = x - L.x, dy = y - L.y;
       const u = (dx * c + dy * s) / L.a, v = (-dx * s + dy * c) / L.b;
-      const di = (Math.sqrt(u * u + v * v) - 1) * Math.min(L.a, L.b);
+      const di = (Math.sqrt(u * u + v * v) - 1) * L._m;
       d = d === Infinity ? di : smin(d, di, k);
     }
     return d;
@@ -215,7 +222,11 @@
       const a = (i / N) * TAU, ux = Math.cos(a), uy = Math.sin(a);
       let last = 0;
       const step = maxR / 260;
-      for (let t = step; t < maxR; t += step) if (lobeSD(lobes, cx + ux * t, cy + uy * t, k) < 0) last = t;
+      // the outermost inside sample wins; scanning from the outside in finds it first (identical to scanning out)
+      const nS = Math.ceil(maxR / step - 1e-9) - 1;
+      let tS = step; const ts = []; for (let q = 0; q < 300 && tS < maxR; q++, tS += step) ts.push(tS);
+      for (let q = ts.length - 1; q >= 0; q--) { const t = ts[q]; if (lobeSD(lobes, cx + ux * t, cy + uy * t, k) < 0) { last = t; break; } }
+      void nS;
       r[i] = Math.max(last, step);
     }
     // perimeter irregularity: a few high harmonics (mowing lines / sand edges are never perfect curves)
