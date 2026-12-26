@@ -10,6 +10,22 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Greens, tees & rough realism (v35)
+- **The "hairs" on greens are gone, fixed at the source.** Thousands of centimetre-high instanced blade triangles were scattered on greens, collars, tees and fairways. Seen from above, each one resolved to a dark dash, and blades seen from behind were drawn black because three.js flips the normal on a double-sided back face. Short grass is now pure shader turf. The remaining blades (rough and first cut only) are lit from both sides like the turf they grow in.
+- **Putting greens:** a smooth, dense carpet.
+  - A new fine stipple texture with a faint directional grain, sampled at two scales, with no strokes or blades.
+  - Restrained colour variation and a calmer, slightly yellow-green tone (no neon).
+  - Narrow diagonal mowing passes that only show from some angles and fade out where they would alias.
+  - The painted checkerboard and the collar ring lines are removed.
+- **Tees** now have their own surface code: dense, fine, darker turf with subtle stripes. **Collars** are slightly darker and longer than the green, so the green has a clear edge without looking pasted on.
+- **Rough:**
+  - Fuller clumps: 11 tapered, arching blades, dark at the root and lighter at the tip.
+  - Clumps are placed in clusters, with thicker patches and thinner ground between.
+  - Mixed heights, in green, olive and yellow-green.
+  - Slender two-segment blades round the ball.
+- **Putting read grid** is kept but drawn in soft white instead of neon green.
+- Draw calls are unchanged. Physics suite 59/59; desktop and mobile touch checks pass.
+
 ## Fantasy courses rebuilt (v34)
 Obsidian Archipelago, Skyfall Peaks and Mirage 9X (Quick Play only; Career Mode and the real courses are unchanged) were redesigned as adventure courses. The new features are real terrain and real collision, so the ball, the camera and the shot preview all play on them.
 - **New terrain marks** (course data, `marks`):

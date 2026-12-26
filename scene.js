@@ -431,11 +431,10 @@
       // green mowing pattern
       c.save(); polyPath(c, greenPoly(0)); c.clip();
       c.translate(gr.x, gr.y); c.rotate(holeAng + 0.6);
-      { const R2 = gr.r * 2.4; c.fillStyle = "rgba(255,255,255,0.075)"; for (let k = -R2; k < R2; k += 3.2) c.fillRect(k, -R2, 1.6, R2 * 2);
-        c.rotate(Math.PI / 2); c.fillStyle = "rgba(0,0,0,0.045)"; for (let k = -R2; k < R2; k += 3.2) c.fillRect(k, -R2, 1.6, R2 * 2); }
+      // v35: only a faint one-way pattern is painted (it carries the stripes in wide shots); the close-up, view-dependent
+      // mowing is in the turf shader. No painted checkerboard and no ring lines round the collar.
+      { const R2 = gr.r * 2.4; c.fillStyle = "rgba(255,255,255,0.03)"; for (let k = -R2; k < R2; k += 2.3) c.fillRect(k, -R2, 1.15, R2 * 2); }
       c.restore();
-      c.strokeStyle = "rgba(255,255,255,0.08)"; c.lineWidth = 0.6;
-      for (let rr = 1.2; rr < 2.5; rr += 1.2) { polyPath(c, greenPoly(rr)); c.stroke(); }
       for (const b of H.bunkers) if (b.pit) {   // a bunker in the middle of the green (Riviera's 6th): collar, then sand
         c.fillStyle = th.fringe; polyPath(c, Golf.Course.offsetPoly(b.poly, 1.1)); c.fill();
         c.fillStyle = th.bunkerEdge; polyPath(c, Golf.Course.offsetPoly(b.poly, 0.2)); c.fill();
@@ -499,7 +498,7 @@
       } catch (e) { par = null; }
       const d = new Uint8Array(w * h * 4);
       const R = { fairway: 0, tee: 0, green: 0, fringe: 25, firstCut: 115, rough: 190, deep: 255, oob: 245, bunker: 0, water: 0 };
-      const Gc = { green: 255, fringe: 140 };
+      const Gc = { green: 255, fringe: 140, tee: 60 };   // v35: tees carry their own value so the shader can give them their own turf
       let j = 0;
       // classify some rows; returns true when the whole map is done (run in slices so a hole never hitches on it)
       const step = (budgetMs) => {
@@ -941,7 +940,8 @@
      * that differs leaf to leaf. Fragment (v33): depth inside the canopy (leaves facing down / inward are darker),
      * colour variation across each crown, and light through the leaves when you look toward the sun.
      */
-    swayMat(mat) {
+    swayMat(mat, opts) {
+      const grassLit = !!(opts && opts.grass);
       this.swayU = this.swayU || { uTime: { value: 0 }, uSway: { value: 0 }, uDir: { value: new T.Vector2(1, 0) }, uSunDir: { value: new T.Vector3(0.4, 0.6, 0.3).normalize() }, uSunCol: { value: new T.Color(1, 0.95, 0.85) } };
       const U2 = this.swayU, P = this.patchTex;
       mat.onBeforeCompile = (sh) => {
@@ -981,7 +981,11 @@
             float thin = 0.55 + 0.45 * (1.0 - abs(vFN.y));
             totalEmissiveRadiance += diffuseColor.rgb * uSunCol * back * thin * 0.55;
           }`);
+        // v35: grass blades are lit by the turf's up-facing normal from BOTH sides. Three flips the normal on a
+        // double-sided back face, which pointed it into the ground and drew every blade seen from behind black.
+        if (grassLit) sh.fragmentShader = sh.fragmentShader.replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n normal = normal * faceDirection;\n#endif");
       };
+      if (grassLit) mat.customProgramCacheKey = () => "swayGrass35";
       return mat;
     },
 
@@ -1638,7 +1642,21 @@
         }
         const t3 = new T.CanvasTexture(c3); t3.wrapS = t3.wrapT = T.RepeatWrapping; t3.anisotropy = this.maxAniso || 4; this.roughTex = t3;
       }
-      const D = this.detailTex, P = this.patchTex, RT = this.roughTex;
+      if (!this.greenTex) {
+        // v35: closely mown turf. A dense, very fine stipple with a faint directional grain and NO strokes or
+        // blades, so it reads as a smooth carpet of grass at any distance (mipmaps take it to flat colour far away).
+        const N = 512, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"), r = U.mulberry32(915);
+        const img = g.createImageData(N, N), dd = img.data;
+        for (let k = 0; k < N * N; k++) { const v = 128 + (r() + r() + r() - 1.5) * 26; dd[k * 4] = dd[k * 4 + 1] = dd[k * 4 + 2] = v; dd[k * 4 + 3] = 255; }
+        g.putImageData(img, 0, 0);
+        for (let k = 0; k < 26000; k++) {   // grain: tiny low-contrast streaks all leaning one way
+          const x = r() * N, y = r() * N, l = 2 + r() * 4, v = r() < 0.5 ? 104 : 152;
+          g.strokeStyle = `rgba(${v},${v},${v},${0.06 + r() * 0.08})`; g.lineWidth = 1;
+          for (const ox of [0, -N, N]) { g.beginPath(); g.moveTo(x + ox, y); g.lineTo(x + ox + l, y + (r() - 0.5) * 0.8); g.stroke(); }
+        }
+        const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = this.maxAniso || 4; this.greenTex = t;
+      }
+      const D = this.detailTex, P = this.patchTex, RT = this.roughTex, GT = this.greenTex;
       this.turfU = this.turfU || { uDew: { value: 0 } };
       const TU = this.turfU;
       if (!TU.uRock) { TU.uRock = { value: 0 }; TU.uRockCol = { value: new T.Color(0x666666) }; TU.uRockBand = { value: 0 }; }
@@ -1646,15 +1664,19 @@
       mat.extensions = { derivatives: true };
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uCam = this.camU();
-        Object.assign(sh.uniforms, { uRock: TU.uRock, uRockCol: TU.uRockCol, uRockBand: TU.uRockBand, uDetail: { value: D }, uPatch: { value: P }, uRough: { value: RT }, uSand: { value: this.sandTexture() }, uDew: TU.uDew, uSurf: TU.uSurf, uMow: TU.uMow, uBio: TU.uBio, uRoughTint: TU.uRoughTint, uGreenTint: TU.uGreenTint, uSunK: TU.uSunK });
+        Object.assign(sh.uniforms, { uRock: TU.uRock, uRockCol: TU.uRockCol, uRockBand: TU.uRockBand, uDetail: { value: D }, uPatch: { value: P }, uRough: { value: RT }, uSand: { value: this.sandTexture() }, uGreenT: { value: GT }, uDew: TU.uDew, uSurf: TU.uSurf, uMow: TU.uMow, uBio: TU.uBio, uRoughTint: TU.uRoughTint, uGreenTint: TU.uGreenTint, uSunK: TU.uSunK });
         sh.vertexShader = "varying vec3 vWP; varying vec3 vWN;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);");
-        sh.fragmentShader = "varying vec3 vWN; uniform float uRock; uniform vec3 uRockCol; uniform float uRockBand;\nuniform sampler2D uDetail; uniform sampler2D uPatch; uniform sampler2D uRough; uniform sampler2D uSand; uniform sampler2D uSurf; uniform float uDew; uniform vec2 uMow; uniform vec4 uBio; uniform vec3 uRoughTint; uniform vec3 uGreenTint; uniform float uSunK; uniform vec3 uCam; varying vec3 vWP;\n" + sh.fragmentShader
+        sh.fragmentShader = "varying vec3 vWN; uniform float uRock; uniform vec3 uRockCol; uniform float uRockBand;\nuniform sampler2D uDetail; uniform sampler2D uPatch; uniform sampler2D uRough; uniform sampler2D uSand; uniform sampler2D uGreenT; uniform sampler2D uSurf; uniform float uDew; uniform vec2 uMow; uniform vec4 uBio; uniform vec3 uRoughTint; uniform vec3 uGreenTint; uniform float uSunK; uniform vec3 uCam; varying vec3 vWP;\n" + sh.fragmentShader
           .replace("#include <map_fragment>", `#include <map_fragment>
           // ---- v33 turf: each surface gets its own grass (surface map: r = length, g = green, b = sand, a = stripe parity)
           // Cost control: the texture work below only runs where it can be seen (by distance) and for the surfaces
           // actually present at this pixel, so wide shots of the whole hole stay cheap.
           vec4 sf = texture2D(uSurf, vUv);
-          float rgh = sf.r, grn = sf.g, sandM = sf.b;
+          float rgh = sf.r, sandM = sf.b;
+          // v35: g channel = putting green (1), fringe / collar (0.55), tee (0.24)
+          float grn = smoothstep(0.66, 0.96, sf.g);
+          float frg = smoothstep(0.36, 0.5, sf.g) * (1.0 - grn);
+          float teeK = smoothstep(0.15, 0.21, sf.g) * (1.0 - smoothstep(0.28, 0.36, sf.g)) * (1.0 - smoothstep(0.05, 0.2, rgh));
           float dd = length(vWP - uCam);
           float near = 1.0 - smoothstep(30.0, 240.0, dd), close = 1.0 - smoothstep(4.0, 16.0, dd);
           float isGrass = smoothstep(0.02, 0.08, diffuseColor.g - max(diffuseColor.r, diffuseColor.b)) * (1.0 - sandM);   // sand / water / paths keep their look
@@ -1667,6 +1689,11 @@
             if (roughK < 0.995) {          // short grass (fairway, tee, first cut): fine blades, light mottling
               vec3 d2 = texture2D(uDetail, vWP.xz.yx * 0.11 + 0.21).rgb * 2.0;
               detS = d1 * mix(vec3(1.0), d2, 0.6);
+              if (teeK + frg > 0.01) {   // tees and the collar: dense fine carpet, a little coarser than the green
+                float tA = texture2D(uGreenT, vWP.xz * 0.9 + 0.31).r * 2.0, tB = texture2D(uGreenT, vWP.xz.yx * 0.27).r * 2.0;
+                vec3 fine = vec3(mix(1.0, tA, 0.22) * mix(1.0, tB, 0.14)) * mix(vec3(1.0), d1, 0.2);
+                detS = mix(detS, fine, clamp(teeK + frg * 0.7, 0.0, 1.0));
+              }
               #ifdef TURF_HQ
               if (close > 0.0) detS *= mix(vec3(1.0), texture2D(uDetail, vWP.xz * 2.2 + 0.37).rgb * 2.0, close);
               #endif
@@ -1681,13 +1708,15 @@
               pt2 = texture2D(uPatch, vWP.xz.yx * 0.11 + 0.4).r * 2.0;
             }
             if (grn > 0.005) {             // putting surface: very fine and smooth from a distance, dense right under the camera
-              vec3 dg = texture2D(uDetail, vWP.xz * 6.5 + 0.13).rgb * 2.0;
-              detG = mix(vec3(1.0), dg, 0.35 + 0.25 * close) * mix(vec3(1.0), d1, 0.18);
+              // v35: a smooth carpet: fine stipple at two scales plus a faint grain, no blade strokes
+              float gA = texture2D(uGreenT, vWP.xz * 1.7 + 0.13).r * 2.0;
+              float gB = texture2D(uGreenT, vWP.xz.yx * 0.45 + 0.57).r * 2.0;
+              detG = vec3(mix(1.0, gA, 0.16 + 0.14 * close) * mix(1.0, gB, 0.1));
             }
             det = mix(mix(detS, detR, roughK), detG, grn);
             det = mix(vec3(1.0), det, mix(0.8, 1.0, roughK) * max(near, 0.35 * roughK));
           }
-          float patches = mix(1.0, pt, mix(0.42, 0.75, roughK) * (1.0 - grn * 0.7)) * mix(1.0, pt2, 0.25 * roughK);
+          float patches = mix(1.0, pt, mix(0.42, 0.75, roughK) * (1.0 - grn * 0.82 - teeK * 0.4)) * mix(1.0, pt2, 0.25 * roughK);
           diffuseColor.rgb *= mix(vec3(1.0), det * patches, isGrass);
           // colour by surface: rough darker and more varied (drying toward straw on links / desert); greens finer and less neon
           float dry = uBio.y * roughK * smoothstep(0.85, 1.25, pt * pt2);
@@ -1695,14 +1724,29 @@
           roughCol = mix(roughCol, vec3(dot(roughCol, vec3(0.3, 0.59, 0.11))) * vec3(1.18, 1.05, 0.72), dry * 0.6);
           diffuseColor.rgb = mix(diffuseColor.rgb, roughCol, isGrass * roughK);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * uGreenTint, isGrass * grn);
+          {
+            float lg = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
+            vec3 gc = mix(vec3(lg), diffuseColor.rgb, 0.97) * vec3(0.99, 1.03, 0.95) * 0.97;          // putting surface: calmer, a touch yellow
+            diffuseColor.rgb = mix(diffuseColor.rgb, gc, isGrass * grn);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(lg), diffuseColor.rgb, 0.92) * 0.9, isGrass * frg);   // collar: slightly longer, darker
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(lg), diffuseColor.rgb, 0.9) * vec3(0.92, 0.95, 0.9), isGrass * teeK);   // tee: dense, darker
+          }
           // mowing stripes that depend on where you look from: light where the blades lean away from you, dark toward you
           vec3 Vd = normalize(vWP - uCam);
           float along = dot(normalize(Vd.xz + 1e-4), uMow);
           float stripe = (sf.a * 2.0 - 1.0) * along * (1.0 - roughK) * (1.0 - grn);
-          diffuseColor.rgb *= 1.0 + stripe * 0.13 * uBio.x * isGrass * mix(0.6, 1.0, uSunK);
+          diffuseColor.rgb *= 1.0 + stripe * 0.13 * uBio.x * isGrass * mix(0.6, 1.0, uSunK) * (1.0 - teeK * 0.4);
+          if (grn > 0.01) {   // v35: greens are mown in narrow passes on a diagonal; the light/dark only shows from some angles
+            vec2 gd = normalize(uMow + vec2(uMow.y, -uMow.x));
+            float gp = dot(vWP.xz, gd) / 1.15;
+            float gw = fwidth(gp);
+            float par = mix(sin(gp * 3.14159) > 0.0 ? 1.0 : -1.0, 0.0, smoothstep(0.25, 0.8, gw));
+            float galong = dot(normalize(Vd.xz + 1e-4), vec2(-gd.y, gd.x));
+            diffuseColor.rgb *= 1.0 + par * galong * 0.045 * grn * isGrass * mix(0.5, 1.0, uSunK);
+          }
           // broadcast grade: a touch richer and warmer in the light (per course)
           float l2 = dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11));
-          diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(l2), diffuseColor.rgb, uBio.w * (1.0 + 0.1 * (1.0 - roughK))) * vec3(1.02, 1.04, 0.96), isGrass);   // short grass a little richer than the rough
+          diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(l2), diffuseColor.rgb, uBio.w * (1.0 + 0.1 * (1.0 - roughK) * (1.0 - grn))) * vec3(1.02, 1.04 - 0.02 * grn, 0.96), isGrass);   // short grass a little richer than the rough
           // early-morning dew: a cool silvery sheen and fine glints on the grass close to the camera
           if (uDew > 0.01) {
             vec2 gq = floor(vWP.xz * 26.0); float gl = fract(sin(dot(gq, vec2(12.9898, 78.233))) * 43758.5453);
@@ -1747,7 +1791,7 @@
         // High / Ultra: close-up blade layers and lit relief; Low / Medium (and phones by default) skip them
         if (this.hiQ()) sh.fragmentShader = "#define TURF_HQ\n" + sh.fragmentShader;
       };
-      mat.customProgramCacheKey = () => "turf33" + (this.hiQ() ? "hq" : "");
+      mat.customProgramCacheKey = () => "turf35" + (this.hiQ() ? "hq" : "");
       return mat;
     },
 
@@ -1759,8 +1803,10 @@
       const px0 = Math.floor((ball.x - R - g.minX) * ppy), py0 = Math.floor((ball.y - R - g.minY) * ppy), W = Math.ceil(2 * R * ppy);
       let img; try { img = tex.canvas.getContext("2d").getImageData(px0, py0, W, W); } catch (e) { return; }
       // v33: rough is visibly longer and thicker (more, taller, wider blades in clumps); short grass stays fine
-      const H0 = { fairway: 0.022, tee: 0.02, fringe: 0.03, green: 0.012, firstCut: 0.06, rough: 0.12, deep: 0.21 };
-      const KEEP = { fairway: 0.35, tee: 0.35, fringe: 0.5, green: 0.4, firstCut: 1, rough: 1, deep: 1 };
+      // v35: blades only where grass is genuinely long. Greens, collars, tees and fairways are shader turf: the old
+      // centimetre-high blades there read as scattered black hairs from above.
+      const H0 = { firstCut: 0.055, rough: 0.115, deep: 0.2 };
+      const KEEP = { firstCut: 0.3, rough: 1, deep: 1 };
       const r = U.mulberry32(Math.floor(ball.x * 13 + ball.y * 7)), pts = [];
       const n = Math.round(7000 * (this.grassDensity ?? 1));
       // the finished surface map answers "what grass is here" far faster than the hole's own lookup
@@ -1778,18 +1824,20 @@
         const sf = kind(x, y), h0 = H0[sf]; if (!h0 || r() > KEEP[sf]) continue;
         const ix = Math.floor((x - g.minX) * ppy) - px0, iy = Math.floor((y - g.minY) * ppy) - py0;
         if (ix < 0 || iy < 0 || ix >= W || iy >= W) continue;
-        const o = (iy * W + ix) * 4, f = (h0 < 0.05 ? 0.92 : 0.75) + r() * 0.4;   // short-grass blades a touch lighter (they read as specks otherwise)
+        const o = (iy * W + ix) * 4, f = 0.72 + r() * 0.42;
         pts.push({ x, y, z: this.holeHeight(x, y), h: h0 * (0.6 + r() * 0.8), c: [img.data[o] / 255 * f, img.data[o + 1] / 255 * f, img.data[o + 2] / 255 * f], v: r() });
       }
       if (!pts.length) return;
       const geo = new T.BufferGeometry();
-      geo.setAttribute("position", new T.Float32BufferAttribute([-0.006, 0, 0, 0.006, 0, 0, 0.001, 1, 0], 3));
-      geo.setAttribute("normal", new T.Float32BufferAttribute([0, 1, 0.15, 0, 1, 0.15, 0, 1, 0.15], 3));   // lit like the turf it grows from
-      const m = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide })), pts.length);
+      // v35: a slender blade in two segments that arches over, darker at the root (vertex colour)
+      geo.setAttribute("position", new T.Float32BufferAttribute([-0.005, 0, 0, 0.005, 0, 0, 0.0035, 0.6, 0.06, -0.005, 0, 0, 0.0035, 0.6, 0.06, -0.0025, 0.6, 0.06, -0.0025, 0.6, 0.06, 0.0035, 0.6, 0.06, 0.001, 1, 0.22], 3));
+      geo.setAttribute("normal", new T.Float32BufferAttribute(Array(9).fill([0, 1, 0.2]).flat(), 3));   // lit like the turf it grows from
+      geo.setAttribute("color", new T.Float32BufferAttribute([0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.92, 0.92, 0.92, 0.62, 0.62, 0.62, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 0.92, 1.12, 1.12, 1.12], 3));
+      const m = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide, vertexColors: true }), { grass: true }), pts.length);
       const d = new T.Object3D(), col = new T.Color();
       pts.forEach((p, i) => {
         d.position.set(p.x, p.z - 0.004, p.y); d.rotation.set((p.v - 0.5) * 0.7, p.v * 31, (r() - 0.5) * 0.5);
-        const w = p.h > 0.1 ? 2.1 : p.h > 0.05 ? 1.5 : 1; d.scale.set(w, p.h, 1); d.updateMatrix(); m.setMatrixAt(i, d.matrix);
+        const w = p.h > 0.1 ? 2.4 : 1.7; d.scale.set(w, p.h, 1); d.updateMatrix(); m.setMatrixAt(i, d.matrix);
         col.setRGB(Math.min(1, p.c[0]), Math.min(1, p.c[1]), Math.min(1, p.c[2])); m.setColorAt(i, col);
       });
       m.frustumCulled = false;
@@ -1799,17 +1847,22 @@
     /** v33: a clump of long grass: seven tapered, bent blades fanning out from a small base (instanced; replaces the old cone). */
     clumpGeo() {
       if (this._clump) return this._clump;
-      const r = U.mulberry32(5), ps = [], ns = [];
-      for (let k = 0; k < 7; k++) {
-        const a = (k / 7) * 6.283 + r() * 0.7, lean = 0.12 + r() * 0.42, hgt = 0.7 + r() * 0.35, w = 0.04 + r() * 0.025;
-        const bx = Math.cos(a) * 0.07 * r(), bz = Math.sin(a) * 0.07 * r(), tx = bx + Math.cos(a) * lean, tz = bz + Math.sin(a) * lean;
-        const px = -Math.sin(a) * w, pz = Math.cos(a) * w, mx = bx + (tx - bx) * 0.4, mz = bz + (tz - bz) * 0.4;
-        // two triangles per blade: a wide base up to the bend, then a narrow tip leaning out
-        ps.push(bx - px, 0, bz - pz, bx + px, 0, bz + pz, mx, hgt * 0.55, mz);
-        ps.push(mx - px * 0.5, hgt * 0.5, mz - pz * 0.5, mx + px * 0.5, hgt * 0.5, mz + pz * 0.5, tx, hgt, tz);
-        for (let v = 0; v < 6; v++) ns.push(Math.cos(a) * 0.3, 1, Math.sin(a) * 0.3);
+      // v35: a fuller clump — 11 tapered blades in two segments that arch outward, dark at the root and lighter
+      // toward the sunlit tips (vertex colour does the ambient occlusion), so clumps read as grass, not spikes.
+      const r = U.mulberry32(5), ps = [], ns = [], cs = [];
+      for (let k = 0; k < 11; k++) {
+        const a = (k / 11) * 6.283 + r() * 0.6, lean = 0.08 + r() * 0.45, hgt = 0.55 + r() * 0.5, w = 0.03 + r() * 0.022;
+        const bx = Math.cos(a) * 0.09 * r(), bz = Math.sin(a) * 0.09 * r(), px = -Math.sin(a), pz = Math.cos(a);
+        const P = [0, 0.55, 1].map((t) => { const bend = lean * t * t; return { x: bx + Math.cos(a) * bend, y: hgt * (t - 0.12 * lean * t * t), z: bz + Math.sin(a) * bend, w: w * (1 - t * 0.92), c: 0.5 + 0.62 * Math.pow(t, 0.8) }; });
+        for (let q = 0; q < 2; q++) {
+          const A = P[q], B = P[q + 1];
+          const a0 = [A.x - px * A.w, A.y, A.z - pz * A.w], a1 = [A.x + px * A.w, A.y, A.z + pz * A.w], b0 = [B.x - px * B.w, B.y, B.z - pz * B.w], b1 = [B.x + px * B.w, B.y, B.z + pz * B.w];
+          ps.push(...a0, ...a1, ...b1, ...a0, ...b1, ...b0);
+          for (const cc of [A.c, A.c, B.c, A.c, B.c, B.c]) cs.push(cc, cc, cc);
+          for (let v = 0; v < 6; v++) ns.push(Math.cos(a) * 0.35, 1, Math.sin(a) * 0.35);
+        }
       }
-      const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(ps, 3)); g.setAttribute("normal", new T.Float32BufferAttribute(ns, 3));
+      const g = new T.BufferGeometry(); g.setAttribute("position", new T.Float32BufferAttribute(ps, 3)); g.setAttribute("normal", new T.Float32BufferAttribute(ns, 3)); g.setAttribute("color", new T.Float32BufferAttribute(cs, 3));
       g.userData.shared = true;
       return (this._clump = g);
     },
@@ -1829,31 +1882,44 @@
         }
       }
       if (!pts.length) return;
-      const im = new T.InstancedMesh(this.clumpGeo(), this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide })), pts.length);
+      const im = new T.InstancedMesh(this.clumpGeo(), this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide, vertexColors: true }), { grass: true }), pts.length);
       const d = new T.Object3D(), c1 = new T.Color(0x4f6b2c), c2 = new T.Color(bio === "links" || bio === "desert" ? 0xb8a56a : 0x8a9a4a);
       pts.forEach((p, i) => { d.position.set(p.x, p.z - 0.03, p.y); d.scale.set(0.55 + p.v * 0.4, p.h, 0.55 + p.v * 0.4); d.rotation.set(0, p.v * 41, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, p.v * 0.8)); });
       im.userData.maxD = 220; im.castShadow = false;
       grp.add(im);
     },
     addTufts(grp, H, th) {
-      // v33: every grass course gets clumps of taller grass in the rough (lighter on parkland, heavier on links)
+      // v33/v35: every grass course gets clumps of taller grass in the rough. v35: clumps come in clusters (thicker
+      // patches with thinner ground between), mixed heights and green / olive / yellow-green tones.
       const bio = this.biomeOf(th);
       const tf = th.tufts || (bio === "desert" || th.fantasy ? null : { color: shade(th.rough, 0.82), color2: shade(th.rough, bio === "links" || bio === "sandhills" ? 1.25 : 1.08), density: bio === "woodland" || bio === "parkland" ? 0.9 : 1.1 });
       if (!tf) return;
       const r = U.mulberry32((H.index || 0) * 13 + 5), pts = [];
-      const n = Math.round((this.hiQ() ? 9000 : 4000) * (tf.density || 1));
+      const n = Math.round((this.hiQ() ? 11000 : 3500) * (tf.density || 1));
       const lim = H.w / 2 + H.roughW + H.deepW;
-      for (let k = 0; k < n * 3 && pts.length < n; k++) {
+      for (let k = 0; k < n * 2 && pts.length < n; k++) {
         const s2 = r() * H.total, c0 = H.at(s2), n0 = H.nrm(s2), off = (r() * 2 - 1) * lim;
-        const x = c0.x + n0.x * off, y = c0.y + n0.y * off, sf = H.surfaceAt(x, y);
-        if (sf === "rough" || sf === "deep") pts.push({ x, y, z: this.holeHeight(x, y), h: (sf === "deep" ? 0.34 : 0.2) * (0.65 + r() * 0.7), v: r() });
+        const cx = c0.x + n0.x * off, cy = c0.y + n0.y * off;
+        const csf = H.surfaceAt(cx, cy); if (csf !== "rough" && csf !== "deep") continue;
+        const m = 2 + Math.floor(r() * 5), spread = 0.5 + r() * 1.3, big = r() < 0.18 ? 1.35 : 1;   // a cluster; the odd one extra thick
+        for (let q = 0; q < m && pts.length < n; q++) {
+          const a = r() * 6.283, rr = Math.sqrt(r()) * spread, x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr, sf = H.surfaceAt(x, y);
+          if (sf !== "rough" && sf !== "deep") continue;
+          pts.push({ x, y, z: this.holeHeight(x, y), h: (sf === "deep" ? 0.3 : 0.17) * (0.6 + r() * 0.8) * big, v: r(), t: r() });
+        }
       }
       if (!pts.length) return;
       const geo = this.clumpGeo();
-      const im = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide })), pts.length);
-      const d = new T.Object3D(), c1 = new T.Color(tf.color), c2 = new T.Color(tf.color2 || tf.color);
-      im.userData.maxD = 200;
-      pts.forEach((p, i) => { const w = p.h * (2.2 + p.v); d.position.set(p.x, p.z - 0.02, p.y); d.scale.set(w, p.h, w); d.rotation.set((p.v - 0.5) * 0.3, p.v * 37, 0); d.updateMatrix(); im.setMatrixAt(i, d.matrix); im.setColorAt(i, c1.clone().lerp(c2, p.v).multiplyScalar(0.85 + ((p.v * 7.31) % 1) * 0.3)); });
+      const im = new T.InstancedMesh(geo, this.swayMat(new T.MeshLambertMaterial({ color: 0xffffff, side: T.DoubleSide, vertexColors: true }), { grass: true }), pts.length);
+      const d = new T.Object3D(), c1 = new T.Color(tf.color), c2 = new T.Color(tf.color2 || tf.color), olive = new T.Color(0x6f7434), straw = new T.Color(0x9c9650);
+      const dryK = bio === "links" || bio === "sandhills" ? 0.5 : 0.18;
+      im.userData.maxD = 210;
+      pts.forEach((p, i) => {
+        const w = p.h * (2.1 + p.v * 1.1); d.position.set(p.x, p.z - 0.025, p.y); d.scale.set(w, p.h, w); d.rotation.set((p.v - 0.5) * 0.25, p.t * 37, (p.t - 0.5) * 0.2); d.updateMatrix(); im.setMatrixAt(i, d.matrix);
+        const col = c1.clone().lerp(c2, p.v);
+        if (p.t < 0.3) col.lerp(olive, 0.35); else if (p.t > 1 - dryK * 0.6) col.lerp(straw, 0.3 + dryK * 0.3);
+        im.setColorAt(i, col.multiplyScalar(0.88 + ((p.v * 7.31) % 1) * 0.24));
+      });
       grp.add(im);
     },
 
@@ -2570,7 +2636,7 @@
       // soft dark disc under the grid so the lines read on any grass
       this.gridGroup.add(this.greenWash(H, (x, y) => R + 0.3 - Math.hypot(x - ball.x, y - ball.y), ball.x, ball.y, R + 1.5, 0.35));
       const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      const lines = new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x7dff6e, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+      const lines = new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xeef6e6, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false }));
       lines.renderOrder = 3; this.gridGroup.add(lines);
       const samples = [];
       for (let a = -R; a <= R; a += 1) for (let b = -R; b <= R; b += 1) {
@@ -2628,7 +2694,7 @@
       // a soft dark wash under the lines, fading out at the green's edge (no hard-edged polygon)
       this.gridGroup.add(this.greenWash(H, edge));
       const geo = new T.BufferGeometry(); geo.setAttribute("position", new T.Float32BufferAttribute(pos, 3));
-      const lines = new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0x7dff6e, transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false }));
+      const lines = new T.LineSegments(geo, new T.LineBasicMaterial({ color: 0xeef6e6, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false }));
       lines.renderOrder = 3; this.gridGroup.add(lines);
       // a sparse set of dots that drift downhill (speed shows how steep it is)
       const samples = [];
@@ -2647,7 +2713,7 @@
       this.gridLevel = lv == null ? 1 : lv;
       const k = this.gridLevel;
       for (const c of this.gridGroup.children) {
-        if (c.isLineSegments) { c.material.opacity = 0.85 * k; c.visible = k > 0.01; }
+        if (c.isLineSegments) { c.material.opacity = 0.55 * k; c.visible = k > 0.01; }
         else if (c.isMesh) { c.material.opacity = Math.min(1, 0.35 + k * 0.65); c.visible = k > 0.01; }
       }
     },
