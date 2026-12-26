@@ -13,23 +13,137 @@
   <meta name="format-detection" content="telephone=no" />
   <title>Backyard Golf — Golf Simulation</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="preload" href="fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/barlow-condensed-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+  /* v32 boot tracker: counts the game's script files and models as they finish, so the loading bar shows real
+     progress; picks the opening scene and preloads its poster (a still rendered from the live scene). */
+  (function () {
+    var B = window.__boot = { t0: performance.now(), files: 0, total: 37, models: 0, nModels: 6, stage: "files", done: {}, errs: [], finished: false };
+    window.__t0 = B.t0;
+    var SC = ["golden"], last = null; try { last = localStorage.getItem("byg.introLast"); } catch (e) {}
+    var pool = SC.length > 1 ? SC.filter(function (s) { return s !== last; }) : SC;
+    B.scene = pool[Math.floor(Math.random() * pool.length)];
+    try { localStorage.setItem("byg.introLast", B.scene); } catch (e) {}
+    var small = Math.min(screen.width, screen.height) <= 520;
+    B.poster = "intro/" + B.scene + (small ? "-1280" : "-1920") + ".jpg";
+    var l = document.createElement("link"); l.rel = "preload"; l.as = "image"; l.href = B.poster; document.head.appendChild(l);
+    var mine = function (u) { return u && u.indexOf(location.origin) === 0; };
+    document.addEventListener("load", function (e) { var t = e.target; if (t && t.tagName === "SCRIPT" && mine(t.src)) { B.files++; B.update && B.update(); } }, true);
+    document.addEventListener("error", function (e) { var t = e.target; if (t && t.tagName === "SCRIPT" && mine(t.src)) { B.errs.push("missing " + t.src.split("/").pop()); B.files++; B.update && B.update(true); } }, true);
+    window.addEventListener("error", function (e) { if (!B.engineOk && !B.finished) { B.errs.push(String(e.message || e)); B.update && B.update(true); } });
+  })();
+  </script>
 </head>
 <body>
-<div id="splash">
-  <div class="spHills"></div>
-  <div class="spPalm" style="left:8vw;transform:rotate(-6deg)"></div><div class="spPalm" style="left:13vw;height:150px;transform:rotate(4deg)"></div><div class="spPalm" style="right:6vw;height:240px;transform:rotate(5deg)"></div>
-  <div class="spGolfer"><svg viewBox="0 0 180 260"><g fill="#160d14">
-    <circle cx="92" cy="40" r="15"/><path d="M78 30 q14 -14 30 -2 l-2 6 q-14 -6 -28 0z"/>
-    <path d="M80 58 q12 -6 26 0 l8 62 q-4 6 -10 6 l-6 -2 -6 2 q-8 0 -12 -6z"/>
-    <path d="M84 124 l-14 70 l-6 52 h12 l12 -60 l8 -28 l8 28 l10 60 h12 l-8 -52 l-14 -70z"/>
-    <path d="M82 66 l-10 40 l18 10 l6 -6 l-10 -6 l6 -30z"/><path d="M104 66 l8 36 l-18 12 l-4 -6 l12 -8 l-6 -28z"/>
-    <g class="spClub"><rect x="88" y="112" width="3" height="98" rx="1.5"/><path d="M84 206 h14 q4 0 4 4 v4 h-20z"/></g>
-  </g><circle class="spBall" cx="104" cy="243" r="4" fill="#fff"/></svg></div>
-  <h1>BACKYARD<span>GOLF</span></h1>
-  <div class="spLoad"><div class="spBar"><i></i></div><span>LOADING THE TOUR</span></div>
-  <div class="spTip" id="spTip"></div>
+<script>document.body.classList.add("booting");</script>
+<div id="splash" aria-label="Loading Backyard Golf" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+  <img id="spPoster" alt="" decoding="async">
+  <div class="spGrade"></div><div class="spFlare"></div><div class="spShade"></div>
+  <div class="spBrand">
+    <div class="spCrest"><i></i><svg viewBox="0 0 24 32" aria-hidden="true"><path d="M7 2v26" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M8 3l12 4.5L8 12z" fill="currentColor"/><ellipse cx="7" cy="29" rx="6" ry="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><i></i></div>
+    <h1><span class="b1">BACKYARD</span><span class="b2">GOLF</span></h1>
+    <div class="spLoader">
+      <div class="spRow"><span class="spWork"></span><span id="spMsg">Loading game files…</span><span id="spPct">0%</span></div>
+      <div class="spTrack"><i id="spFill"></i></div>
+    </div>
+  </div>
+  <div class="spTip"><b>TIP</b><span id="spTip"></span></div>
+  <div class="spErr" id="spErr" hidden><b id="spErrT">Something went wrong</b><p id="spErrP"></p><div><button id="spReload">Reload</button><button id="spSkip">Continue</button></div></div>
 </div>
-<script>window.__t0=performance.now();(function(){var t=["Top 50 plays the Signature Events.", "Top 70 make the Playoffs.", "Wet rough = flyers.", "Splash an inch behind the ball.", "Practice rounds calm your nerves.", "Press K to calibrate."];var e=document.getElementById("spTip");if(e)e.textContent="TIP · "+t[Math.floor(Math.random()*t.length)];})();</script>
+<script>
+/* Loading screen: the bar follows real work (window.__boot). Stages, in order, each worth part of the bar:
+   game files 56% (one step per script), models 8% (one per model), engine 6%, course 20%, lighting 6%, menu 4%. */
+(function () {
+  var B = window.__boot, $ = function (id) { return document.getElementById(id); };
+  var sp = $("splash"), img = $("spPoster"), fill = $("spFill"), pct = $("spPct"), msg = $("spMsg");
+  var TIPS = ["Into the wind, take more club: a headwind lifts the ball and steals carry.",
+    "Uphill and downhill lies change your launch. The shot preview assumes a level stance.",
+    "Read the green: its speed and its slope both bend a putt. Use the grid.",
+    "From the rough the ball comes out with less spin, so it won't stop as quickly.",
+    "Every club launches and spins differently. Wedges check up, long irons release.",
+    "In a bunker, switch to Splash and take the sand behind the ball.",
+    "Practice has a driving range and a putting green to dial in your distances.",
+    "Shape shots with Shift on a keyboard, or ↻ on touch: draw, fade, high or low.",
+    "Calibrate your swing timing (K on a keyboard, ◷ on touch) for cleaner strikes.",
+    "Rain softens the course: less roll, and the greens hold the ball.",
+    "Career: finish inside the top 70 to reach the FedExCup Playoffs."];
+  var ti = 0; try { ti = (+localStorage.getItem("byg.tip") + 1) % TIPS.length || 0; localStorage.setItem("byg.tip", ti); } catch (e) {}
+  $("spTip").textContent = TIPS[ti];
+  // poster: fades in when decoded; a slow push-in that the live camera picks up exactly where it is
+  img.onload = function () { B.tPoster = performance.now(); sp.classList.add("spHasPoster"); };
+  img.onerror = function () { B.noPoster = true; };
+  img.src = B.poster;
+  B.zoom = function () { if (B.zoomAt != null) return B.zoomAt; if (!B.tPoster) return 1; return 1 + 0.035 * Math.min(1, (performance.now() - B.tPoster) / 30000); };
+  // the sun glow sits on the poster's sun (same cover crop and push-in as the image); the live scene moves it itself
+  var SUN = { golden: [0.836, 0.216] };
+  B.sunAt = function (x, y) { sp.style.setProperty("--sx", x.toFixed(1) + "px"); sp.style.setProperty("--sy", y.toFixed(1) + "px"); };
+  function posterSun() {
+    var uv = SUN[B.scene]; if (!uv || B.tLive) return;
+    var W = innerWidth, H = innerHeight, A = 16 / 9, cs = getComputedStyle(img).objectPosition.split(" ");
+    var gx = parseFloat(cs[0]) / 100, gy = parseFloat(cs[1] || "50") / 100, Wv, Hv;
+    if (W / H > A) { Wv = W; Hv = W / A; } else { Hv = H; Wv = H * A; }
+    var x = uv[0] * Wv - (Wv - W) * gx, y = uv[1] * Hv - (Hv - H) * gy, z = B.zoom();
+    B.sunAt((x - W / 2) * z + W / 2, (y - H / 2) * z + H / 2);
+  }
+  B.posterSun = posterSun; posterSun(); addEventListener("resize", posterSun);
+  B.live = function () { B.zoomAt = B.zoom(); sp.classList.add("spLive"); B.tLive = performance.now(); };
+  var ORDER = ["engine", "models", "course", "shaders", "menu"], W = { engine: 0.06, models: 0, course: 0.20, shaders: 0.06, menu: 0.04 };
+  B.target = function () {
+    var p = 0.56 * Math.min(1, B.files / B.total) + 0.08 * Math.min(1, B.models / B.nModels);
+    for (var i = 0; i < ORDER.length; i++) if (B.done[ORDER[i]]) p += W[ORDER[i]];
+    return Math.min(B.errs.length ? 0.99 : 1, p);   // never claims 100% after a failure
+  };
+  B.step = function (what) { if (what === "model") B.models++; B.update(); };
+  B.set = function (stage, text) {   // `stage` has started: every stage before it is complete
+    var k = ORDER.indexOf(stage); for (var i = 0; i < k; i++) B.done[ORDER[i]] = true;
+    B.engineOk = true; B.stage = stage; if (text) msg.textContent = text; B.update();
+  };
+  B.fail = function (where, e) { B.sceneFailed = true; B.done.course = B.done.shaders = true; B.update(); };
+  B.update = function (err) {
+    if (B.files >= B.total && B.stage === "files") msg.textContent = "Preparing the golf simulation…";
+    if (err && B.errs.length && !B.force) {
+      var e0 = B.errs[0];
+      if (/webgl/i.test(e0)) showErr("3D graphics unavailable", "This browser or device couldn't start WebGL. Turn on hardware acceleration, update the browser, or try another one.", true);
+      else showErr("The game didn't load properly", (/^missing /.test(e0) ? "A game file failed to download (" + e0.slice(8) + "). Check your connection and reload." : e0), !B.engineOk);
+    }
+  };
+  function showErr(title, detail, fatal) {
+    var e = $("spErr"); $("spErrT").textContent = title; $("spErrP").textContent = detail || ""; e.hidden = false;
+    $("spSkip").style.display = fatal ? "none" : "";
+  }
+  $("spReload").onclick = function () { location.reload(); };
+  $("spSkip").onclick = function () { $("spErr").hidden = true; B.force = true; };
+  // the bar eases toward the work actually done; 100% and the fade only once the game is genuinely ready
+  var shown = 0, lastPct = -1, tPrev = performance.now();
+  function frame() {
+    if (B.removed) return;
+    var now0 = performance.now(), dt = Math.min(1, (now0 - tPrev) / 1000); tPrev = now0;
+    // time-based easing (a slow frame catches up instead of crawling), plus a floor speed so it always arrives
+    var t = B.target(); shown += (t - shown) * (1 - Math.exp(-dt / 0.28)); shown = Math.min(t, shown + 0); if (t - shown < 0.004 || t - shown < dt * 0.02) shown = t;
+    fill.style.transform = "scaleX(" + shown.toFixed(4) + ")";
+    var n = Math.floor(shown * 100 + 1e-6); if (n !== lastPct) { lastPct = n; pct.textContent = n + "%"; sp.setAttribute("aria-valuenow", n); }
+    var now = performance.now();
+    // the menu (or sign-in) is up behind us and the scene is drawn: complete
+    if (!B.done.menu && B.engineOk && (B.done.shaders || B.sceneFailed) && document.querySelector("#overlay:not(.hidden) #modal > *")) B.done.menu = true;
+    // the account service can be slow: once the scene is ready, don't hold the opening for it more than 8 s
+    if (!B.done.menu && B.done.shaders && B.tLive && now - B.tLive > 8000) B.done.menu = true;
+    var ready = ((t >= 1 && shown >= 0.999) && !B.errs.length) || B.force;   // a failed download holds here (Reload / Continue)
+    var held = !B.force && ((B.tLive && now - B.tLive < 700) || now - B.t0 < 2200);   // a beat of the live scene, then the menu   // let the scene come alive before the menu
+    if (ready && !held && !B.finished) finish();
+    if (!B.finished && !B.slowShown && now - B.t0 > 25000) { B.slowShown = true; showErr("Still loading…", "This is taking longer than usual. You can keep waiting, reload, or continue to the menu.", false); }
+    requestAnimationFrame(frame);
+  }
+  function now0() { return Math.round(performance.now()); }
+  function finish() {
+    B.finished = true; B.tFinish = now0(); msg.textContent = "Ready"; sp.classList.add("spOut"); document.body.classList.remove("booting");
+    try { localStorage.setItem("byg.bootMs", Math.round(performance.now() - B.t0)); } catch (e) {}
+    setTimeout(function () { B.removed = true; sp.remove(); document.body.classList.remove("introLive"); }, 1100);
+  }
+  sp.addEventListener("click", function (e) { if (e.target.tagName !== "BUTTON" && B.target() >= 1) B.force = true; });
+  requestAnimationFrame(frame);
+})();
+</script>
 <div id="game" class="ctx-tee">
   <canvas id="c"></canvas>
 
@@ -211,6 +325,7 @@
   <script src="proshop.js"></script>
 <script src="touch.js"></script>
 <script src="tutorial.js"></script>
+<script src="intro.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

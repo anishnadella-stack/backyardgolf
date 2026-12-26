@@ -955,6 +955,13 @@
       this.todP = P;
       this.applyWeatherLook();
     },
+    /** v32: point the sun along a world yaw (radians, in the x/z plane) at the current hour's elevation (the opening scene's lighting). */
+    setSunAzimuth(yaw) {
+      const P = this.todP; if (!P) return;
+      const el = (Math.max(P.el, 0.5) * Math.PI) / 180;
+      this.sunOffset = new T.Vector3(Math.cos(el) * Math.cos(yaw), Math.sin(el), Math.cos(el) * Math.sin(yaw)).multiplyScalar(150);
+      this.sky.material.uniforms.sunDir.value.copy(this.sunOffset).normalize();
+    },
     /** Weather on top of the time of day: greyer skies, flatter light, closer haze, rain. */
     setWeather(key) { this.weatherKey = key || "clear"; this.applyWeatherLook(); },
     applyWeatherLook() {

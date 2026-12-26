@@ -21,7 +21,7 @@
       if (typeof THREE === "undefined" || !THREE.GLTFLoader || typeof fetch === "undefined" || location.protocol === "file:") { this.failed = true; return; }
       const loader = new THREE.GLTFLoader();
       let left = NAMES.length;
-      const done = () => { if (--left === 0) { this.ready = Object.keys(this.lib).length > 0; this.onReady.splice(0).forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); if (this.ready && Golf.Scene && Golf.Scene.refreshVegetation) Golf.Scene.refreshVegetation(); } };
+      const done = () => { if (window.__boot && window.__boot.step) window.__boot.step("model"); if (--left === 0) { this.done = true; this.ready = Object.keys(this.lib).length > 0; this.onReady.splice(0).forEach((f) => { try { f(); } catch (e) { /* ignore */ } }); if (this.ready && Golf.Scene && Golf.Scene.refreshVegetation) Golf.Scene.refreshVegetation(); } };
       for (const n of NAMES) {
         fetch(n + ".glb").then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
           .then((buf) => new Promise((res, rej) => loader.parse(buf, "", res, rej)))

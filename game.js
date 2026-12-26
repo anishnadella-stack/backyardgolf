@@ -62,8 +62,8 @@
       Golf.Online.boot();
       this.last = performance.now();
       requestAnimationFrame((t) => this.loop(t));
-      const sp = $("splash");
-      if (sp) { const gone = () => { sp.classList.add("gone"); setTimeout(() => sp.remove(), 900); }; sp.onclick = gone; setTimeout(gone, Math.max(1800, 3000 - (performance.now() - (window.__t0 || 0)))); }
+      // v32: the cinematic opening builds the home screen's first scene and hands it to the menu (js/intro.js)
+      if (Golf.Intro) { Golf.Intro.fovNormal = Golf.Scene.camera.fov; Golf.Intro.start(this); }
     },
 
     club() { return Golf.Clubs.clubs[G.clubIdx]; },
@@ -1361,6 +1361,7 @@
       const rawDt = (now - this.last) / 1000, dt = Math.min(0.05, rawDt); this.last = now;
       requestAnimationFrame((t) => this.loop(t));
       if (rawDt < 0.25 && !document.hidden) Golf.Scene.perfTick(rawDt);
+      if (Golf.Intro && Golf.Intro.active) { Golf.Intro.tick(dt); return; }   // v32: the opening scene (loading screen, then behind sign-in)
       const H = G.hole;
       G.atHome = document.body.classList.contains("atHome");
       const attract = G.atHome && document.body.classList.contains("attractOn");
@@ -1371,9 +1372,11 @@
         const ballNow = this._camCtx && G.state === "flight" ? this._camCtx.ball : G.ball;
         if (G.state !== "flight") this._camCtx = null;
         Golf.Camera.update(dt, { hole: H, ball: ballNow, aim: G.aim, target: G.target, pinDist: Math.hypot(H.pin.x - G.ball.x, H.pin.y - G.ball.y), putting: !!this.club().putter, ...(this._camCtx || {}) });
+        if (Golf.Intro && Golf.Intro.blending) Golf.Intro.blend(dt);   // v32: glide from the opening shot to this camera
         Golf.Scene.update(dt, Golf.Scene.V(ballNow.x, ballNow.y, ballNow.z));
         return;
       }
+      if (Golf.Intro && Golf.Intro.blending) Golf.Intro.stopBlend();   // v32: left the home screen mid-glide: normal camera at once
       if (!H || G.atHome) return;          // home / course pages: nothing renders behind them
       if (G.mode === "mp") Golf.Multi.update(dt);
       const S = Golf.Swing;
