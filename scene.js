@@ -387,6 +387,11 @@
       const polyPath = (ctx2, pts) => { ctx2.beginPath(); ctx2.moveTo(pts[0].x, pts[0].y); for (const p of pts) ctx2.lineTo(p.x, p.y); ctx2.closePath(); };
       const ell = (e, grow, col) => { c.fillStyle = col; polyPath(c, OL({ ...e, rx: e.rx + grow, ry: e.ry + grow }, 56)); c.fill(); };
       for (const w of H.water) { ell(w, 1.8, shade(th.rough, 0.9)); ell(w, 0.5, "#2e4532"); ell(w, 0, "#18283f"); }
+      if (H.fx && H.water.length) {   // v34: land bridges and raised platforms are turf, not pond bed
+        for (const pd of H.fx.pads) if (pd.dh) { ell(pd, 1.2, shade(th.rough, 1.0)); ell(pd, 0, th.fairway); }
+        c.lineCap = "round";
+        for (const sp of H.fx.spans) { c.strokeStyle = shade(th.rough, 1.0); c.lineWidth = sp.w + 2; c.beginPath(); c.moveTo(sp.ax, sp.ay); c.lineTo(sp.bx, sp.by); c.stroke(); c.strokeStyle = th.fairway; c.lineWidth = sp.w - 1.2; c.stroke(); }
+      }
       for (const w of H.water) { // red / yellow penalty-area margin lines
         c.strokeStyle = w.color === "red" ? "rgba(214,48,40,0.95)" : "rgba(240,200,40,0.95)"; c.lineWidth = 0.35;
         polyPath(c, OL(w.poly ? { ...w, rx: w.rx0 + 0.6 } : { ...w, rx: w.rx * 1.12, ry: w.ry * 1.12 }, 56)); c.stroke();
@@ -590,10 +595,10 @@
       // skirt / outer ground
       let minH = Infinity; for (let k = 0; k < H.hGrid.length; k += 7) minH = Math.min(minH, H.hGrid[k]);
       const FK = th.fantasy;
-      const outerMat = FK === "volcanic" ? new T.MeshStandardMaterial({ color: th.water, roughness: 0.12, metalness: 0.05 }) : new T.MeshLambertMaterial({ color: th.oob });
+      const outerMat = FK === "volcanic" ? new T.MeshStandardMaterial({ color: th.water, roughness: 0.12, metalness: 0.05 }) : FK === "alpine" ? this.cloudMat() : new T.MeshLambertMaterial({ color: th.oob });
       const outer = new T.Mesh(new T.PlaneGeometry(9000, 9000), outerMat);
       outer.rotation.x = -Math.PI / 2;
-      outer.position.set((g.minX + g.maxX) / 2, minH - (FK === "volcanic" ? 3 : 0.6), (g.minY + g.maxY) / 2);
+      outer.position.set((g.minX + g.maxX) / 2, minH - (FK === "volcanic" ? 3 : FK === "alpine" ? 55 : 0.6), (g.minY + g.maxY) / 2);   // v34: Skyfall floats above a sea of cloud
       outer.receiveShadow = !FK;
       grp.add(outer);
       // v30: a skirt round the terrain's edge down to the outer ground, so the land never shows a paper-thin edge
@@ -614,6 +619,7 @@
       const cx = (g.minX + g.maxX) / 2, cz = (g.minY + g.maxY) / 2, R = Math.max(g.maxX - g.minX, g.maxY - g.minY) * 0.75 + 250;
       this._bunkerCol = th.bunker;
       if (FK) { try { this.fantasyScenery(grp, H, cx, cz, R, minH); } catch (e) { console.warn("fantasy scenery", e); } }
+      if (H.fx) { try { this.addFantasyFX(grp, H); } catch (e) { console.warn("fantasy fx", e); } }
       else {
         // distant hills ring
         const hillMat = new T.MeshLambertMaterial({ color: shade(th.oob, 0.9) });
@@ -688,7 +694,7 @@
         const shape = new T.Shape();
         for (let i = 0; i <= 64; i++) { const a = (i / 64) * Math.PI * 2, f = Golf.Course.wobble(w.wob, a); const vv = Math.sin(a) * f, px = (Math.cos(a) * f + (w.bend || 0) * vv * vv) * w.rx * 1.08, py = vv * w.ry * 1.08; i ? shape.lineTo(px, py) : shape.moveTo(px, py); }
         if (w.island) { const hole = new T.Path(); hole.absarc(0, 0, w.inner - 1.0, 0, Math.PI * 2, true); shape.holes.push(hole); }
-        const m = new T.Mesh(new T.ShapeGeometry(shape, 48), waterMat);
+        const m = new T.Mesh(new T.ShapeGeometry(shape, 48), w.lava ? this.lavaMat() : w.cloud ? this.cloudMat() : waterMat);   // v34: chasm floors
         m.rotation.order = "YXZ";
         m.rotation.x = -Math.PI / 2;
         m.rotation.y = -w.rot;
@@ -1504,6 +1510,10 @@
       TU.uRoughTint = TU.uRoughTint || { value: new T.Vector3() }; TU.uRoughTint.value.set(...B[4]);
       TU.uGreenTint = TU.uGreenTint || { value: new T.Vector3() }; TU.uGreenTint.value.set(...B[5]);
       TU.uSunK = TU.uSunK || { value: 1 };
+      // v34: bare rock on steep faces, fantasy courses only (realistic courses keep their look)
+      if (!TU.uRock) { TU.uRock = { value: 0 }; TU.uRockCol = { value: new T.Color(0x666666) }; TU.uRockBand = { value: 0 }; }
+      const RK = { volcanic: [0x2e2926, 0.25], alpine: [0x7a7f86, 0.35], futuredesert: [0xb0643b, 1] }[th.fantasy];
+      TU.uRock.value = RK ? 1 : 0; if (RK) { TU.uRockCol.value.set(RK[0]); TU.uRockBand.value = RK[1]; }
       this.biome = this.biomeOf(th);
     },
     /** v33: blades round the ball — built once the surface map is ready (the fast path), never during a hole load. */
@@ -1520,6 +1530,68 @@
       st.magFilter = T.LinearFilter; st.minFilter = T.LinearFilter; st.generateMipmaps = false; st.needsUpdate = true; st.userData.shared = true;
       this.surfTex = st; if (this.turfU && this.turfU.uSurf) this.turfU.uSurf.value = st;
       if (this._grassQ && this._grassQ.H === H) this.queueGrass(this._grassQ.ball, H);
+    },
+    /** v34: molten floor of a volcanic chasm: glowing, slowly flowing crust. */
+    lavaMat() {
+      if (this._lavaMat) return this._lavaMat;
+      const N = 128, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"), r = U.mulberry32(13);
+      g.fillStyle = "#ff5a12"; g.fillRect(0, 0, N, N);
+      for (let k = 0; k < 90; k++) { const x = r() * N, y = r() * N, rr = 6 + r() * 16; const gr = g.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, "rgba(255,210,90,0.9)"); gr.addColorStop(1, "rgba(255,120,20,0)"); g.fillStyle = gr; for (const ox of [0, -N, N]) for (const oy of [0, -N, N]) { g.beginPath(); g.arc(x + ox, y + oy, rr, 0, 7); g.fill(); } }
+      g.strokeStyle = "rgba(40,18,12,0.85)"; for (let k = 0; k < 60; k++) { g.lineWidth = 1 + r() * 3; g.beginPath(); let x = r() * N, y = r() * N; g.moveTo(x, y); for (let j = 0; j < 5; j++) { x += (r() - 0.5) * 30; y += (r() - 0.5) * 30; g.lineTo(x, y); } g.stroke(); }
+      const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(0.06, 0.06); t.userData.shared = true; this.lavaTex = t;
+      return (this._lavaMat = Object.assign(new T.MeshBasicMaterial({ map: t, color: 0xffffff, fog: true }), { userData: { shared: true } }));
+    },
+    /** v34: the cloud sea below Skyfall's floating islands (and the floor of its abysses). */
+    cloudMat() {
+      if (this._cloudMat) return this._cloudMat;
+      const N = 128, c = document.createElement("canvas"); c.width = c.height = N; const g = c.getContext("2d"), r = U.mulberry32(21);
+      g.fillStyle = "#dfe8f0"; g.fillRect(0, 0, N, N);
+      for (let k = 0; k < 120; k++) { const x = r() * N, y = r() * N, rr = 8 + r() * 26, v = r() < 0.5 ? "255,255,255" : "170,186,205"; const gr = g.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, `rgba(${v},0.55)`); gr.addColorStop(1, `rgba(${v},0)`); g.fillStyle = gr; for (const ox of [0, -N, N]) for (const oy of [0, -N, N]) { g.beginPath(); g.arc(x + ox, y + oy, rr, 0, 7); g.fill(); } }
+      const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(0.012, 0.012); t.userData.shared = true; this.cloudTex = t;
+      return (this._cloudMat = Object.assign(new T.MeshLambertMaterial({ map: t, color: 0xffffff, emissive: 0x8090a0, emissiveIntensity: 0.35 }), { userData: { shared: true } }));
+    },
+    /**
+     * v34 fantasy features: rock spires and arches (the same shapes the physics collides with), and waterfalls
+     * pouring off the cliffs. Cliff faces, ravine walls and land bridges are the terrain itself (rock-shaded).
+     */
+    addFantasyFX(grp, H) {
+      const F = H.fx, th = H.course.theme, FK = th.fantasy;
+      const rockCol = { volcanic: 0x2f2a27, alpine: 0x7b8088, futuredesert: 0xb2663d }[FK] || 0x6b6560;
+      const C = this._fxCache || (this._fxCache = {});
+      const mat = C["r" + rockCol] || (C["r" + rockCol] = Object.assign(new T.MeshLambertMaterial({ color: rockCol, flatShading: true }), { userData: { shared: true } }));
+      const rng = U.mulberry32((H.index || 0) * 71 + 5);
+      const jitter = (geo, amt) => { const p = geo.attributes.position, cache = new Map(); for (let i = 0; i < p.count; i++) { const k = p.getX(i).toFixed(2) + "," + p.getY(i).toFixed(2) + "," + p.getZ(i).toFixed(2); if (!cache.has(k)) cache.set(k, [(rng() - 0.5) * amt, (rng() - 0.5) * amt * 0.6, (rng() - 0.5) * amt]); const o = cache.get(k); p.setXYZ(i, p.getX(i) + o[0], p.getY(i) + o[1], p.getZ(i) + o[2]); } geo.computeVertexNormals(); return geo; };
+      for (const sl of H.solids || []) {
+        if (sl.kind !== "cyl") continue;
+        const h = sl.top - sl.base, g = jitter(new T.CylinderGeometry(sl.r * 0.62, sl.r * 1.08, h, 9, 6), sl.r * 0.35);
+        const m = new T.Mesh(g, mat); m.position.set(sl.x, sl.base + h / 2, sl.y); m.rotation.y = rng() * 6; m.castShadow = true; m.receiveShadow = true; grp.add(m);
+        const cap = new T.Mesh(jitter(new T.DodecahedronGeometry(sl.r * 0.75, 0), sl.r * 0.2), mat); cap.position.set(sl.x, sl.top - sl.r * 0.2, sl.y); cap.castShadow = true; grp.add(cap);
+      }
+      for (const a of F.arches) {
+        const pts = a.pts.map((p) => new T.Vector3(p.x, a.zBase + p.z, p.y));
+        const g = jitter(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 36, a.thick, 8, false), a.thick * 0.45);
+        const m = new T.Mesh(g, mat); m.castShadow = true; m.receiveShadow = true; grp.add(m);
+        for (const end of [pts[0], pts[pts.length - 1]]) { const b = new T.Mesh(jitter(new T.DodecahedronGeometry(a.thick * 1.7, 1), a.thick * 0.5), mat); b.position.copy(end); b.position.y -= a.thick * 0.6; b.castShadow = true; grp.add(b); }
+      }
+      // waterfalls: find the drop beside the given spot and hang a cascade down it, with spray at the bottom
+      if (F.falls.length) {
+        const ft = this.fallTex || (() => { const c = document.createElement("canvas"); c.width = 32; c.height = 128; const g = c.getContext("2d"); g.fillStyle = "#cfe9f5"; g.fillRect(0, 0, 32, 128); for (let k = 0; k < 160; k++) { g.fillStyle = `rgba(255,255,255,${0.3 + Math.random() * 0.6})`; g.fillRect(Math.random() * 32, Math.random() * 128, 1 + Math.random() * 2, 6 + Math.random() * 18); } const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; return t; })();
+        this.fallTex = ft;
+        const fm = C.fall || (C.fall = Object.assign(new T.MeshBasicMaterial({ map: ft, transparent: true, opacity: 0.9, side: T.DoubleSide, fog: true }), { userData: { shared: true } }));
+        for (const f of F.falls) {
+          const z0 = this.holeHeight(f.x, f.y); let best = { d: 0, x: f.x, y: f.y, z: z0 };
+          for (let k = 2; k <= 26; k += 2) { const x = f.x + f.n.x * k, y = f.y + f.n.y * k, z = this.holeHeight(x, y); if (z0 - z > best.d) best = { d: z0 - z, x, y, z, k }; }
+          const hgt = Math.max(6, best.d), mx = (f.x + best.x) / 2, my = (f.y + best.y) / 2;
+          const plane = new T.Mesh(new T.PlaneGeometry(f.w, Math.hypot(hgt, best.k || 4), 1, 6), fm);
+          plane.position.set(mx, (z0 + best.z) / 2, my);
+          plane.lookAt(mx + f.t.x, (z0 + best.z) / 2, my + f.t.y);
+          plane.rotateX(-Math.atan2(best.k || 4, hgt));
+          grp.add(plane);
+          (this.steam = this.steam || []);
+          const tex = C.mist || (C.mist = (() => { const c = document.createElement("canvas"); c.width = c.height = 64; const g = c.getContext("2d"); const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, "rgba(255,255,255,0.9)"); gr.addColorStop(1, "rgba(255,255,255,0)"); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new T.CanvasTexture(c); })());
+          for (let k = 0; k < 3; k++) { const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, transparent: true, opacity: 0.5, depthWrite: false })); const sc = f.w * (1.2 + k * 0.4); sp.scale.set(sc, sc, 1); sp.position.set(best.x + (rng() - 0.5) * f.w, best.z + 1 + k, best.y + (rng() - 0.5) * f.w); grp.add(sp); this.steam.push({ sp, x: sp.position.x, y: sp.position.z, z0: best.z + 1, ph: rng() * 6, s: sc, rise: sc * 0.6 }); }
+        }
+      }
     },
     /** Camera position for our custom shading (three.js doesn't upload cameraPosition to Lambert materials). */
     camU() { return this._camU || (this._camU = { value: new T.Vector3() }); },
@@ -1569,13 +1641,14 @@
       const D = this.detailTex, P = this.patchTex, RT = this.roughTex;
       this.turfU = this.turfU || { uDew: { value: 0 } };
       const TU = this.turfU;
+      if (!TU.uRock) { TU.uRock = { value: 0 }; TU.uRockCol = { value: new T.Color(0x666666) }; TU.uRockBand = { value: 0 }; }
       if (!TU.uSurf) { TU.uSurf = { value: this.blankSurf() }; TU.uMow = { value: new T.Vector2(0, 1) }; TU.uBio = { value: new T.Vector4(1, 0, 1, 1.1) }; TU.uRoughTint = { value: new T.Vector3(0.92, 1, 0.92) }; TU.uGreenTint = { value: new T.Vector3(0.98, 1, 0.92) }; TU.uSunK = { value: 1 }; }
       mat.extensions = { derivatives: true };
       mat.onBeforeCompile = (sh) => {
         sh.uniforms.uCam = this.camU();
-        Object.assign(sh.uniforms, { uDetail: { value: D }, uPatch: { value: P }, uRough: { value: RT }, uSand: { value: this.sandTexture() }, uDew: TU.uDew, uSurf: TU.uSurf, uMow: TU.uMow, uBio: TU.uBio, uRoughTint: TU.uRoughTint, uGreenTint: TU.uGreenTint, uSunK: TU.uSunK });
-        sh.vertexShader = "varying vec3 vWP;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
-        sh.fragmentShader = "uniform sampler2D uDetail; uniform sampler2D uPatch; uniform sampler2D uRough; uniform sampler2D uSand; uniform sampler2D uSurf; uniform float uDew; uniform vec2 uMow; uniform vec4 uBio; uniform vec3 uRoughTint; uniform vec3 uGreenTint; uniform float uSunK; uniform vec3 uCam; varying vec3 vWP;\n" + sh.fragmentShader
+        Object.assign(sh.uniforms, { uRock: TU.uRock, uRockCol: TU.uRockCol, uRockBand: TU.uRockBand, uDetail: { value: D }, uPatch: { value: P }, uRough: { value: RT }, uSand: { value: this.sandTexture() }, uDew: TU.uDew, uSurf: TU.uSurf, uMow: TU.uMow, uBio: TU.uBio, uRoughTint: TU.uRoughTint, uGreenTint: TU.uGreenTint, uSunK: TU.uSunK });
+        sh.vertexShader = "varying vec3 vWP; varying vec3 vWN;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);");
+        sh.fragmentShader = "varying vec3 vWN; uniform float uRock; uniform vec3 uRockCol; uniform float uRockBand;\nuniform sampler2D uDetail; uniform sampler2D uPatch; uniform sampler2D uRough; uniform sampler2D uSand; uniform sampler2D uSurf; uniform float uDew; uniform vec2 uMow; uniform vec4 uBio; uniform vec3 uRoughTint; uniform vec3 uGreenTint; uniform float uSunK; uniform vec3 uCam; varying vec3 vWP;\n" + sh.fragmentShader
           .replace("#include <map_fragment>", `#include <map_fragment>
           // ---- v33 turf: each surface gets its own grass (surface map: r = length, g = green, b = sand, a = stripe parity)
           // Cost control: the texture work below only runs where it can be seen (by distance) and for the surfaces
@@ -1650,6 +1723,14 @@
             sc *= mix(0.93, 1.06, smoothstep(0.7, 1.3, spv)) * (1.0 - 0.15 * (1.0 - fur) * sN);
             diffuseColor.rgb = mix(diffuseColor.rgb, sc, sandK);
             sandH = (fur * 0.008 + (sg2 - 0.5) * 0.004) * sN * sandK;
+          }
+          // v34 fantasy: cliff faces, ravine walls and spires of bare rock (basalt, granite, banded sandstone)
+          float rockK = uRock * smoothstep(0.74, 0.5, vWN.y);
+          if (rockK > 0.001) {
+            float rn = texture2D(uRough, vec2(vWP.x + vWP.z, vWP.y) * 0.13).r * 2.0, rn2 = texture2D(uPatch, vec2(vWP.x - vWP.z, vWP.y * 1.7) * 0.05).r * 2.0;
+            float band = 0.5 + 0.5 * sin(vWP.y * 1.6 + rn2 * 2.2);
+            vec3 rc = uRockCol * mix(0.72, 1.18, clamp(rn * 0.5, 0.0, 1.0)) * mix(0.9, 1.1, rn2 * 0.5) * mix(1.0, mix(0.8, 1.14, band), uRockBand);
+            diffuseColor.rgb = mix(diffuseColor.rgb, rc, rockK);
           }
           // relief for the lighting: rough clumps stand up and catch the sun, fairways barely, greens not at all
           float bumpH = sandH + isGrass * (roughK * (rr - 1.0) * 0.006 * (1.0 - smoothstep(5.0, 25.0, dd)) + (1.0 - roughK) * (1.0 - grn) * (d1g - 1.0) * 0.006 * near) * uBio.z;`)
@@ -2654,6 +2735,8 @@
       this.updateRain(dt); this.updateSplashes(dt);
       this.updateDivots(dt); this.updateSand(dt); this.updateCrumbs(dt);
       if (this.fallTex) this.fallTex.offset.y = (this.fallTex.offset.y + dt * 0.9) % 1;
+      if (this.lavaTex) { this.lavaTex.offset.x = (this.lavaTex.offset.x + dt * 0.004) % 1; this.lavaTex.offset.y = (this.lavaTex.offset.y + dt * 0.0025) % 1; }
+      if (this.cloudTex) this.cloudTex.offset.x = (this.cloudTex.offset.x + dt * 0.0012) % 1;
       if (this.steam && this.steam.length) for (const q of this.steam) {
         if (q.spin) { q.sp.rotation.z += dt * 0.25; q.sp.position.y = q.z0 + Math.sin(this.time * 0.6 + q.ph) * 1.2; continue; }
         if (q.drift) { q.sp.position.x = q.x + Math.sin(this.time * 0.03 + q.ph) * 40; continue; }

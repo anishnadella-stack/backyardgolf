@@ -13,6 +13,7 @@
 (function () {
   const U = Golf.util;
   const FT = 1 / 3; // yards per foot
+  const FX_TYPES = { plateau: 1, chasm: 1, span: 1, pad: 1, spire: 1, arch: 1, falls: 1 };
   const GRID = 1.5; // yards per terrain/distance cell
 
   // ---- smooth value noise ---------------------------------------------------
@@ -377,6 +378,35 @@
       const P = posAt(a, off), s = P.s, n0 = P.n, t0 = P.t, pos = { x: P.x, y: P.y };
       if (type === "dip" || type === "mound") { H.bumps.push({ x: pos.x, y: pos.y, n: n0, t: t0, rx: mk[3], ry: mk[4], h: (type === "dip" ? -1 : 1) * mk[5] }); continue; }
       if (type === "tree1") { H.trees.push({ x: pos.x, y: pos.y, r: mk[3], h: mk[4], kind: mk[5] || "round", v: 0.5, lo: mk[5] === "pine" ? 0.25 : 0.3, specimen: true }); continue; }
+      // ---- v34 fantasy terrain (real geometry: the ball, the camera and the shot preview all play on it) ----
+      //  ["plateau", at, off, rx, ry, dh(ft), edge(yd)=4, rot(deg)=0]   raised (or sunken) block with cliff sides
+      //  ["chasm", at, off, rx, ry, depth(ft), edge=3, rot=0, floor="water"|"lava"|"cloud"]  ravine; its floor is a penalty area
+      //  ["span", at0, off0, at1, off1, width(yd), lift(ft)=0]   natural land bridge (mown fairway) across a chasm
+      //  ["pad", at, off, rx, ry, rot=0, dh(ft)=0, edge=3]        extra fairway landing area (a shortcut), optionally raised
+      //  ["spire", at, off, r, h(ft)]                               solid rock pillar
+      //  ["arch", at, off, span(yd), h(ft), thick(yd), rot(deg)]    solid rock arch you can fly (or roll) underneath
+      //  ["falls", at, off, width, rot(deg)]                        waterfall down the nearest cliff (scenery)
+      if (FX_TYPES[type]) {
+        const F = H.fx || (H.fx = { plateaus: [], chasms: [], spans: [], pads: [], solids: [], falls: [], arches: [], spires: [] });
+        const rotOf = (deg) => { const r0 = (deg || 0) * Math.PI / 180, c = Math.cos(r0), sn = Math.sin(r0); return { n: { x: n0.x * c - t0.x * sn, y: n0.y * c - t0.y * sn }, t: { x: t0.x * c + n0.x * sn, y: t0.y * c + n0.y * sn } }; };
+        if (type === "plateau") { const R = rotOf(mk[7]); F.plateaus.push({ x: pos.x, y: pos.y, n: R.n, t: R.t, rx: mk[3], ry: mk[4], dh: mk[5] * FT, edge: mk[6] ?? 4 }); }
+        else if (type === "chasm") {
+          const R = rotOf(mk[7]), floor = mk[8] || "water";
+          const C = { x: pos.x, y: pos.y, n: R.n, t: R.t, rx: mk[3], ry: mk[4], depth: mk[5] * FT, edge: mk[6] ?? 3, floor, s };
+          F.chasms.push(C);
+          // the floor is a penalty area (lava / river / the cloud sea far below)
+          H.water.push({ x: pos.x, y: pos.y, rx: Math.max(2, mk[3] - (mk[6] ?? 3) * 0.6), ry: Math.max(2, mk[4] - (mk[6] ?? 3) * 0.6), n: R.n, t: R.t, rot: Math.atan2(R.n.y, R.n.x), sAlong: s, chasm: C, [floor]: true, color: "red" });
+        }
+        else if (type === "span") {
+          const Q = posAt(mk[3], mk[4]);
+          F.spans.push({ ax: pos.x, ay: pos.y, bx: Q.x, by: Q.y, w: mk[5], lift: (mk[6] || 0) * FT, za: null, zb: null });
+        }
+        else if (type === "pad") { const R = rotOf(mk[5]); F.pads.push({ x: pos.x, y: pos.y, n: R.n, t: R.t, rx: mk[3], ry: mk[4], dh: (mk[6] || 0) * FT, edge: mk[7] ?? 3 }); }
+        else if (type === "spire") F.spires.push({ x: pos.x, y: pos.y, r: mk[3], h: mk[4] * FT });
+        else if (type === "arch") { const R = rotOf(mk[6]); F.arches.push({ x: pos.x, y: pos.y, n: R.n, t: R.t, span: mk[3], h: mk[4] * FT, thick: mk[5] || 2.2 }); }
+        else if (type === "falls") { const R = rotOf(mk[4]); F.falls.push({ x: pos.x, y: pos.y, w: mk[3], n: R.n, t: R.t }); }
+        continue;
+      }
       H.marks.push({ type, x: pos.x, y: pos.y, rot: Math.atan2(t0.y, t0.x), n: n0, t: t0, s, args: mk.slice(3) });
     }
 
@@ -467,7 +497,7 @@
       if (ctx.crossGap) addB(ctx.crossGap.s, (D.seed % 7) - 3, H.w * 0.42, 4);
       // ---- water: irregular shorelines (bays, points, creek bends) instead of ellipses
       H.water = H.water.map((w, wi) => {
-        if (w.poly || w.sea || w.island || !w.n) return w;
+        if (w.poly || w.sea || w.island || w.chasm || !w.n) return w;   // v34: chasm floors keep their carved outline
         const sh = polyShape(AR.waterShape(D, w, wi), 8);
         Object.assign(sh, { sAlong: w.sAlong, corner: w.corner, designed: true });
         return sh;
@@ -566,6 +596,28 @@
       }
     }
 
+    // ---- v34 fantasy terrain helpers ----------------------------------------------------
+    const FX = H.fx || null;
+    const ellSD = (o, x, y) => {   // approx. signed distance (yards) to an oriented ellipse: - inside
+      const dx = x - o.x, dy = y - o.y, u = (dx * o.n.x + dy * o.n.y) / o.rx, v = (dx * o.t.x + dy * o.t.y) / o.ry;
+      return (Math.sqrt(u * u + v * v) - 1) * Math.min(o.rx, o.ry);
+    };
+    const segSD = (sp, x, y) => {  // distance to a span's centre line minus half its width; t = position along it (0..1)
+      const ex = sp.bx - sp.ax, ey = sp.by - sp.ay, L2 = ex * ex + ey * ey || 1, t = U.clamp(((x - sp.ax) * ex + (y - sp.ay) * ey) / L2, 0, 1);
+      return { d: Math.hypot(x - sp.ax - ex * t, y - sp.ay - ey * t) - sp.w / 2, t };
+    };
+    H.onSpan = (x, y) => { if (!FX || !FX.spans.length) return false; for (const sp of FX.spans) if (segSD(sp, x, y).d < 0.4) return true; return false; };
+    if (FX) {
+      // solids for the physics: spire = vertical cylinder; arch = legs + a chain of capsules along an elliptical arc
+      for (const sp of FX.spires) FX.solids.push({ kind: "cyl", x: sp.x, y: sp.y, r: sp.r, base: -1e3, top: null, h: sp.h, src: sp });
+      for (const a of FX.arches) {
+        const N = 9, pts2 = [];
+        for (let i = 0; i <= N; i++) { const th = Math.PI * (i / N), lx = Math.cos(th) * a.span / 2; pts2.push({ x: a.x + a.n.x * lx, y: a.y + a.n.y * lx, z: Math.sin(th) * a.h, k: i }); }
+        a.pts = pts2;
+        for (let i = 0; i < N; i++) FX.solids.push({ kind: "cap", a: pts2[i], b: pts2[i + 1], r: a.thick, src: a, rel: true });
+      }
+    }
+
     // ---- elevation ------------------------------------------------------------
     const ev = def.elev || {};
     const er = U.mulberry32(course.seed * 77 + index);
@@ -640,6 +692,11 @@
         const dT0 = Math.hypot(x, y), eG = dG - H.greenRAt(x, y);
         h += AR.landHeight(H.landforms, x, y, s, so) * U.smooth(3, 14, eG) * U.smooth(8, 22, dT0);
       }
+      // v34 fantasy: raised blocks with cliff sides (rock platforms, mesas, sky islands) and raised landing pads
+      if (FX) {
+        for (const pl of FX.plateaus) { const sd = ellSD(pl, x, y); if (sd < pl.edge + 0.5) h += pl.dh * (1 - U.smooth(-pl.edge, 0, sd)); }
+        for (const pd of FX.pads) if (pd.dh) { const sd = ellSD(pd, x, y); if (sd < pd.edge + 0.5) h += pd.dh * (1 - U.smooth(0, pd.edge, sd)); }
+      }
       // tee box
       const dT = Math.hypot(x, y);
       h = U.lerp(h, teeE + teeLift, 1 - U.smooth(6, 16, dT));
@@ -692,6 +749,31 @@
           if (q < 1) h -= 0.5 * Math.pow(1 - q * q, 0.6) * gk;
         }
       }
+      // v34 fantasy: ravines carved after everything else (tees and greens stay solid ground, with sheer drops beside
+      // them), then natural land bridges standing up out of them at the height of their two ends
+      if (FX && !H._noChasm) {
+        for (const C of FX.chasms) {
+          const sd = ellSD(C, x, y); if (sd > 0.6) continue;
+          let keep = Math.max(1 - U.smooth(9, 15, Math.hypot(x, y)), 1 - U.smooth(2.6, 4.6, H.greenEdgeD(x, y)));
+          for (const pd of FX.pads) if (pd.dh) keep = Math.max(keep, 1 - U.smooth(0.2, 1.4, ellSD(pd, x, y)));   // floating platforms stand in the void
+          if (keep >= 1) continue;
+          if (C.floorZ == null) C.floorZ = profile(C.s) - C.depth;
+          const target = U.lerp(C.floorZ, h, U.smooth(-C.edge, 0.6, sd));
+          h = U.lerp(Math.min(h, target), h, keep);
+        }
+        for (const sp of FX.spans) {
+          const q = segSD(sp, x, y); if (q.d > 1.4) continue;
+          if (sp.za == null) {
+            H._noChasm = true;
+            try { const na = nearestOnPoly(sp.ax, sp.ay, pts, cum), nb = nearestOnPoly(sp.bx, sp.by, pts, cum); sp.za = rawHeight(sp.ax, sp.ay, na.s, na.d); sp.zb = rawHeight(sp.bx, sp.by, nb.s, nb.d); }
+            finally { H._noChasm = false; }
+          }
+          const half = sp.w / 2, z = U.lerp(sp.za, sp.zb, U.smooth(0, 1, q.t)) + sp.lift * Math.sin(Math.PI * q.t);
+          const crown = 0.18 * (1 - Math.min(1, ((q.d + half) / half) ** 2));
+          const k = 1 - U.smooth(-0.3, 1.2, q.d);
+          if (k > 0) h = Math.max(h, U.lerp(h, z + crown, k));
+        }
+      }
       return h;
     }
     H.profile = profile;
@@ -722,7 +804,9 @@
     const cellH = (x, y, nc) => {
       nc = nc || nearestOnPoly(x, y, pts, cum);
       let h = rawHeight(x, y, nc.s, nc.d);
+      const onSpan = FX && ((FX.spans.length && H.onSpan(x, y)) || FX.pads.some((pd) => pd.dh && ellSD(pd, x, y) < 1.4));   // bridges and raised platforms stand above the water
       for (const w of H.water) {
+        if (onSpan && (w.chasm || !w.sea)) continue;   // a land bridge stands above the water
         const q = ellipseQ({ x, y }, w);
         if (w.island && q < 1.45) {   // island bank follows the green's own outline
           const eG = H.greenEdgeD(x, y), m = w.margin ?? (w.inner - H.green.r);
@@ -746,9 +830,10 @@
     const fwSD = (x, y, s) => {
       const c0 = at(s), n0 = nrm(s), lat = (x - c0.x) * n0.x + (y - c0.y) * n0.y;
       let sd = AR.fairwaySD(H.fwPieces, s, lat);
+      if (FX) { for (const pd of FX.pads) sd = Math.min(sd, ellSD(pd, x, y)); for (const sp of FX.spans) sd = Math.min(sd, segSD(sp, x, y).d + 0.6); }
       if (sd < 6) {
         for (const b of H.bunkers) { if (x < b.bb[0] - 4 || x > b.bb[2] + 4 || y < b.bb[1] - 4 || y > b.bb[3] + 4) continue; sd = Math.max(sd, 1.3 - sdOf(b, x, y)); }
-        for (const w of H.water) if (!w.sea) sd = Math.max(sd, 2.2 - waterSD(w, x, y));
+        for (const w of H.water) if (!w.sea && !((w.chasm || FX) && (H.onSpan(x, y) || (FX && FX.pads.some((pd) => pd.dh && ellSD(pd, x, y) < 0.5))))) sd = Math.max(sd, 2.2 - waterSD(w, x, y));
       }
       return sd;
     };
@@ -766,6 +851,10 @@
           if (H.fwPieces) { sdF = fwSD(x, y, nc.s); df[k] = H.w / 2 + sdF; }
           else if (H.fwPoly && H.fwPoly.length) { let sd = Infinity; for (const fp of H.fwPoly) sd = Math.min(sd, polySD(x, y, fp)); df[k] = H.w / 2 + sd; sdF = sd; }
           else df[k] = H.fwPts ? nearestOnPoly(x, y, H.fwPts, null).d : 1e4;
+          if (FX && !H.fwPieces && (FX.pads.length || FX.spans.length)) {   // v34: landing pads and land bridges are fairway on any hole
+            let e = 1e4; for (const pd of FX.pads) e = Math.min(e, ellSD(pd, x, y)); for (const sp of FX.spans) e = Math.min(e, segSD(sp, x, y).d + 0.6);
+            if (e < 1e4) { df[k] = Math.min(df[k], H.w / 2 + e); sdF = Math.min(sdF, e); }
+          }
           if (rg) {
             // rough: a band round the fairway, a walking corridor tee -> green, the green surrounds and the tee
             const eG = H.greenEdgeD(x, y);
@@ -840,6 +929,8 @@
     H.waterAt = (x, y) => {
       const dG = Math.hypot(x - H.green.x, y - H.green.y);
       if (dG <= H.greenRAt(x, y) + 2.5) return null; // greens & fringes are always dry land
+      if (H.onSpan && H.onSpan(x, y)) return null;      // v34: walking a land bridge over a chasm
+      if (H.fx && H.fx.pads.length) for (const pd of H.fx.pads) if (pd.dh && ellSD(pd, x, y) < 0.3) return null;   // v34: standing on a platform
       for (const w of H.water) if (ellipseQ({ x, y }, w) < 1 && (!w.island || dG - H.greenRAt(x, y) > (w.margin ?? (w.inner - H.green.r)))) return w;
       return null;
     };
@@ -899,6 +990,8 @@
     const BAD = { green: 1, fringe: 1, tee: 1, fairway: 1, firstCut: 1, bunker: 1, water: 1 };
     const clearOf = (x, y, pad) => { if (H.greenEdgeD && H.greenEdgeD(x, y) < pad) return false; if (BAD[H.surfaceAt(x, y)] || H.waterAt(x, y)) return false; return true; };
     if (!opts.light && H.surfaceAt && H.grid) H.trees = H.trees.filter((t) => t.specimen || clearOf(t.x, t.y, 4 + (t.r || 3) * 0.5));
+    // v34: keep trees off rock features, out of ravines and off land bridges
+    if (H.fx) H.trees = H.trees.filter((t) => !H.onSpan(t.x, t.y) && !H.fx.spires.some((sp) => Math.hypot(t.x - sp.x, t.y - sp.y) < sp.r + (t.r || 3) + 2) && !H.fx.chasms.some((c) => ellSD(c, t.x, t.y) < 2) && !H.fx.arches.some((a) => Math.hypot(t.x - a.x, t.y - a.y) < a.span / 2 + 6));
     if (!opts.light) for (const tr of H.trees) tr.base = H.heightAt(tr.x, tr.y);
     // crowns sit higher (lifted canopies): you can punch out under most broadleaf trees.
     // lo = fraction of the height where the leaves start — matches the lifted render in scene.js
@@ -915,6 +1008,17 @@
     const EMPTY = [];
     H.treeTop = treeTop;
     H.treesNear = (x, y) => cells.get(Math.floor(x / 8) + "," + Math.floor(y / 8)) || EMPTY;
+    if (H.fx && !opts.light) {   // v34: rock pillars and arches stand on the real ground
+      for (const sl of H.fx.solids) {
+        if (sl.kind === "cyl") { sl.base = H.heightAt(sl.x, sl.y) - 1; sl.top = sl.base + 1 + sl.h; }
+        else if (sl.rel && !sl.done) {
+          const a = sl.src; if (!a.zBase) { let zb = Infinity; for (const p of [a.pts[0], a.pts[a.pts.length - 1]]) zb = Math.min(zb, H.heightAt(p.x, p.y)); a.zBase = zb - 0.6; }
+          for (const p of [sl.a, sl.b]) if (p.zw == null) p.zw = a.zBase + p.z;
+          sl.done = true;
+        }
+      }
+      H.solids = H.fx.solids;
+    }
     if (H.crowdPending) {
       const { hi, cr } = H.crowdPending; delete H.crowdPending;
       const lowQ = H.crowdLow, rows = hi ? 6 : lowQ ? 2 : 3, gap = hi ? 0.78 : lowQ ? 2.6 : 1.6;   // ~2x the old gallery
@@ -1029,6 +1133,12 @@
         const c = at(total + 25 + rng() * 70), n = nrm(total);
         const t = makeTree(c.x + n.x * (rng() - 0.5) * 160, c.y + n.y * (rng() - 0.5) * 160);
         if (Math.hypot(t.x - H.green.x, t.y - H.green.y) > H.green.r + 22) { t.base = H.heightAt(t.x, t.y); H.decor.push(t); }
+      }
+      // v34: on the fantasy islands, scenery trees stay on dry land inside the terrain (never on the sea, in a ravine or on a rock)
+      if (course.fantasy && H.grid) {
+        const g = H.grid;
+        H.decor = H.decor.filter((t) => t.x > g.minX + 3 && t.x < g.maxX - 3 && t.y > g.minY + 3 && t.y < g.maxY - 3 && !H.waterAt(t.x, t.y)
+          && !(H.fx && (H.fx.chasms.some((c) => ellSD(c, t.x, t.y) < 3) || H.fx.spires.some((sp) => Math.hypot(t.x - sp.x, t.y - sp.y) < sp.r + 4) || H.onSpan(t.x, t.y))));
       }
     }
 

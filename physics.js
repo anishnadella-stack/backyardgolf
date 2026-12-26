@@ -36,6 +36,59 @@
   };
 
   /** Aerodynamic coefficients for a golf ball. V m/s (air-relative), S = rω/V, Re, ball {cd, cl} multipliers. */
+  /**
+   * v34: collide the ball with solid rock (fantasy spires and arches). Positions in the physics frame (y flipped),
+   * solids in game coordinates. Returns { v } with the reflected velocity (and pushes the ball out), or null.
+   */
+  /** v34: is a rolling ball (game coords) inside a rock solid? Returns the horizontal outward normal (game frame) or null. */
+  function solidNormal2D(solids, gx, gy, gz, rb) {
+    for (const s of solids) {
+      let cx, cy, R;
+      if (s.kind === "cyl") { if (gz > s.top || gz < s.base) continue; cx = s.x; cy = s.y; R = s.r + rb; }
+      else {
+        const ax = s.a.x, ay = s.a.y, az = s.a.zw ?? s.a.z, bx = s.b.x, by = s.b.y, bz = s.b.zw ?? s.b.z;
+        const ex = bx - ax, ey = by - ay, ez = bz - az, L2 = ex * ex + ey * ey + ez * ez || 1;
+        const t = Math.max(0, Math.min(1, ((gx - ax) * ex + (gy - ay) * ey + (gz - az) * ez) / L2));
+        cx = ax + ex * t; cy = ay + ey * t; const cz = az + ez * t;
+        if (Math.abs(gz - cz) > s.r + rb) continue;
+        R = Math.sqrt(Math.max(0, (s.r + rb) ** 2 - (gz - cz) ** 2));
+      }
+      const dx = gx - cx, dy = gy - cy, d = Math.hypot(dx, dy);
+      if (d >= R) continue;
+      return d > 1e-4 ? { x: dx / d, y: dy / d } : { x: 1, y: 0 };
+    }
+    return null;
+  }
+  function solidHit(solids, p, v, rb) {
+    const gx = p.x, gy = -p.y, gz = p.z;
+    for (const s of solids) {
+      if (s.kind === "cyl") {
+        const dx = gx - s.x, dy = gy - s.y, d2 = dx * dx + dy * dy, R = s.r + rb;
+        if (d2 >= R * R || gz > s.top || gz < s.base) continue;
+        const d = Math.sqrt(d2) || 1e-3, nx = dx / d, ny = dy / d;           // game frame
+        const pnx = nx, pny = -ny, vn = v.x * pnx + v.y * pny;
+        if (vn >= 0) continue;
+        p.x = s.x + nx * (R + 0.02); p.y = -(s.y + ny * (R + 0.02));
+        const e = 0.42;
+        return { v: { x: (v.x - (1 + e) * vn * pnx) * 0.9, y: (v.y - (1 + e) * vn * pny) * 0.9, z: v.z * 0.85 } };
+      }
+      if (s.kind === "cap") {
+        const ax = s.a.x, ay = s.a.y, az = s.a.zw ?? s.a.z, bx = s.b.x, by = s.b.y, bz = s.b.zw ?? s.b.z;
+        const ex = bx - ax, ey = by - ay, ez = bz - az, L2 = ex * ex + ey * ey + ez * ez || 1;
+        const t = Math.max(0, Math.min(1, ((gx - ax) * ex + (gy - ay) * ey + (gz - az) * ez) / L2));
+        const cx = ax + ex * t, cy = ay + ey * t, cz = az + ez * t, dx = gx - cx, dy = gy - cy, dz = gz - cz, d2 = dx * dx + dy * dy + dz * dz, R = s.r + rb;
+        if (d2 >= R * R) continue;
+        const d = Math.sqrt(d2) || 1e-3, nx = dx / d, ny = dy / d, nz = dz / d;
+        const pnx = nx, pny = -ny, vn = v.x * pnx + v.y * pny + v.z * nz;
+        if (vn >= 0) continue;
+        p.x = cx + nx * (R + 0.02); p.y = -(cy + ny * (R + 0.02)); p.z = cz + nz * (R + 0.02);
+        const e = 0.4;
+        return { v: { x: (v.x - (1 + e) * vn * pnx) * 0.88, y: (v.y - (1 + e) * vn * pny) * 0.88, z: (v.z - (1 + e) * vn * nz) * 0.88 } };
+      }
+    }
+    return null;
+  }
+
   function aero(S, Re, ball) { return aeroInto(S, Re, ball, { cd: 0, cl: 0 }); }
   function aeroInto(S, Re, ball, out) {
     const C = P();
@@ -98,7 +151,7 @@
     let t = 0, nextRec = 0, carryPoint = null, landSpeed = 0, landAngle = 0, flightTime = 0;
     let plugged = false; const U2 = Golf.util;
     let maxZ = p.z, apexPoint = { x: L.pos.x, y: L.pos.y, z: L.pos.z };
-    let result = "timeout", restSurface = null, treeCool = 0, cupCool = 0, shrubHit = null;
+    let result = "timeout", restSurface = null, treeCool = 0, cupCool = 0, shrubHit = null, rockCool = 0, creepT = -1, creepP = null;
     // rolling state
     let rollDir = null, wb = 0, sliding = false, maxBack = 1.5;
     const backAllow = (L.spinBack ?? 1) * (hole && hole.backMul != null ? hole.backMul : 1);   // 0 = ball checks but never spins backward; firm links greens cut it
@@ -237,6 +290,12 @@
             }
           }
         }
+        // v34 fantasy rock: spires (vertical cylinders) and arches (capsules along the arc) are solid
+        if (hole.solids && hole.solids.length && !opts.noObstacles && rockCool <= 0) {
+          const hit = solidHit(hole.solids, p, v, rYd);
+          if (hit) { v = hit.v; w = mul(w, 0.5); rockCool = 0.04; events.push({ type: "rock", t, x: p.x, y: -p.y, z: p.z }); }
+        }
+        rockCool -= dt;
         // bushes / shrubs at ground level: soak up pace
         if (hole.shrubsNear && !opts.noObstacles) {
           const q = g2();
@@ -268,6 +327,11 @@
           // turn round up to ~0.4 m short of / above the real pitch mark (the bounce looked like it happened in mid-air).
           if (v.z < 0) record(true);
           const surf = hole.surfaceAt(q.x, q.y);
+          if (surf === "water") {   // v34: landed on the bank of a penalty area (e.g. a chasm wall above the lava): it's in
+            events.push({ type: "water", t, x: q.x, y: q.y, z: hG });
+            if (!carryPoint) { carryPoint = { x: q.x, y: q.y, z: hG }; landSpeed = len(v); }
+            result = "water"; record(true); break;
+          }
           if (!carryPoint) {
             carryPoint = { x: q.x, y: q.y, z: hG };
             landSpeed = len(v);
@@ -412,6 +476,11 @@
         if (!sliding && sp < 0.03 && slopeMag < S2.rollRes * 0.95) {
           result = "rest"; restSurface = surf; record(true); break;
         }
+        // v34: a ball inching down a cliff face in deep grass settles rather than creeping forever
+        if (creepT < 0 || t - creepT > 2.5) {
+          if (creepP && !sliding && surf !== "green" && surf !== "fringe" && Math.hypot(p.x - creepP.x, p.y - creepP.y) < 0.9 && Math.abs(p.z - creepP.z) < 1.5) { result = "rest"; restSurface = surf; record(true); break; }
+          creepT = t; creepP = { x: p.x, y: p.y, z: p.z };
+        }
         const prevSp = sp;
         v = v3(v.x + a.x * dt, v.y + a.y * dt, 0);
         // rolling resistance should stop, not reverse, the ball
@@ -422,10 +491,26 @@
         const alongD = v.x * d.x + v.y * d.y;
         spinRec = sliding ? wb : -alongD / r;
         if (!movedBack && alongD < -0.05) { movedBack = true; events.push({ type: "spinback", t, x: p.x, y: -p.y }); }
+        const zPrev = p.z, pPrev = p;
         p = v3(p.x + v.x * dt / YD, p.y + v.y * dt / YD, 0);
         const q2 = g2b();
         p.z = hole.heightAt(q2.x, q2.y) + rYd;
-        t += dt; cupCool -= dt;
+        t += dt; cupCool -= dt; rockCool -= dt;
+        if (hole.solids && hole.solids.length && !opts.noObstacles && rockCool <= 0) {   // v34: a rolling ball caroms off rock too
+          const hn = solidNormal2D(hole.solids, q2.x, q2.y, p.z, rYd);
+          if (hn) {
+            const pnx = hn.x, pny = -hn.y, vn = v.x * pnx + v.y * pny;
+            if (vn < 0) { v = v3((v.x - 1.4 * vn * pnx) * 0.7, (v.y - 1.4 * vn * pny) * 0.7, 0); }
+            p = pPrev; rockCool = 0.05; events.push({ type: "rock", t, x: q2.x, y: q2.y, z: p.z });
+          }
+        }
+        // v34: the ground falls away faster than the ball can follow (a ledge or cliff): it flies off instead of
+        // sticking to the rock face
+        const spNow = Math.hypot(v.x, v.y);
+        if (zPrev - p.z > Math.max(0.12, spNow * dt / YD * 0.9) && spNow > 0.6) {
+          p.z = zPrev; mode = "air"; sliding = false; rollDir = null;
+          w = v3(0, 0, 0); record(true); continue;
+        }
 
         // cup
         if (pin && cupCool <= 0) {

@@ -10,6 +10,29 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Fantasy courses rebuilt (v34)
+Obsidian Archipelago, Skyfall Peaks and Mirage 9X (Quick Play only; Career Mode and the real courses are unchanged) were redesigned as adventure courses. The new features are real terrain and real collision, so the ball, the camera and the shot preview all play on them.
+- **New terrain marks** (course data, `marks`):
+  - `plateau`: a raised block with cliff sides (mesas, terraces, canyon walls, slot canyons).
+  - `chasm`: a ravine carved up to 150 ft deep, with a lava, river or cloud-sea floor that counts as a penalty area.
+  - `span`: a natural land bridge, mown as fairway, across a chasm or water.
+  - `pad`: an extra fairway landing area for a shortcut, which can be raised into a platform or mesa.
+  - `spire`: a solid rock pillar (sea stacks, hoodoos, the monolith).
+  - `arch`: a solid rock arch you can fly through or over.
+  - `falls`: a waterfall with mist, hung on the nearest cliff.
+- **Physics.**
+  - Spires and arches are collision solids, in the air and on the ground; the ball deflects off them and never passes through.
+  - A rolling ball that runs off a cliff edge launches into the air instead of sticking to the face.
+  - A ball inching down a steep face settles instead of creeping forever.
+  - A ball that comes to rest on a chasm wall below the water line is a penalty, as it should be.
+- **Look.**
+  - Steep faces blend to rock: black basalt, grey granite or banded red sandstone.
+  - Chasm floors are animated lava or drifting cloud.
+  - Skyfall floats above a cloud sea.
+  - Scenery trees stay on dry land.
+- **54 redesigned holes.** Over 100 ft of elevation change on most holes (the Gondola drop is over 300 ft). Every hole has an alternate route or a hazard to take on. Easier holes are mixed in so a round still flows.
+- **Checks.** Route check passes (every hole is playable from every tee within the carry limits) and course QA shows 0 errors. A 1,440-shot physics sweep over all 54 holes found no stuck balls, no NaN and no pass-through, and close-range pillar tests found no pass-through either. Physics suite 59/59.
+
 ## Realistic turf, sand & vegetation (v33)
 - **Every surface has its own grass.** Each hole now builds a small *surface map* (1 texel per yard: grass length, putting surface, sand, mowing-stripe parity), sliced over a few frames or done ahead in the hole prefetch. The turf shader uses it to give each surface its own look:
   - **Fairways and tees:** fine blades with light mottling.
