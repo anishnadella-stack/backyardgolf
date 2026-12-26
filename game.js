@@ -189,6 +189,7 @@
       Golf.Scene.showPuttPreview && Golf.Scene.showPuttPreview(null); G.previewOn = false; G.previewUsed = null;
       Object.assign(G, { plugged: false, ball: { ...H.tee }, lie: "tee", strokes: 0, lastShot: null, lastSwing: null, lastTrail: null, view: "auto", greenRead: false, pred: null, shapeMenu: false, reliefOpts: null });
       if (G.career && Golf.Career) Golf.Career.placeBall(i, H);     // spotlight shots start mid-hole
+      try { Golf.Scene.queueGrass(G.ball, H); } catch (e) { /* cosmetic */ }
       Golf.Scene.showDebug(null);
       Golf.UI.result(null);
       this.autoPlan();
@@ -220,7 +221,11 @@
       clearTimeout(this._preT);
       this._preT = setTimeout(() => {
         if (G.hi === i && G.hole && G.state !== "menu") return;
-        try { const H = Golf.Course.buildHole(G.course, G.course.holes[i], i, bo); H._tex = Golf.Scene.paintTexture(H); this._pre = { key, H }; }
+        try {
+          const H = Golf.Course.buildHole(G.course, G.course.holes[i], i, bo); H._tex = Golf.Scene.paintTexture(H); this._pre = { key, H };
+          // v33: classify the surfaces in small idle slices too (so the card never stutters)
+          const sj = H._tex.surfJob, pump = () => { if (!sj || sj.run(6)) return; setTimeout(pump, 30); }; setTimeout(pump, 30);
+        }
         catch (e) { console.warn("prefetch", e); this._pre = null; }
       }, 350);
     },
@@ -706,6 +711,7 @@
       Golf.Golfer.resetAddress();
       Golf.Scene.setBall(G.ball, G.lie === "tee");
       Golf.Scene.clearTracer();
+      try { Golf.Scene.queueGrass(G.ball, G.hole); } catch (e) { /* cosmetic */ }   // v33: real blades round the ball
       if (G.career && Golf.Career) Golf.Career.shotPressure();   // tricky lies / standings raise the heart rate
       this.autoPlan();
       G.state = "address";

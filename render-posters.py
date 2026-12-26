@@ -37,9 +37,9 @@ async def render(p, sid):
     await pg.screenshot(path=png)
     await b.close()
     im = Image.open(png).convert("RGB")
-    for w, q in ((1920, 80), (1280, 78)):
+    for w, q in ((1920, 72), (1280, 72)):
         out = os.path.join(ROOT, "intro", f"{sid}-{w}.jpg")
-        (im if w == 1920 else im.resize((w, w * 9 // 16), Image.LANCZOS)).save(out, quality=q, optimize=True, progressive=True)
+        (im if w == 1920 else im.resize((w, w * 9 // 16), Image.LANCZOS)).save(out, quality=q, optimize=True, progressive=True, subsampling=2)
         print(sid, w, os.path.getsize(out) // 1024, "KB")
     print(sid, "sun", json.dumps(sun), errs[:3])
 

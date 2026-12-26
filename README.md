@@ -10,6 +10,31 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Realistic turf, sand & vegetation (v33)
+- **Every surface has its own grass.** Each hole now builds a small *surface map* (1 texel per yard: grass length, putting surface, sand, mowing-stripe parity), sliced over a few frames or done ahead in the hole prefetch. The turf shader uses it to give each surface its own look:
+  - **Fairways and tees:** fine blades with light mottling.
+  - **First cut and rough:** coarse clumps of long blades at two scales, with darker pockets and more colour variation.
+  - **Greens:** very fine and smooth from a distance, a dense texture right underfoot.
+  - **Fringe:** blends between the two.
+- **Mowing stripes that behave like real ones.** They follow the hole and depend on where you look from: bands flip light and dark when you look back from the green. They soften under cloud.
+- **Colour.** Turf is less neon (muted, slightly warmer green). Each course gets a biome from its theme — parkland, woodland, tropical, desert, sandhills or links — which sets stripe strength, how dry and straw-tinged the rough is, relief and grade. A links course and Augusta no longer share one green.
+- **Rough you can see.** Clumps of taller grass are scattered through the rough, and blades round the ball are longer and thicker in the rough. Pond margins get broken runs of reeds and long grass.
+- **Sand.** Bunkers are warm beige, not paper white, with grain at two scales and fine rake lines. On the bunker meshes the rake follows the outline near the edge, then runs straight across the floor. The lines fade out before they can shimmer, and they catch low sun. Bunker lips are irregular.
+- **Fixed:** the terrain's 0.5-yard patch mesh poked through and hid most bunker meshes.
+- **Trees.**
+  - Every model tree varies in width, depth, height and lean, and in hue.
+  - Crowns have depth: undersides and the inside are darker, with lighter and darker patches across each crown.
+  - Sun glows through the leaves when you look toward it.
+  - Leaves flutter slightly, never in sync.
+  - The ground under trees gets pine straw or leaf litter and canopy shade.
+- **Lighting.** Grass and sand relief responds to the sun and goes flat under cloud and at dusk. Morning dew, golden hour and overcast all change the turf.
+- **Bug fixed:** three.js never uploads `cameraPosition` to Lambert materials, so every distance fade in the turf shader had been measured from the tee. Close-up detail away from the tee was missing. All the new shaders use their own camera uniform.
+- **Performance.**
+  - All texture work is gated by distance and by which surfaces are present, so wide shots stay cheap.
+  - On High/Ultra, the close-up blade layers and lit relief are added; Medium/Low and phones skip them.
+  - Clumps are 14-triangle instanced meshes in the existing chunk culling.
+  - Emulated frame times are on par with v32 on desktop and mobile, with about 9% more triangles.
+
 ## Cinematic opening (v32)
 - **A real loading screen.** The opening scene is the game itself: Augusta's 11th fairway at golden hour, with a golfer in a navy polo standing over his approach. While the scripts download, a still of that exact frame (`intro/golden-*.jpg`, made by `tools/render-posters.py`) sits behind the logo. As soon as the engine is up the course is built and the still cross-fades into the live 3D view from the same camera. The framing matches at any screen shape because the camera reproduces the image's cover crop with a view offset. Then the camera drifts slowly, the trees move in a light breeze and the golfer goes through his waggles and looks down the fairway.
 - **Nothing is loaded twice.** The opening hole *is* the home screen's first attract hole. When loading finishes, the menu fades in over it and the camera glides to the broadcast angle, then the pro plays the shot. Behind the sign-in screen or the touch-tutorial prompt the opening keeps playing; starting a round (e.g. the tutorial) ends it cleanly.

@@ -95,6 +95,7 @@
         Golf.Scene._attractTod = true;
         game.loadHole(G.order[0]);
         game.endIntro();
+        if (Golf.Scene.pumpSurface) Golf.Scene.pumpSurface(1e9);   // the opening is on screen at once: finish its surface map now
         // walk the ball out to the fairway: the golfer stands over his approach
         const H = G.hole, pos = this.fairwaySpot(H, S.along);
         G.ball = { x: pos.x, y: pos.y, z: H.heightAt(pos.x, pos.y) }; G.lie = H.surfaceAt(pos.x, pos.y) || "fairway";
@@ -103,6 +104,7 @@
         Golf.Golfer.resetAddress();
         game.addressCamera(true);
         Golf.Scene.setBall(G.ball, false);
+        if (Golf.Scene.queueGrass) Golf.Scene.queueGrass(G.ball, H);   // blades round the golfer's ball, not the tee
         Golf.Scene.showAim({ visible: false }); Golf.Scene.shotLineVisible(false);
         Object.assign(Golf.Env.wind, { mph: S.wind || 0, dir: G.aim + 0.6 });   // a light breeze in the trees (keep gust/phase)
         Golf.Scene.setHour(S.hour);
