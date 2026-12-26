@@ -331,22 +331,26 @@
       const strokeOn = (ctx2, pts, w, col) => { ctx2.strokeStyle = col; ctx2.lineWidth = w; ctx2.beginPath(); ctx2.moveTo(pts[0].x, pts[0].y); for (const p of pts) ctx2.lineTo(p.x, p.y); ctx2.stroke(); };
       // designed holes: rough / first cut / fairway are painted straight from the course's signed-distance
       // grids (exactly what the physics classifies), anti-aliased, at up to 3 px per yard then smoothed up
-      const raster = (fn, col) => {
-        const rp = Math.min(ppy, 3), W2 = Math.ceil(tw * rp), H2 = Math.ceil(thh * rp);
+      // v36: sample a signed-distance function over the raster once (the fairway field feeds two layers)
+      const rp0 = Math.min(ppy, 3), RW = Math.ceil(tw * rp0), RH = Math.ceil(thh * rp0);
+      const field = (fn) => { const F = new Float32Array(RW * RH); for (let j = 0; j < RH; j++) { const y = g.minY + (j + 0.5) / rp0; for (let i = 0; i < RW; i++) F[j * RW + i] = fn(g.minX + (i + 0.5) / rp0, y); } return F; };
+      let fwField = null; const fwF = () => fwField || (fwField = field((x, y) => H.sdFairway(x, y)));
+      const raster = (fn, col, off = 0) => {
+        const rp = rp0, W2 = RW, H2 = RH, F = typeof fn === "function" ? null : fn;
         const oc = document.createElement("canvas"); oc.width = W2; oc.height = H2;
         const ox = oc.getContext("2d"), im = ox.createImageData(W2, H2), dd = im.data, cc = new T.Color(col);
         const R = Math.round(cc.r * 255), G = Math.round(cc.g * 255), B = Math.round(cc.b * 255);
         for (let j = 0; j < H2; j++) { const y = g.minY + (j + 0.5) / rp; for (let i = 0; i < W2; i++) {
-          const sd = fn(g.minX + (i + 0.5) / rp, y); if (sd > 1) continue;
+          const sd = F ? F[j * W2 + i] - off : fn(g.minX + (i + 0.5) / rp, y); if (sd > 1) continue;
           const a = Math.max(0, Math.min(1, 0.5 - sd * rp)); if (!a) continue;
           const o = (j * W2 + i) * 4; dd[o] = R; dd[o + 1] = G; dd[o + 2] = B; dd[o + 3] = a * 255;
         } }
         ox.putImageData(im, 0, 0);
         return oc;
       };
-      const rasterOn = (ctx2, fn, col) => { const oc = raster(fn, col); ctx2.save(); ctx2.imageSmoothingEnabled = true; ctx2.drawImage(oc, g.minX, g.minY, tw, thh); ctx2.restore(); };
+      const rasterOn = (ctx2, fn, col, off) => { const oc = raster(fn, col, off); ctx2.save(); ctx2.imageSmoothingEnabled = true; ctx2.drawImage(oc, g.minX, g.minY, tw, thh); ctx2.restore(); };
       // rough: wide diagonal bands
-      if (H.rGrid) striped((mx, col) => rasterOn(mx, (x, y) => Math.min(H.sdRough(x, y), H.sdFairway(x, y) - H.cutW), col), th.rough, shade(th.rough, 1.16), 7, holeAng + 0.75, 0.28);
+      if (H.rGrid) striped((mx, col) => { const fw = fwF(); let j = 0; rasterOn(mx, (x, y) => Math.min(H.sdRough(x, y), fw[j++] - H.cutW), col); }, th.rough, shade(th.rough, 1.16), 7, holeAng + 0.75, 0.28);
       else striped((mx, col) => band(mx, H.pts, H.w / 2 + H.roughW, 0.25 * H.roughW / (H.w / 2 + H.roughW), col), th.rough, shade(th.rough, 1.16), 7, holeAng + 0.75, 0.28);
       // natural mottling in the deep rough / scrub only
       const mr = U.mulberry32(H.index * 13 + 5);
@@ -372,8 +376,8 @@
         }
       }
       if (H.rGrid && H.fwPieces) {     // designed fairways: first cut collar, then mowing that follows the hole
-        rasterOn(c, (x, y) => H.sdFairway(x, y) - H.cutW, shade(th.rough, 1.22));
-        striped((mx, col) => rasterOn(mx, (x, y) => H.sdFairway(x, y), col), th.fairway, shade(th.fairway, 1.14), 6, holeAng - 0.75, 0.42, true);
+        rasterOn(c, fwF(), shade(th.rough, 1.22), H.cutW);
+        striped((mx, col) => rasterOn(mx, fwF(), col), th.fairway, shade(th.fairway, 1.14), 6, holeAng - 0.75, 0.42, true);
       } else if (H.fwPoly && H.fwPoly.length) {     // traced fairways: first cut ring, then the striped fairway
         const fillPolys = (ctx2, grow, col) => { ctx2.fillStyle = col; for (const fp of H.fwPoly) { const pl = grow ? Golf.Course.offsetPoly(fp, grow) : fp; ctx2.beginPath(); pl.forEach((p, i) => (i ? ctx2.lineTo(p.x, p.y) : ctx2.moveTo(p.x, p.y))); ctx2.closePath(); ctx2.fill(); } };
         fillPolys(c, H.cutW, shade(th.rough, 1.22));
@@ -528,6 +532,7 @@
     buildHole(H) {
       this.holeHeight = (x, y) => H.heightAt(x, y);
       this.steam = []; this.fallTex = null;
+      this._shForce = true;
       const oldGrp = this.holeGroup;
       if (oldGrp) { for (const u of this.cullList || []) if (u.lod && u.m.geometry === u.lod) u.m.geometry = u.geo; this.scene.remove(oldGrp); }
       const grp = new T.Group(); this.holeGroup = grp;
@@ -1797,7 +1802,7 @@
 
     /** Real blades of grass round the ball: short on fairways and greens, longer and wispier in the rough. */
     grassNear(ball, H) {
-      if (this.bladeMesh) { this.bladeMesh.parent && this.bladeMesh.parent.remove(this.bladeMesh); this.bladeMesh.geometry.dispose(); this.bladeMesh = null; }
+      if (this.bladeMesh) { const bm = this.bladeMesh; bm.parent && bm.parent.remove(bm); bm.geometry.dispose(); bm.material.dispose(); bm.dispose(); this.bladeMesh = null; }   // v36: material + instance buffers too
       if (!H || !H.texture || this.quality === "low" || this.gfx.grass === "off") return;
       const R = 11, tex = H.texture, g = H.grid, ppy = tex.ppy;
       const px0 = Math.floor((ball.x - R - g.minX) * ppy), py0 = Math.floor((ball.y - R - g.minY) * ppy), W = Math.ceil(2 * R * ppy);
@@ -2534,6 +2539,10 @@
       if (pts.length < 2) return;
       // v31: only rebuild the tube when the ball has added flight points (it used to be regenerated every other frame)
       if (this.tracer && pts.length === this._trN) return;
+      // v36: and at most ~16 times a second unless it grew a lot (a tube rebuild + upload every frame cost a few ms in flight)
+      const nowT = performance.now();
+      if (this.tracer && pts.length - this._trN < 4 && nowT - (this._trT || 0) < 60) return;
+      this._trT = nowT;
       if (pts[pts.length - 1].distanceTo(pts[0]) < 0.05) return;
       this._trN = pts.length;
       if (this.tracer) { this.scene.remove(this.tracer); this.tracer.geometry.dispose(); }
@@ -2594,8 +2603,15 @@
     showAimLine(pts) {
       this.aimLine.visible = !!pts;
       if (!pts) return;
-      this.aimLine.geometry.dispose();
-      this.aimLine.geometry = new T.BufferGeometry().setFromPoints(pts.map((p) => V(p.x, p.y, p.z + 0.08)));
+      // v36: rewrite the existing buffer in place (this runs every frame of the swing)
+      const g0 = this.aimLine.geometry, pa = g0.attributes.position;
+      if (pa && pa.count === pts.length) {
+        for (let i = 0; i < pts.length; i++) { const p = pts[i]; pa.setXYZ(i, p.x, p.z + 0.08, p.y); }
+        pa.needsUpdate = true; g0.computeBoundingSphere();
+      } else {
+        g0.dispose();
+        this.aimLine.geometry = new T.BufferGeometry().setFromPoints(pts.map((p) => V(p.x, p.y, p.z + 0.08)));
+      }
       this.aimLine.computeLineDistances();
     },
 
@@ -2615,7 +2631,7 @@
     /** Shift held off the green: the same read as on the green — a green grid draped over the ground round the
      *  ball, dots drifting downhill (faster = steeper), and a label with the stance slope. */
     showLieGrid(H, ball, aim) {
-      while (this.lieGroup.children.length) { const c = this.lieGroup.children.pop(); c.geometry && c.geometry.dispose(); c.material && c.material.map && c.material.map.dispose(); }
+      while (this.lieGroup.children.length) { const c = this.lieGroup.children.pop(); c.geometry && c.geometry.dispose(); if (c.material) { c.material.map && c.material.map.dispose(); c.material.dispose(); } }
       if (!H) { if (this._lieOwnsGrid) { this.showPuttGrid(null); this._lieOwnsGrid = false; } return; }
       this.clearGrid();
       this._lieOwnsGrid = true;
@@ -2749,7 +2765,7 @@
 
     /** Putt preview: the full roll of the ball on the current line and intended pace. */
     showPuttPreview(frames) {
-      if (this.puttPrev) { this.scene.remove(this.puttPrev); this.puttPrev.traverse((o) => o.geometry && o.geometry.dispose()); this.puttPrev = null; }
+      if (this.puttPrev) { this.scene.remove(this.puttPrev); this.puttPrev.traverse((o) => { o.geometry && o.geometry.dispose(); if (o.material && !o.material.userData.shared) o.material.dispose(); }); this.puttPrev = null; }
       if (!frames || frames.length < 2) return;
       const g = new T.Group(), pts = [];
       for (let i = 0; i < frames.length; i += Math.max(1, Math.floor(frames.length / 160))) { const f = frames[i]; pts.push(V(f.x, f.y, (f.z ?? this.holeHeight(f.x, f.y)) + 0.035)); }
@@ -2832,8 +2848,35 @@
       const st = Golf.Game && Golf.Game.state && Golf.Game.state.state;
       this.ballMark.visible = this.ball.visible && dcam > 9 && st !== "flight" && st !== "replay" && st !== "holed";   // no outline while following the ball
       this.ballMark.material.opacity = U.clamp((dcam - 9) / 15, 0, 1);
-      if (!this.contextLost) { this.cull(); this.renderer.render(this.scene, this.camera); }
+      if (!this.contextLost) {
+        this.cull();
+        const SM = this.renderer.shadowMap, upd = SM.enabled ? this.shadowDue() : true;
+        SM.autoUpdate = upd;
+        this.renderer.render(this.scene, this.camera);
+        SM.autoUpdate = true;   // anything else that renders keeps three's default
+        if (upd) this.stats.shadowPasses = (this.stats.shadowPasses || 0) + 1;
+        this.stats.frames = (this.stats.frames || 0) + 1;
+      }
     },
+    /**
+     * v36: re-render the shadow map only when it can have changed. The sun frustum follows the focus point (so any
+     * camera/ball move re-renders), the golfer's pose is watched (swings, walking, reactions re-render every frame),
+     * and otherwise it refreshes at a third of the frame rate for small idle motion (flag, idle sway). Holding the
+     * address position, the most common state in a round, then skips two of every three shadow passes.
+     */
+    shadowDue() {
+      const sp = this.sun.position, Gf = Golf.Golfer;
+      let sig = this.sun.intensity * 7.31;
+      // (breathing, the weight settle and the pre-shot looks / waggles are small idle motion: they ride the 1-in-3 refresh)
+      const P = Gf && Gf.pose; if (P) for (const k in P) { if (k === "breathe" || k === "sway" || k === "look" || k === "head" || k === "waggle" || k === "hop") continue; const v = P[k]; if (typeof v === "number") sig += v * (1 + (k.charCodeAt(0) % 5)); }
+      for (const gr of [Gf && Gf.root, Gf && Gf.body]) if (gr) sig += gr.position.x * 3.1 + gr.position.y * 2.3 + gr.position.z * 1.7 + gr.rotation.y;
+      const last = this._shPos || (this._shPos = new T.Vector3(1e9, 0, 0));
+      const due = this._shForce || last.distanceToSquared(sp) > 1e-8 || Math.abs(sig - (this._shSig ?? 1e9)) > 1e-4 || (this._shN = (this._shN | 0) + 1) >= 3;
+      this._shSig = sig;
+      if (due) { last.copy(sp); this._shN = 0; this._shForce = false; }
+      return due;
+    },
+    stats: {},
 
     project(p) { // game coords -> screen px
       const v = V(p.x, p.y, p.z).project(this.camera);

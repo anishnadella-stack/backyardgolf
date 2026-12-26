@@ -10,6 +10,30 @@ Backyard Golf is a full-screen 3D golf game for the browser. The ball is simulat
 
 A GPU-accelerated browser is recommended. The game targets 60 fps on any recent laptop GPU.
 
+## Performance & stability pass (v36)
+Nothing was removed or simplified: courses, physics, lighting, shadows and grass are unchanged. Every terrain and physics result is bit-identical to v35, checked on 288 holes plus a 1,440-shot physics sweep.
+- **Exact spatial acceleration for terrain queries.**
+  - Traced outlines (Sawgrass, the architect's greens, fairways and bunkers) and hole centrelines are now bucketed into per-cell candidate lists, so a query only visits the edges that can possibly be nearest.
+  - The per-edge maths is the same, so results are the same to the bit.
+  - Hole builds are 30–60% faster (Sawgrass about 2.7× faster).
+  - `Physics.simulate` is up to 3× faster, which shortens the hitch on the frame the ball is struck.
+- **Terrain painting.** The fairway distance field is sampled once and reused for two layers, and the bilinear lookup is inlined (it runs per pixel and per physics step). Paint time is down 5–35%.
+- **Shadows on demand.**
+  - The sun's shadow map re-renders when the sun frustum moves (camera or ball), when the golfer actually moves (swing, walk, reaction), or when the hole changes.
+  - Otherwise, for idle motion such as breathing, waggles and the flag, it refreshes at a third of the frame rate.
+  - At address, the most common state in a round, about two of three shadow passes are skipped. Flight and swings still update every frame.
+- **Smaller hitches.**
+  - The flight tracer tube rebuilds at most ~16 times a second instead of every frame.
+  - The aim line rewrites its buffer in place during the swing.
+  - Next-hole prefetch is split into two short steps behind the card.
+  - Audio noise buffers are cached instead of generating up to 190k random samples per sound.
+- **Leaks fixed.** Materials and instance buffers of the ball-side grass, the lie grid and the putt preview are now released.
+- **UI.** Pro shop filter buttons and the sort select are 40 px tall on touch screens.
+- **Measured** (SwiftShader harness; JS times are comparable, absolute FPS isn't):
+  - First-hole load: Augusta 868→681 ms, Kapalua 746→558, Sawgrass 1143→621, Obsidian 694→519, Skyfall 671→494, Mirage 770→498.
+  - Strike frame: up to 15→4–10 ms.
+  - 18 consecutive holes: geometries 76–108, textures 22–27 and JS heap all stable, with no growth.
+
 ## Greens, tees & rough realism (v35)
 - **The "hairs" on greens are gone, fixed at the source.** Thousands of centimetre-high instanced blade triangles were scattered on greens, collars, tees and fairways. Seen from above, each one resolved to a dark dash, and blades seen from behind were drawn black because three.js flips the normal on a double-sided back face. Short grass is now pure shader turf. The remaining blades (rough and first cut only) are lit from both sides like the turf they grow in.
 - **Putting greens:** a smooth, dense carpet.

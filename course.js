@@ -33,8 +33,26 @@
 
   // ---- geometry helpers ------------------------------------------------------
   function nearestOnPoly(px, py, pts, cum) {
-    let best = Infinity, bs = 0;
-    for (let i = 0; i < pts.length - 1; i++) {
+    let best = Infinity, bs = 0, i0 = 0, list = null;
+    // v36: long polylines (hole centrelines are hit for every grid cell) use per-cell candidate lists; same result bits
+    if (pts.length > 24) {
+      const A = pts._accL || lineAcc(pts), ci = Math.floor((px - A.x0) / A.G), cj = Math.floor((py - A.y0) / A.G);
+      if (ci >= 0 && cj >= 0 && ci < A.nx && cj < A.ny) { list = A.cand; i0 = cj * A.nx + ci; }
+    }
+    if (list) {
+      const A = pts._accL, qe = A.off[i0 + 1];
+      for (let q = A.off[i0]; q < qe; q++) {
+        const i = list[q], a = pts[i], b = pts[i + 1];
+        const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+        let t = L ? ((px - a.x) * dx + (py - a.y) * dy) / L : 0;
+        t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const qx = a.x + dx * t - px, qy = a.y + dy * t - py;
+        const d2 = qx * qx + qy * qy;
+        if (d2 < best) { best = d2; bs = cum ? cum[i] + t * (cum[i + 1] - cum[i]) : 0; }
+      }
+      return { d: Math.sqrt(best), s: bs };
+    }
+    for (let i = i0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
       let t = L ? ((px - a.x) * dx + (py - a.y) * dy) / L : 0;
@@ -45,14 +63,114 @@
     }
     return { d: Math.sqrt(best), s: bs };
   }
+  function lineAcc(pts) {   // candidate segments per cell for nearestOnPoly (exactness argument as polySDFast's)
+    const n = pts.length - 1; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+    const M = 140; x0 -= M; y0 -= M; x1 += M; y1 += M;
+    const G = Math.max(1, Math.sqrt(((x1 - x0) * (y1 - y0)) / Math.min(3000, Math.max(64, n * 6))));
+    const nx = Math.ceil((x1 - x0) / G), ny = Math.ceil((y1 - y0) / G), hd = G * 0.7072, dist = new Float64Array(n), off = new Uint32Array(nx * ny + 1);
+    let buf = new Int32Array(Math.max(64, nx * ny * 3)), used = 0;
+    for (let cj = 0; cj < ny; cj++) for (let ci = 0; ci < nx; ci++) {
+      const cx = x0 + (ci + 0.5) * G, cy = y0 + (cj + 0.5) * G; let dmin = Infinity;
+      for (let i = 0; i < n; i++) {
+        const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+        let t = L ? ((cx - a.x) * dx + (cy - a.y) * dy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+        const qx = a.x + dx * t - cx, qy = a.y + dy * t - cy, d = Math.sqrt(qx * qx + qy * qy); dist[i] = d; if (d < dmin) dmin = d;
+      }
+      const lim = dmin + 2 * hd + 1e-9;
+      for (let i = 0; i < n; i++) if (dist[i] <= lim) { if (used === buf.length) { const nb = new Int32Array(buf.length * 2); nb.set(buf); buf = nb; } buf[used++] = i; }
+      off[cj * nx + ci + 1] = used;
+    }
+    const A = { x0, y0, G, nx, ny, off, cand: buf.slice(0, used) };
+    Object.defineProperty(pts, "_accL", { value: A, enumerable: false, writable: true });
+    return A;
+  }
   // organic outlines: an ellipse whose radius wobbles with angle (kidney bunkers, irregular ponds)
   function wobble(w, th) { return w ? 1 + w[0] * Math.sin(2 * th + w[1]) + w[2] * Math.sin(3 * th + w[3]) + w[4] * Math.sin(5 * th + w[5]) : 1; }
   // ---- traced (polygon) shapes ----------------------------------------------
   function polySD(px, py, poly) {          // signed distance to a closed polygon (negative inside)
+    if (poly.length > 24) return polySDFast(px, py, poly, poly._acc || polyAcc(poly));
     let best = Infinity, inside = false;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const a = poly[j], b = poly[i];
       if ((b.y > py) !== (a.y > py) && px < ((a.x - b.x) * (py - b.y)) / (a.y - b.y) + b.x) inside = !inside;
+      const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+      let t = L ? ((px - a.x) * dx + (py - a.y) * dy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = a.x + dx * t - px, qy = a.y + dy * t - py, d2 = qx * qx + qy * qy;
+      if (d2 < best) best = d2;
+    }
+    return inside ? -Math.sqrt(best) : Math.sqrt(best);
+  }
+  /*
+   * v36: the same signed distance, exact to the bit, without visiting every edge. Traced outlines (Sawgrass, the
+   * architect's greens and fairways) have hundreds of vertices and polySD runs millions of times while a hole is
+   * built, so it was ~65% of hole build time. Edges are bucketed once per polygon: by horizontal band for the
+   * inside test (only edges spanning the query's y can cross its ray) and into a grid for the distance, searched
+   * ring by ring outward until no unvisited cell can hold a closer edge. Per-edge maths is unchanged.
+   */
+  function polyAcc(poly) {
+    const n = poly.length; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of poly) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+    const M = 34; x0 -= M; y0 -= M; x1 += M; y1 += M;   // queries this far outside are common (callers look ~30 yd round a shape)
+    const cellsWanted = Math.min(2500, Math.max(16, n * 3));
+    const G = Math.max(0.75, Math.sqrt(((x1 - x0) * (y1 - y0)) / cellsWanted));
+    const nx = Math.max(1, Math.ceil((x1 - x0) / G)), ny = Math.max(1, Math.ceil((y1 - y0) / G)), hd = G * 0.7072;
+    const ax = new Float64Array(n), ay = new Float64Array(n), bx = new Float64Array(n), by = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const a = poly[i === 0 ? n - 1 : i - 1], b = poly[i]; ax[i] = a.x; ay[i] = a.y; bx[i] = b.x; by[i] = b.y; }
+    const segD = (i, px, py) => { const dx = bx[i] - ax[i], dy = by[i] - ay[i], L = dx * dx + dy * dy; let t = L ? ((px - ax[i]) * dx + (py - ay[i]) * dy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; const qx = ax[i] + dx * t - px, qy = ay[i] + dy * t - py; return Math.sqrt(qx * qx + qy * qy); };
+    // per cell: every edge that can be the nearest edge for SOME point in the cell (exact: see polySDFast)
+    // compact storage (one offsets array + one index array) keeps this to a few KB per outline
+    const off = new Uint32Array(nx * ny + 1), dist = new Float64Array(n); let buf = new Int32Array(Math.max(64, nx * ny * 4)), used = 0;
+    for (let cj = 0; cj < ny; cj++) for (let ci = 0; ci < nx; ci++) {
+      const cx = x0 + (ci + 0.5) * G, cy = y0 + (cj + 0.5) * G; let dmin = Infinity;
+      for (let i = 0; i < n; i++) { const d = segD(i, cx, cy); dist[i] = d; if (d < dmin) dmin = d; }
+      const lim = dmin + 2 * hd + 1e-9;
+      for (let i = 0; i < n; i++) if (dist[i] <= lim) { if (used === buf.length) { const nb = new Int32Array(buf.length * 2); nb.set(buf); buf = nb; } buf[used++] = i; }
+      off[cj * nx + ci + 1] = used;
+    }
+    const cand = buf.slice(0, used);
+    // per horizontal band: the edges whose y-span overlaps it (only those can cross the inside-test ray)
+    const bands = new Array(ny);
+    for (let i = 0; i < n; i++) {
+      const j0 = Math.max(0, Math.floor((Math.min(ay[i], by[i]) - y0) / G)), j1 = Math.min(ny - 1, Math.floor((Math.max(ay[i], by[i]) - y0) / G));
+      for (let j = j0; j <= j1; j++) (bands[j] || (bands[j] = [])).push(i);
+    }
+    const bandsC = bands.map((b) => (b ? Int32Array.from(b) : null));
+    const acc = { x0, y0, G, nx, ny, off, cand, bands: bandsC };
+    Object.defineProperty(poly, "_acc", { value: acc, enumerable: false, writable: true });
+    return acc;
+  }
+  function polySDBrute(px, py, poly) {
+    let best = Infinity, inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[j], b = poly[i];
+      if ((b.y > py) !== (a.y > py) && px < ((a.x - b.x) * (py - b.y)) / (a.y - b.y) + b.x) inside = !inside;
+      const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
+      let t = L ? ((px - a.x) * dx + (py - a.y) * dy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = a.x + dx * t - px, qy = a.y + dy * t - py, d2 = qx * qx + qy * qy;
+      if (d2 < best) best = d2;
+    }
+    return inside ? -Math.sqrt(best) : Math.sqrt(best);
+  }
+  /*
+   * Exactness: the true nearest edge e* to a point p in cell c satisfies d(e*, centre) <= d(e*, p) + hd
+   * <= d(e_c, p) + hd <= d(e_c, centre) + 2 hd, where e_c is the edge nearest the centre and hd the half
+   * diagonal, so e* is always in the cell's list. Same per-edge maths, same edge order => same bits.
+   */
+  function polySDFast(px, py, poly, A) {
+    const ci = Math.floor((px - A.x0) / A.G), cj = Math.floor((py - A.y0) / A.G);
+    if (ci < 0 || cj < 0 || ci >= A.nx || cj >= A.ny) return polySDBrute(px, py, poly);
+    const n = poly.length;
+    let inside = false;
+    const B = A.bands[cj];
+    if (B) for (let q = 0; q < B.length; q++) {
+      const i = B[q], a = poly[i === 0 ? n - 1 : i - 1], b = poly[i];
+      if ((b.y > py) !== (a.y > py) && px < ((a.x - b.x) * (py - b.y)) / (a.y - b.y) + b.x) inside = !inside;
+    }
+    let best = Infinity;
+    const L0 = A.cand, c0 = cj * A.nx + ci, qe = A.off[c0 + 1];
+    for (let q = A.off[c0]; q < qe; q++) {
+      const i = L0[q], a = poly[i === 0 ? n - 1 : i - 1], b = poly[i];
       const dx = b.x - a.x, dy = b.y - a.y, L = dx * dx + dy * dy;
       let t = L ? ((px - a.x) * dx + (py - a.y) * dy) / L : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
       const qx = a.x + dx * t - px, qy = a.y + dy * t - py, d2 = qx * qx + qy * qy;
@@ -899,10 +1017,12 @@
     const bil = (arr, x, y) => {
       const g = H.grid;
       let fx = (x - g.minX) / g.step, fy = (y - g.minY) / g.step;
-      fx = U.clamp(fx, 0, g.nx - 1.001); fy = U.clamp(fy, 0, g.ny - 1.001);
+      const mx = g.nx - 1.001, my = g.ny - 1.001;
+      fx = fx < 0 ? 0 : fx > mx ? mx : fx; fy = fy < 0 ? 0 : fy > my ? my : fy;   // (inlined clamp/lerp: this runs per pixel and per physics step)
       const i = Math.floor(fx), j = Math.floor(fy), tx = fx - i, ty = fy - j;
-      const k = j * g.nx + i;
-      return U.lerp(U.lerp(arr[k], arr[k + 1], tx), U.lerp(arr[k + g.nx], arr[k + g.nx + 1], tx), ty);
+      const k = j * g.nx + i, a = arr[k], b = arr[k + 1], c = arr[k + g.nx], d = arr[k + g.nx + 1];
+      const top = a + (b - a) * tx, bot = c + (d - c) * tx;
+      return top + (bot - top) * ty;
     };
     const patchAt = (x, y) => {
       if (H.patches) for (const P of H.patches) if (x >= P.x0 && x <= P.x1 && y >= P.y0 && y <= P.y1) return P;

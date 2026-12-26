@@ -222,9 +222,16 @@
       this._preT = setTimeout(() => {
         if (G.hi === i && G.hole && G.state !== "menu") return;
         try {
-          const H = Golf.Course.buildHole(G.course, G.course.holes[i], i, bo); H._tex = Golf.Scene.paintTexture(H); this._pre = { key, H };
-          // v33: classify the surfaces in small idle slices too (so the card never stutters)
-          const sj = H._tex.surfJob, pump = () => { if (!sj || sj.run(6)) return; setTimeout(pump, 30); }; setTimeout(pump, 30);
+          // v36: geometry now, paint on the next tick: two short pauses behind the card instead of one long one
+          const H = Golf.Course.buildHole(G.course, G.course.holes[i], i, bo);
+          this._preT = setTimeout(() => {
+            if (G.hi === i && G.hole && G.state !== "menu") return;
+            try {
+              H._tex = Golf.Scene.paintTexture(H); this._pre = { key, H };
+              // v33: classify the surfaces in small idle slices too (so the card never stutters)
+              const sj = H._tex.surfJob, pump = () => { if (!sj || sj.run(6)) return; setTimeout(pump, 30); }; setTimeout(pump, 30);
+            } catch (e) { console.warn("prefetch paint", e); this._pre = null; }
+          }, 60);
         }
         catch (e) { console.warn("prefetch", e); this._pre = null; }
       }, 350);

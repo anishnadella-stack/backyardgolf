@@ -18,8 +18,11 @@
       return this.ctx;
     },
     noise(dur) {
-      const c = this.ctx, b = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate), d = b.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      // v36: white-noise buffers are cached per length (a 4 s bed was 190k random samples generated on every call);
+      // each sound still gets its own source node, and sources may share a buffer freely
+      const c = this.ctx, key = Math.round(dur * 1000), cache = this._noiseBufs || (this._noiseBufs = new Map());
+      let b = cache.get(key);
+      if (!b) { b = c.createBuffer(1, Math.ceil(c.sampleRate * dur), c.sampleRate); const d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; cache.set(key, b); }
       const s = c.createBufferSource(); s.buffer = b; return s;
     },
     env(node, t0, a, peak, dec) {

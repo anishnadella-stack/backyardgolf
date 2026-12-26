@@ -677,6 +677,8 @@ body.shopWide #modal { width: min(1320px, 97vw); max-height: 94vh; padding: 18px
 .psSeg { display: flex; background: #0d1411; border: 1px solid #22302a; border-radius: 8px; overflow: hidden; }
 .psSeg button { background: none; border: 0; color: #9fb0a7; padding: 7px 11px; font-weight: 700; font-size: 12px; cursor: pointer; }
 .psSeg button.on { background: #24392e; color: #fff; }
+/* v36: comfortable touch targets for the owned/not-owned filter on phones */
+@media (pointer: coarse) { .psSeg button { min-height: 40px; padding: 9px 13px; } .psBar select { min-height: 40px; } }
 .psBar select { background: #0d1411; color: #dfe8e3; border: 1px solid #22302a; border-radius: 8px; padding: 7px 8px; font-size: 12px; }
 .psGrid { flex: 1 1 auto; grid-auto-rows: max-content; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; overflow-y: auto; max-height: 62vh; padding: 2px 4px 8px 2px; align-content: start; }
 .psCard { position: relative; text-align: left; background: linear-gradient(170deg, #18241e, #0e1512 70%); border: 1px solid #23312a; border-radius: 12px; padding: 9px 10px 10px; color: #fff; cursor: pointer;
